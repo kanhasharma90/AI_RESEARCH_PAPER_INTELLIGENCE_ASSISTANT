@@ -1,0 +1,2113 @@
+PAPER ID: 1811.07017v3
+NUMBER OF PAGES: 35
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+1
+Towards Training Recurrent Neural Networks
+for Lifelong Learning
+Shagun Sodhani1∗, Sarath Chandar1∗, Yoshua Bengio1, 2
+1Mila, Universit´e de Montr´eal, Canada
+2CIFAR Senior Fellow
+∗Equal Contribution
+Contact:
+sshagunsodhani@gmail.com, apsarathchandar@gmail.com
+Keywords: lifelong learning, catastrophic forgetting, capacity expansion, sequen-
+tial supervised learning, continual learning, neural networks
+Abstract
+Catastrophic forgetting and capacity saturation are the central challenges of any
+parametric lifelong learning system. In this work, we study these challenges in the con-
+text of sequential supervised learning with an emphasis on recurrent neural networks.
+To evaluate the models in the lifelong learning setting, we propose a curriculum-based,
+simple, and intuitive benchmark where the models are trained on tasks with increasing
+levels of difﬁculty. To measure the impact of catastrophic forgetting, the model is tested
+on all the previous tasks as it completes any task. As a step towards developing true
+lifelong learning systems, we unify Gradient Episodic Memory (a catastrophic forget-
+ting alleviation approach) and Net2Net (a capacity expansion approach). Both these
+models are proposed in the context of feedforward networks and we evaluate the fea-
+sibility of using them for recurrent networks. Evaluation on the proposed benchmark
+shows that the uniﬁed model is more suitable than the constituent models for lifelong
+learning setting.
+1
+Introduction
+Lifelong Machine Learning considers systems that can learn many tasks (from one or
+more domains) over a lifetime (Silver, Yang, & Li, 2013; Thrun, 1998). This has several
+names and manifestations in the literature: incremental learning (Solomonoff, 1989),
+continual learning (Ring, 1997), explanation-based learning (Thrun, 1996, 2012), never-
+ending learning (Carlson et al., 2010), etc. The underlying idea motivating these ef-
+forts is the following: Lifelong learning systems would be more effective at learning
+arXiv:1811.07017v3  [cs.LG]  9 Sep 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+and retaining knowledge across different tasks. By using the prior knowledge and ex-
+ploiting similarity across tasks, they would be able to obtain better priors for the task
+at hand. Lifelong learning techniques are very important for training intelligent au-
+tonomous agents that would need to operate and make decisions over extended periods
+of time. These characteristics are especially important in the industrial setups where
+the deployed machine learning models are being updated frequently with new incom-
+ing data whose distribution need not match the data on which the model was originally
+trained.
+The lifelong learning paradigm is not just restricted to the multi-task setting with
+clear task boundaries. In real life, the system has no control over what task it receives
+at any given time step. In such situations, there is no clear task boundary. Lifelong
+learning is also relevant when the system is learning just a single task but the data
+distribution changes over time.
+Lifelong learning is an extremely challenging task for machine learning models
+because of two primary reasons:
+1. Catastrophic Forgetting: As the model is trained on a new task (or a new data
+distribution), it is likely to forget the knowledge it acquired from the previous
+tasks (or data distributions). This phenomenon is also known as the catastrophic
+interference (McCloskey & Cohen, 1989).
+2. Capacity Saturation: Any parametric model, however large, can only have a
+ﬁxed amount of representational capacity, to begin with. Given that we want
+the model to retain knowledge as it progresses through multiple tasks, the model
+would eventually run out of capacity to store the knowledge acquired in the suc-
+cessive tasks. The only way for it to continue learning, while retaining previous
+knowledge, is to increase its capacity on the ﬂy.
+Catastrophic forgetting and capacity saturation are related issues. In fact, capacity
+saturation can lead to catastrophic forgetting. But it is not the only cause for catas-
+trophic forgetting. As the model is trained on one data distribution for a long time, it
+can forget its “learning” from the previous data distributions irrespective of how much
+effective capacity it has. While an under-capacity model could be more susceptible
+to catastrophic forgetting, having sufﬁcient capacity (by say using very large models)
+does not protect against catastrophic forgetting (as we demonstrate in section 5). Inter-
+estingly, a model that is immune to catastrophic forgetting could be more susceptible
+to capacity saturation (as it uses more of its capacity to retain the previously acquired
+knowledge). We demonstrate this effect as well in section 5. It is important to think
+about both catastrophic forgetting and capacity saturation together as solving just one
+problem does not take care of the other problem. Further, the role of capacity saturation
+and capacity expansion in lifelong learning is an under-explored topic.
+Motivated by these challenges, we compile a list of desirable properties that a model
+should fulﬁll to be deemed suitable for lifelong learning settings:
+1. Knowledge Retention - As the model learns to solve new tasks, it should not
+forget how to solve the previous tasks.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+2. Knowledge Transfer - The model should be able to reuse the knowledge ac-
+quired during previous tasks to solve the current task. If the tasks are related, this
+knowledge transfer would lead to faster learning and better generalization over
+the lifetime of the model.
+3. Parameter Efﬁciency - The number of parameters in the model should ideally
+be bounded, or grow at-most sub-linearly as new tasks are added.
+4. Model Expansion - The model should be able to increase its capacity on the ﬂy
+by “expanding” itself.
+The model expansion characteristic comes with additional constraints: In a true
+lifelong learning setting, the model would experience a continual stream of training
+data that can not be stored. Hence any model would, at best, have access to only a small
+sample of the historical data. In such a setting, we can not rely on past examples to
+train the expanded model from scratch and a zero-shot knowledge transfer is desired.
+Considering the parameter efﬁciency and the model expansion qualities together implies
+that we would also want the computational and memory costs of the model to increase
+only sublinearily as the model trains on new tasks.
+We propose to unify the Gradient Episodic Memory (GEM) model (Lopez-Paz &
+Ranzato, 2017) and the Net2Net framework (Chen, Goodfellow, & Shlens, 2015) to de-
+velop a model suitable for lifelong learning. The GEM model provides a mechanism to
+alleviate catastrophic forgetting, while allowing for improvement in the previous tasks
+by beneﬁcial backward transfer of knowledge. Net2Net is a technique for transferring
+knowledge from a smaller, trained neural network to another larger, untrained neural
+network. We discuss both these models in detail in the Related Work (section 2).
+One reason hindering research in lifelong learning is the absence of standardized
+training and evaluation benchmarks. For instance, the vision community beneﬁted im-
+mensely from the availability of the Imagenet dataset (Deng et al., 2009) and we believe
+that availability of a standardized benchmark would help to propel and streamline re-
+search in the domain of lifelong learning. Creating a good benchmark set up to study
+different aspects of lifelong learning is extremely challenging. Lomonaco and Maltoni
+(2017) proposed a new benchmark for Continuous Object Recognition (CORe50) in the
+context of computer vision. Lopez-Paz and Ranzato (2017) considered different vari-
+ants of MNIST and CIFAR-100 datasets for lifelong supervised learning. These bench-
+marks help study-speciﬁc challenges like catastrophic forgetting by abstracting out the
+other challenges but they are quite far from real-life setting. Another limitation of the
+existing benchmarks is that they are largely focused on non-sequential tasks and there
+has been no such benchmark available for lifelong learning in the context of sequential
+supervised learning. Sequential supervised learning, like reinforcement learning, is a
+sequential task and hence more challenging than one step supervised learning tasks.
+However, unlike reinforcement learning, the setup is still supervised and hence is eas-
+ier to focus on the challenges in lifelong learning in isolation from the challenges in
+reinforcement learning.
+In this work, we propose a curriculum-based, simple and intuitive benchmark for
+evaluating lifelong learning models in the context of sequential supervised learning.
+We consider a single task setting where the model starts with the ﬁrst data distribution
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+(the simplest data distribution) and subsequently progresses to the more difﬁcult data
+distributions. We can consider each data distribution as a task by itself. Each task has
+well-deﬁned criteria of completion and the model can start training on a task only after
+learning over all the previous tasks in the curriculum. Each time the model ﬁnishes a
+task, it is evaluated on all the tasks in the curriculum (including the tasks that it has
+not been trained on so far) so as to compare the performance of the model in terms of
+both catastrophic forgetting (for the previously seen tasks) and generalization (to unseen
+tasks).
+If the model fails to learn a task (as per pre-deﬁned criteria of success), we expand
+the model and let it train on the current task again. The expanded model is again evalu-
+ated on all the tasks just like the regular, unexpanded model. Performing this evaluation
+step enables us to analyze and understand how the model expansion step affects the
+model’s capabilities in terms of generalization and catastrophic forgetting. We describe
+the benchmark and the different tasks in detail in the Tasks and Setup (section 3).
+Our main contributions are as follows:
+1. We tackle the two main challenges of lifelong learning by unifying Gradient
+Episodic Memory (a lifelong learning technique to alleviate catastrophic forget-
+ting) with Net2Net (a capacity expansion technique).
+2. We propose a simple benchmark of tasks for training and evaluating models for
+learning sequential problems in the lifelong learning setting.
+3. We show that both GEM and Net2Net which are originally proposed for feed-
+forward architectures are indeed useful for recurrent neural networks as well.
+4. We evaluate the proposed uniﬁed model on the proposed benchmark and show
+that the uniﬁed model is better suited to the lifelong learning setting as compared
+to the two constituent models.
+2
+Related Work
+We review the prominent works dealing with catastrophic forgetting, capacity saturation
+and model expansion as these are the important aspects of lifelong learning.
+2.1
+Catastrophic Forgetting
+Much of the work in the domain of catastrophic forgetting can be broadly classiﬁed into
+two approaches:
+1. Model Regularization: A common and useful strategy is to freeze parts of the
+model as it trains on successive tasks. This can be seen as locking in the knowl-
+edge about how to solve different tasks in different parts of the model so that
+training on the subsequent tasks can not interfere with this knowledge. Some-
+times, the weights are not completely frozen and are regularized to not change
+too-much as the model train across different tasks. This approach is adopted
+by elastic weight consolidation (EWC) model (Kirkpatrick et al., 2016).
+As
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+the model train through the sequence of tasks, the learning is slowed down for
+weights which are important to the previous tasks. Liu et al. (2018) extended this
+model by reparameterizing the network to approximately diagonalize the Fisher
+information matrix of the network parameters. This reparameterization leads to
+a factorized rotation of the parameter space and makes the diagonal Fisher In-
+formation Matrix assumption (of the EWC model) more applicable. Chaudhry,
+Dokania, Ajanthan, and Torr (2018) presented RWalk, a generalization of EWC
+and Path Integral (Zenke, Poole, & Ganguli, 2017) with a theoretically grounded
+KL-divergence based perspective along with several new metrics. One downside
+of such approaches is the loss in the effective trainable capacity of the model as
+more and more model parameters are regularized over time. This seems counter-
+intuitive given the desirable properties that we want the lifelong learning systems
+to have (section 1).
+2. Rehearsing using previous examples: When learning on a given task, the model
+is also shown examples from the previous tasks. This rehearsal setup (Silver &
+Mercer, 2002) can help in two ways - if the tasks are related, training on mul-
+tiple tasks helps in transferring knowledge across the tasks. If the tasks are un-
+related, the setup still helps to protect against catastrophic forgetting. Rebufﬁ,
+Kolesnikov, Sperl, and Lampert (2017) proposed the iCaRL model which focuses
+on the class-incremental learning setting whereas the number of classes (in the
+classiﬁcation system) increase, the model is shown examples from the previous
+tasks. Generally, this strategy requires persisting some training examples per task.
+In practice, the cost of persisting some data samples (in terms of memory require-
+ments) is much smaller than the memory requirements of the model. Though, in
+the rehearsal setup, the computational cost of training the model increases with
+each new task as the model has to rehearse on the previous tasks as well.
+Mensink, Verbeek, Perronnin, and Csurka (2012) proposed the Nearest Mean Clas-
+siﬁer (NCM) model in the context of large scale, multi-class image classiﬁcation. The
+idea is to use distance-based classiﬁers where a training example is assigned to the
+class which is “nearest” to it. The setup allows adding new classes and new training
+examples to existing classes at a near-zero cost. Thus the system can be updated on the
+ﬂy as more training data becomes available. Further, the model could periodically be
+trained on the complete dataset (collected thus far). Li and Hoiem (2016) proposed the
+Learning without Forgetting(LwF) approach in the context of computer vision tasks.
+The idea is to divide the model into different components. Some of these components
+are shared between different tasks and some of the components are task-speciﬁc. When
+a new task is introduced, ﬁrst the existing network is used to make predictions for the
+data corresponding to the new task. These predictions are used as the “ground-truth”
+labels to compute a regularization loss that ensures that training on the new task does
+not affect model’s performance on the previous task. Then a new task-speciﬁc compo-
+nent is added to the network and the network is trained to minimize the sum of loss on
+the current task and the regularisation loss. The “addition” of new components per task
+makes the LwF model parameter inefﬁcient.
+Li and Hoiem (2016) proposed to use the distillation principle (Hinton, Vinyals,
+& Dean, 2015) to incrementally train a single network for learning multiple tasks by
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+using data only from the current task. Lee, Kim, Jun, Ha, and Zhang (2017) proposed
+incremental moment matching (IMM) which incrementally matches the moment of the
+posterior distribution of the neural network which is trained on the ﬁrst and the second
+task, respectively. While this approach seems to give strong results, it is evaluated only
+on datasets with very few tasks. Serr`a, Sur´ıs, Miron, and Karatzoglou (2018) proposed
+to use hard attention targets (HAT) to learn pathways in a given base network using the
+id of the given task. The pathways are used to obtain the task-speciﬁc networks. The
+limitation of this approach is that it requires knowledge about the current task id.
+The recently proposed Gradient Episodic Memory approach (Lopez-Paz & Ranzato,
+2017) outperforms many of these models while enabling positive transfer on the back-
+ward tasks. It uses an episodic memory which stores a subset of the observed examples
+from each task. When training on a given task, an additional constraint is added such
+that the loss on the data corresponding to the previous tasks does not increase though it
+may or may not decrease. One limitation of the model is the need to compute gradients
+corresponding to the previous task at each learning iteration. Given that GEM needs to
+store only a few examples per task (in our experiments, we stored just one batch of ex-
+amples), the storage cost is negligible. Given the strong performance and low memory
+cost, we use GEM as the ﬁrst component of our uniﬁed model.
+2.2
+Capacity Saturation and Model Expansion
+The problem of capacity saturation and model expansion has been extensively studied
+from different perspectives. Some works explored model expansion as a means of trans-
+ferring knowledge from a small network to a large network to ease the training of deep
+neural networks (Furlanello, Lipton, Tschannen, Itti, & Anandkumar, 2018; Gutstein,
+Fuentes, & Freudenthal, 2008). Analogously, the idea of distilling knowledge from a
+larger network to a smaller network has been explored in (Hinton et al., 2015; Romero
+et al., 2014) etc. Majority of these approaches focus on training the new network on a
+single supervised task where the data distribution does not change much and the previ-
+ous examples can be reused several times. This is not possible in a true online lifelong
+learning setting where the model experiences a continual stream of training data and
+has no access to previously seen examples again.
+Chen et al. (2015) proposed using function-preserving transformations to expand a
+small, trained network (referred to as the teacher network) into a large, untrained net-
+work (referred to as the student network). Their primary motivation was to accelerate
+the training of large neural networks by ﬁrst training small neural networks (which are
+easier and faster to train) and then transferring their knowledge to larger neural net-
+works. The paper evaluated the technique in the context of single task supervised learn-
+ing and mentioned continual learning as one of the motivations. Given that Net2Net
+enables the zero-shot transfer of knowledge to the expanded network, we use this idea
+of function preserving transformations to achieve zero-shot knowledge transfer in the
+proposed uniﬁed model.
+Rusu et al. (2016) proposed the idea of Progressive Networks that explicitly sup-
+ports the transfer of features across a sequence of tasks. The progressive network starts
+with a single column or model (neural network) and new columns are added as more
+tasks are encountered. Each time the network learned a task, the newly added column
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+Table 1: Comparison of different models in terms of the desirable properties they fulﬁll.
+Model
+Property
+Knowledge
+Retention
+Knowledge
+Transfer
+Parameter
+Efﬁciency
+Model
+Expansion
+EWC
+✓
+✓
+IMM
+✓
+✓
+✓
+iCaRL
+✓
+✓
+NCM
+✓
+✓
+LwF
+✓
+GEM
+✓
+✓
+✓
+Net2Net
+✓
+✓
+Progressive Nets
+✓
+✓
+✓
+Network of Experts
+✓
+✓
+✓
+Piggyback
+✓
+✓
+HAT
+✓
+✓
+✓
+(corresponding to the task) is “frozen” to ensure that “knowledge” can not be lost. Each
+new column uses the layer-wise output from all the previous columns to explicitly en-
+able transfer learning. As a new column is added per task, the number of columns (and
+hence the number of network parameters) increases linearly with the number of tasks.
+Further, when a new column is added, only a fraction of the new capacity is actually
+utilized, thus each new column is increasingly underutilized. Another limitation is that
+during training, the model explicitly needs to know when a new task starts so that a new
+column can be added to the network. Similarly, during inference, the network needs to
+know the task to which the current data point belongs to so that it knows which col-
+umn to use. Aljundi, Chakravarty, and Tuytelaars (2016) build upon this idea and use a
+Network of Experts where each expert model is trained for one task. During inference,
+a set of gating autoencoders are used to select the expert model to query. This gating
+mechanism helps to reduce the dependence on knowing the task label for the test data
+points.
+Mallya, Davis, and Lazebnik (2018) proposed the piggyback approach to train the
+model on a base task and then learn different bit masks (for parameters in the base
+network) for different tasks. One advantage as compared to Progressive Networks is that
+only 1 bit is added per parameter of the base model (as compared to 1 new parameter
+per parameter of the base model). The shortcoming of the approach, however, is that
+knowledge can be transferred only from the base task to the subsequent tasks and not
+between different subsequent tasks.
+Table 1 compares the different lifelong learning models in terms of the desirable
+properties they fulﬁll. The table makes it very easy to determine which combination of
+models could be feasible. If we choose a parameter-inefﬁcient model, then the uniﬁed
+model will be parameter inefﬁcient which is clearly undesirable. Further, we want at
+least one of the component models to have expansion property so that the capacity can
+be increased on the ﬂy. This narrows down the choice of the ﬁrst model to Net2Net.
+Since this model lacks both knowledge retention and knowledge transfer, we could
+pick either IMM, GEM or HAT as the second component. IMM is evaluated for very
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+few tasks while HAT requires the task ids to be known beforehand. In contrast, GEM
+is reported to work well for a large number of tasks (Lopez-Paz & Ranzato, 2017).
+Given these considerations, we choose GEM as the second component. Now, the uniﬁed
+model has all the four properties.
+3
+Tasks and Benchmark
+In this section, we describe the tasks, training, and the evaluation setup that we proposed
+for benchmarking the lifelong learning models in the context of sequential supervised
+learning. In a true lifelong learning setting, the training distribution can change arbitrar-
+ily and no explicit demarcation exists between the data distribution corresponding to the
+different tasks. This makes it extremely hard to study how model properties like catas-
+trophic forgetting and generalization capability evolve with the training. We sidestep
+these challenges by using a curriculum-based, simple and intuitive setup where we can
+have full control over the training data distributions. This setup gives us explicit control
+over when the model experiences different data distributions and in what order. Specif-
+ically, we train the models in the curriculum style setup (Bengio, Louradour, Collobert,
+& Weston, 2009) where the tasks are ordered by difﬁculty. We discuss the rationale
+behind using the curriculum approach in section 3.5. We consider the following three
+tasks as part of the benchmark:
+3.1
+Copy Task
+The copy task is an algorithmic task introduced in (Graves, Wayne, & Danihelka, 2014)
+to test whether the training network can learn to store and recall a long sequence of
+random vectors. Speciﬁcally, the network is presented with a sequence of randomly
+initialized, seven-bit vectors. Each such vector is followed by an eighth bit which serves
+as a delimiter ﬂag. This ﬂag is zero at all time steps except for the end of the sequence.
+The network is trained to generate the entire sequence except the delimiter ﬂag. The
+different levels are deﬁned by considering input sequences of different lengths. We start
+with input sequences of length 5 and increase the sequence length in the steps of 3 and
+go till the maximum sequence length of 62 (20 levels). We can consider arbitrarily
+large sequences but we restrict ourselves to maximum sequence length of 62 as none
+of the considered models were able to learn all these sequences. We report the bit-wise
+accuracy metric.
+3.2
+Associative Recall Task
+The associative recall task is another algorithmic task introduced in (Graves et al.,
+2014). In this task, the network is shown a list of items where each item is a sequence
+of randomly initialized 8-bit binary vectors, bounded on the left and the right by the
+delimiter symbols. First, the network is shown a sequence of items and then it is shown
+one of the items (from the sequence). The model is required to output the item that
+appears next from the ingested sequence. We set the length of each item to be 3. The
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+levels are deﬁned in terms of the number of items in the sequence. The ﬁrst level con-
+siders sequences with 5 items and the number of items is increased in steps of 3 per
+level, going till 20 levels where there are 62 items per sequence. We report the bit-wise
+accuracy metric.
+3.3
+Sequential Stroke MNIST Task
+Sequential Stroke MNIST (SSMNIT) task was introduced in (G¨ulc¸ehre, Chandar, &
+Bengio, 2017) with an emphasis on testing the long-term dependency modeling capa-
+bilities of the RNNs. In this task, each MNIST digit image I is represented as a sequence
+of quadruples {dxi, , dyi, eosi, eodi}T
+i=1. Here, T is the number of pen strokes needed to
+deﬁne the digit, (dxi, dyi) denotes the pen offset from the previous to the current stroke
+(can be 1, -1 or 0), eosi is a binary-valued feature to denote end of stroke and eodi is
+another binary-valued feature to denote end of the digit. The average number of strokes
+per digit is 40. Given a sequence of pen-stroke sequences, the task is to predict the se-
+quence of digits corresponding to each pen-stroke sequences in the given order. This is
+an extremely challenging task as the model is ﬁrst required to predict the digits based on
+the pen-stroke sequence, count the number of digits, and then generate the digits in the
+same order as the input after having processed the entire sequence of pen-strokes. The
+levels are deﬁned in terms of the number of digits that make up the sequence. Given
+that this task is more challenging than the other two tasks, we use a sequence of length 1
+(i.e. single digit sequences) for the ﬁrst level and increase the sequence length in steps
+of 1. Just like before, we consider 20 levels and report the per-digit accuracy as the
+metric.
+3.4
+Benchmark
+So far, we have considered the setup with three tasks and have deﬁned multiple levels
+within each task. Alternatively, we could think of each task as a “task distribution”
+and each level (within the task) as a task (within a “task distribution”). From now on,
+we employ the task-distribution / task notation to keep the discussion consistent with
+the literature in lifelong learning where multiple tasks are considered. Thus we have
+3 “task distributions” (Copy, Associative Recall, and SSMNIST) and multiple tasks
+(in increasing order of difﬁculty) per “task distribution”. To be closely aligned with
+the true lifelong learning setup, we train all the models in an online manner where
+the network sees a stream of training data. Further, none of the examples are seen
+more than once. A common setup in online learning is to train the model with one
+example at a time. Instead, we train the model using mini-batches of 10 examples
+at a time to exploit the computational beneﬁts in using mini-batches. However, we
+ensure that every mini-batch is generated randomly and that none of the examples are
+repeated so that a separate validation or test dataset is not needed. For each task (within
+a “task distribution”), we report the current task accuracy as an indicator of the model’s
+performance on the current task. If the running-average of the current task accuracy,
+averaged over last k batches, is greater-than or equal-to c%, the model is said to have
+“learned” the task and we can start training the model on the next task. If the model fails
+to learn the current task, we stop the training procedure and report the number of tasks
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+completed. Every model is trained for m number of mini-batches before it is evaluated
+to check if it has “learned” the task. Since we consider models with different capacity,
+some models could “learn” the task faster thus experiencing fewer examples. This
+setup ensures that each model is trained on the same number of examples. This training
+procedure is repeated for all the “task distributions”. k, m and c are the parameters of
+the benchmark and can be set to any reasonable value as long as they are kept constant
+for all tasks in a given “task distribution”. Speciﬁcally, we set k = 100, and m = 10000
+for all the tasks. c = 80 for Copy and c = 75 for Associative Recall and SSMNIST.
+In the lifelong learning setting, it is very important for the model to retain knowledge
+from the previous tasks while generalizing to the new tasks. Hence, each time the model
+“learns” a task, we evaluate it on all the previous tasks (that it has been trained on so
+far) and report the model’s performance (in terms of accuracy) for each of the previous
+task. Additionally, we also report the average of all these previous task accuracies and
+denote it as the per-task-previous-accuracy. When the model fails to learn a task and
+its training is stopped, we report both the individual per-task-previous-accuracy metrics
+and the average of these metrics, which is denoted as the previous-task-accuracy. While
+per-task-previous-accuracy metric can be used as a crude approximation to quantify
+the effect of catastrophic forgetting, we highlight that the metric, on its own, is an
+insufﬁcient metric. Consider a model which learns to solve just 1 task and terminates
+training after the 2nd task. When evaluated for backward transfer, it would be evaluated
+only on the 1st task. Now consider a model which just ﬁnished training on the 10th
+task. When evaluated for backward transfer, it would be evaluated on the ﬁrst 9 tasks.
+per-task-previous-accuracy metric favors models which stop training early and hence
+the series of per-task-previous-accuracy metrics is a more relevant measure.
+Another interesting aspect of lifelong learning is the generalization to unseen tasks.
+Analogous to the per-task-previous-accuracy and previous-task-accuracy, we consider
+the per-task-future-accuracy and future-task-accuracy. There is no success criteria as-
+sociated with this evaluation phase and the metrics are interpreted as a proxy of model’s
+ability to generalize to future “tasks”. In our benchmark, the tasks are closely related
+which makes it reasonable to test generalization to new tasks. Note that the benchmark
+tasks can have levels beyond 20 as well. We limited our evaluation to 20 levels as none
+of the models could complete all the levels.
+In the context of lifelong learning systems, the model needs to expand its capacity
+once it has saturated to make sure it can keep learning from the incoming data. We sim-
+ulate this scenario in our benchmark-setting as follows: If the model fails to complete
+a given task, we use some capacity expansion technique and expand the original model
+into a larger model. Speciﬁcally, since we are considering RNNs, we expand the size
+of the hidden state matrix. The expanded model is then allowed to train on the current
+task for 20000 iterations. From there, the expanded model is evaluated (and trained on
+subsequent tasks) just like a regular model. If the expanded model fails on any task,
+the training is terminated. Note that this termination criterion is a part of our evaluation
+protocol. In practice, we can evaluate the model as many times as we want. In the
+ablation studies, we consider a case where the model is expanded twice.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+1
+2
+3
+4
+5
+6
+7
+Task
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Accuracy
+Previous Tasks
+Current Task
+Future Tasks
+Figure 1: Per-level accuracy on previous tasks, current task, and future tasks for a 128
+dimensional LSTM trained in the SSMNIST “task distribution”. The model heavily
+overﬁts to the sequence length.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+3.5
+Rationale for using curriculum style setup
+For all the three “task distributions”, it can be reasonably argued that as the sequence
+length increases, the tasks become more challenging as the model needs to store/retrieve
+a much longer sequence. Hence, for each “task distribution”, we deﬁne a curriculum of
+tasks by controlling the length of the input sequences. We note that our experimental
+setup is different from the real-life setting in two ways: First, in the real-life, we may
+not know beforehand as to which data point belongs to which data (or task) distribution.
+Second, in real life, we have no control over the difﬁculty or complexity of the incoming
+data points. For the benchmark, we assume perfect knowledge of which data points
+belong to which task and we assume full control over the data distribution. This trade-
+off has several advantages:
+1. As the tasks are arranged in increasing order of difﬁculty, it becomes much easier
+to quantify the change in the model’s performance as the evaluation data distri-
+bution becomes different from the training data distribution.
+2. It enables us to extrapolate the capacity of the model with respect to the unseen
+tasks. If the model is unable to solve the nth task, it is unlikely to solve any of
+the subsequent tasks as they are harder than the current task. Thus, we can use
+the number of tasks solved (while keeping other factors like optimizer ﬁxed) as
+an ordinal indicator of the model’s capacity.
+3. As the data distribution becomes harder, the model is forced to use more and more
+of its capacity to learn the task.
+4. In general, given n tasks, there are n! ways of ordering the task and the model
+should be evaluated on all these combinations as the order of training tasks could
+affect the model’s performance. Having the notion of the curriculum gives us a
+natural way to order the tasks.
+To highlight the fact that curriculum-based training is not trivial, we show the per-
+formance of LSTM in the SSMNIST task in ﬁgure 1. We can see that training on
+different tasks makes the model highly susceptible to over-ﬁtting to any given task and
+less likely to generalize across tasks.
+Capacity saturation can happen because of two reasons in our proposed benchmark:
+1. The model is operating in a lifelong learning setting whereas the model learns
+a new task, it also needs to spend some capacity to retain knowledge about the
+previous tasks.
+2. As the sequence length increases, the new tasks require more capacity to be
+learned.
+Given these factors, it is expected that as the model learns new tasks, its capacity
+would be strained, thus necessitating solutions that enable the model to increase its
+capacity on the ﬂy.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+4
+Model
+In this section, we ﬁrst describe how the rehearsal setup is used in the GEM model
+and how the function preserving transformations can be used in the Net2Net model.
+Next, we describe how we extend the Net2Net model for RNNs. Then, we describe
+how the proposed model leverages both these mechanisms in a uniﬁed lifelong learning
+framework.
+4.1
+Gradient Episodic Memory (GEM)
+In this section, we provide a brief overview of the Gradient Episodic Memory (Lopez-
+Paz & Ranzato, 2017) and how is it used for alleviating catastrophic forgetting while
+ensuring positive transfer on the backward tasks.
+The basic idea is to store some input examples corresponding to each task (that the
+model has been trained on so far) in a memory buffer B. In practice, the buffer would
+have a ﬁxed size, say Bsize. If we know T, the number of tasks that the model would
+encounter, we could reserve Bsize/T number of slots for each task. Alternatively, we
+could start with the ﬁrst task, use all the slots for storing the examples from the ﬁrst
+task. Then, as we progress through tasks, we keep reducing the number of memory
+slots per task. While selecting the examples to store in the buffer, we just save the last
+few examples from each task. Speciﬁcally, we store only 1 minibatch of examples (10
+examples) per task and ﬁnd that even this small amount of data is sufﬁcient.
+As the model is training on the lth task, care is taken to ensure that the current gradi-
+ent updates do not increase the loss on the examples already saved in the memory. This
+is achieved as follows: Given that the model is training on the lth task, we ﬁrst compute
+the parameter gradient with respect to the data for the current task, which we denote as
+the current task gradient or as gl. Then a parameter gradient is computed corresponding
+to each of the previous tasks and is denoted as the previous task gradient. If the current
+gradient gl increases the loss on any of the previous tasks, it is projected to the closest
+gradient ˜gl (where closeness is measured in terms of L2 norm) such that the condition
+is no more violated. Whether the current task gradient increases the loss on any of
+the previous tasks can be checked by computing the dot product between current task
+gradient and the previous task gradient (corresponding to the given previous task). The
+projected gradient update ˜gl can be obtained by solving the following set of equations
+minimize ˜gl
+1
+2
+∥gl −˜gl∥2
+2
+subject to
+⟨˜gl, gk⟩≥0 for all k < l.
+(1)
+To solve (1) efﬁciently, the authors use the primal of a Quadratic Program (QP) with
+inequality constraints:
+minimizez
+1
+2z⊤Cz + p⊤z
+subject to
+Az ≥b,
+(2)
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+where C ∈Rp×p, p ∈Rp, A ∈R(t−1)×p, and b ∈Rt−1. The dual problem of (2) is:
+minimizeu,v
+1
+2u⊤Cu −b⊤v
+subject to
+A⊤v −Cu = p,
+v ≥0.
+(3)
+If (u⋆, v⋆) is a solution to (3), then there is a solution z⋆to (2) satisfying Cz⋆= Cu⋆
+(Dorn, 1960).
+The primal GEM QP (1) can be rewritten as:
+minimizez
+1
+2z⊤z −g⊤z + 1
+2g⊤g
+subject to
+Gz ≥0,
+where G = −(g1, . . . , gt−1), and the constant term g⊤g is discarded. This new equation
+is a QP on p variables (where p is the number of parameters of the neural network).
+Since the network could have a lot of parameters, it is not feasible to solve this equation
+and the dual of the GEM QP is considered:
+minimizev
+1
+2v⊤GG⊤v + g⊤G⊤v
+subject to
+v ≥0,
+(4)
+since u = G⊤v + g and the term g⊤g is constant. This is a QP on t −1 ≪p variables
+(where t is the number of observed tasks so far). Solution for the dual problem (4), v⋆,
+can be used to recover the projected gradient update as ˜g = G⊤v⋆+ g. The authors rec-
+ommend adding a small constant γ ≥0 to v⋆as it helps to bias the gradient projection
+to updates that favoured beneﬁcial backwards transfer.
+We refer to this projection step as computing the GEM gradient and the resulting
+update as the GEM update. Since the projected gradient is only constrained to not
+increase the loss on the previous examples, a beneﬁcial backward transfer is possible.
+There are several downsides of using the GEM model. First, the projection of cur-
+rent task gradient regularizes the model, thereby decreasing its effective capacity. This
+effect can be seen in ﬁgure 2 where for all the three “task distributions”, the green curve
+(Large LSTM model which does not use the GEM update) consistently outperforms the
+the red curve (LSTM model which uses the GEM update) both in terms of current task
+accuracy and in terms of numbers of tasks completed. We counter this limitation by
+using the functional transformations to enable capacity expansion. Another downside
+is the cost - both in terms of computation and memory - of storing and rehearsing over
+the previous examples. We found that for all our experiments, storing just 10 examples
+per task is sufﬁcient to get beneﬁt from the GEM model. Hence the memory footprint
+of storing the training examples is very small and almost negligible as compared to the
+memory cost of persisting different copies of the model. The computational overhead
+of computing the GEM gradient could be reduced to some extent by controlling the fre-
+quency at which the model rehearses on the previous examples and future work could
+look at a more systematic approach to eliminate or reduce this computational cost.
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+4.2
+Net2Net
+Training a lifelong learning system on a continual stream of data can be seen as train-
+ing a model with an inﬁnite amount of data. As the model experiences more and more
+data points, the size of its effective training dataset increases and eventually the net-
+work would have to expand its capacity to continue training. Net2Net (Chen et al.,
+2015) proposed a very simple technique, based on function preserving transformations,
+to achieve zero-shot knowledge transfer when expanding a small, trained network (re-
+ferred to as the teacher network) into a large, untrained network (referred to as the
+student network). Given a teacher network represented by the function y = f(x, θ)
+(where θ refers to the network parameters), a new set of parameters φ are chosen
+such that ∀x, f(x, φ) = g(x, θ). The paper considered two variants of this approach
+- Net2WiderNet which increases the width of an existing network and Net2DeeperNet
+which increases the depth of the existing network. The main beneﬁt of using function-
+preserving transformations is that the student network immediately performs as well as
+the original network without having to go through a period of low performance.
+We use the Net2WiderNet for expanding the capacity of the model. The Net2WiderNet
+formulation is as follows:
+Assume that we start with a fully connected network where we want to widen layers
+i and i + 1. The weight matrix associated with layer i is W (i) ∈Rm×n and that
+associated with layer i + 1 is W (i+1) ∈Rn×p. Layer i may use any element-wise non-
+linearity. When we widen layer i, the weight matrix W (i) expands into U (i) to have
+q output units where q > n. Similarly, when we widen layer i + 1, the weight matrix
+W (i+1) expands into U (i+1) to have q input units.
+A random mapping function g : {1, 2, · · · , q} →{1, 2, · · · , n}, is deﬁned as:
+g(j) =
+ j
+j ≤n
+random sample from {1, 2, · · · n}
+j > n
+For expanding W (i), the columns of U (i) are randomly chosen from W (i) using g
+as shown:
+U (i)
+k,j = W (i)
+k,g(j)
+Notice that the ﬁrst n columns of W (i) are copied directly into U (i).
+The rows of U (i+1) are randomly chosen from W (i+1) using g as shown:
+U (i+1)
+j,h
+=
+1
+|{x|g(x) = g(j)}|W (i+1)
+g(j),h
+Similar to the previous case, the ﬁrst n rows of W (i+1) are copied directly into
+U (i+1).
+The replication factor, (given by
+1
+|{x|g(x)=g(j)}|), is introduced to make sure that the
+output of the two models is exactly the same. This procedure can be easily extended
+to multiple layers. Similarly, the procedure can be used for expanding convolutional
+networks (where layers will have more convolution channels) as convolution is multi-
+plication by a doubly block circulant matrix).
+Once the training network has been expanded, the newly created larger network can
+continue training on the incoming data. In theory, there is no restriction on how many
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+times the Net2Net transformation is applied though we limit to using the transformation
+only once for most of our experiments.
+While Chen et al. (2015) mention lifelong learning as one of their motivations, they
+only focused on transfer learning from smaller network to a larger network for the
+single-task setup. Secondly, they considered the Net2Net transformation in the con-
+text of feed-forward and convolutional models. Our work is the ﬁrst attempt to use
+Net2Net style function transformations for model expansion in the context of lifelong
+learning or even for sequential models.
+4.3
+Extending Net2Net for RNNs
+In this section, we discuss the applicability of the Net2Net formulation for the RNNs in
+the context of lifelong learning.
+The Net2WiderNet transformation makes two recommendations about the training
+of the student network. The ﬁrst is that the learning rate for the student network may be
+reduced by an order of 10. This argument seems useful in the original setup in which
+Net2Net is proposed: training the student model over the same data on which the teacher
+model was trained. In the context of lifelong learning, the model does not see the same
+data again and the data distribution changes with the task. Hence the argument about
+lowering the learning rate does not apply. Our preliminary experiments showed that
+reducing the learning rate degrades the performance of the model. Hence we decided
+not to reduce the learning rate after the expansion.
+The second and more important recommendation is that a small amount of random
+noise should be added to the student network to break the symmetry. In our initial
+experiments, we found that adding noise is a requirement and the model without noise
+performs extremely poor. This is in contrast to the feed-forward setting where the model
+works quite well even without using noise.
+In the case of RNNs, when we apply the Net2Wider transformation, the condi-
+tion number of the hidden-to-hidden matrices increases drastically and it becomes ill-
+conditioned. Recall that the condition number is deﬁned as the ratio of the largest
+singular value of the matrix to its smallest singular value. The ideal condition num-
+ber would be 1 (as is the case of orthogonal matrices) and ill-conditioned networks are
+harder to train. Without adding noise, the condition number becomes inﬁnity after ex-
+pansion. This is due to the presence of correlated rows in the matrix. One way to get
+around this problem is to add a small amount of noise which helps to precondition the
+weight matrices and hence reduce their condition number. The issue with adding ran-
+dom noise is that it breaks down the equality condition and hence comes with a trade-off
+- A higher amount of random noise reduces the condition number more (make it better
+conditioned) but pushes the output of the newly instantiated student network away from
+the predictions of the old teacher network.
+To that end, we propose a simple extension to the noise addition procedure which
+ensures that the output of the student and the teacher networks remain the same while
+taking care of the preconditioning aspect. Let us say that we had the weight matrix
+Wm×n which we expanded into Um×p using the Net2WiderNet transformation (where
+p > n). U would have some columns of W replicated. Let us say that the ith column
+was replicated j times. Then, we would generate a noise matrix of small random values
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+of size m×j. The columns from this noise matrix would be added to columns that were
+replicated from ith column of the input matrix W. The noise matrix is generated such
+that for any row in the matrix, the sum of elements in that row of the noise matrix is 0.
+It can be shown mathematically that this transformation gives the exact same output as
+the case of no noise. We have to employ this procedure to make sure that the random
+noise we add sums up to 0. Since the given noise is random, it eliminates the correlation
+between rows and columns of the expanded weight matrix. Since the noise sums up to
+0, it does ensure that the output of the student network is the same as that of the teacher
+network.
+How do we generate a matrix of random values where the sum of values along each
+row is 0? We describe a technique to generate a vector of random numbers such that the
+values sum up to 1 and then we can use the technique multiple times to sample multiple
+rows to form the matrix. Let us say we want to generate a vector of random values of
+length k such that the values sum to 1. We ﬁrst sample k −1 random points in the range
+(0, 1). Note that all these k−1 values will be smaller than 1 and larger than 0. We added
+the numbers 0 and 1 to this sequence and sort the sequence in the ascending order. This
+gives us a sorted sequence of k + 1 points where each point lies in the range [0, 1] with
+the ﬁrst value being 0 and the last value being 1. We take pairwise difference of values
+between the adjacent points i.e. (second value - ﬁrst value), (third value - second value)
+and so on. Summing up this sequence of values would give us (last value - ﬁrst value)
+as all the other terms would cancel out. Since the ﬁrst value is 0 and the last value is 1,
+the sum of the sequence of resulting k points is 1. From this sequence of numbers, we
+can subtract 1/k and the resulting sequence would exactly sum up to 0. These steps are
+also described in Algorithm 1. Additionally, we scale the noise so that it is in the same
+range as the magnitude of the weights of the teacher network. Scaling the noise does
+not change the sum of the noise elements as both the positive and the negative elements
+get scaled by the same amount and still cancel each other. We use this strategy while
+using the expansion step.
+Algorithm 1 Generating a random-valued vector of length k where the values sum to 0
+1: procedure GENERATOR(k)
+2:
+Sample k −1 random points in the range (0, 1).
+3:
+Add values 0 and 1 to the sequence of sampled values.
+4:
+Sort the sequence and create a new sequence by subtracting the pairwise values
+from the sorted sequence.
+5:
+The resulting sequence of k values will sum to 1 (described in the text).
+6:
+From each of the values, subtract 1/k to ensure that the resulting sequence of
+random values sums up to 0.
+4.4
+Uniﬁed Model
+We now describe how we combine the catastrophic forgetting solution (GEM) and the
+capacity expansion solution (functional transformations) to come up with a more suit-
+able model for lifelong learning. Given a “task distribution”, we randomly initialize a
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+model, reset the episodic memory to be empty and start training the model on the ﬁrst
+task (simplest task). Once a task is learned, the model starts training on the subsequent,
+more difﬁcult tasks. When we are training the model on the lth task, the episodic mem-
+ory already has some examples corresponding to the ﬁrst l −1 tasks. The current task
+gradient is projected with respect to the previous task gradients to ensure that it does
+not increase the loss associated with any of the examples in the episodic memory. The
+projected GEM Gradient is used to update the weights of the model (GEM Update).
+The model is trained on the current task for a ﬁxed number of iterations. The last m
+training examples from the current task are stored in the episodic memory for use in the
+subsequent tasks. In general, the m examples can be selected with some more sophis-
+ticated strategy though Lopez-Paz and Ranzato (2017) reports, and we validate, that
+using just the last m samples works well in practice.
+If the model complete learning the current task (i.e. achieves a threshold amount of
+accuracy after training), the model can start training on the next task. If the model fails
+to learn the current task, and has not been expanded so far, the model is expanded to
+a larger model and is allowed to train further on the current task. Once the expanded
+model is trained, it is re-evaluated to check if it has learned the task. If it has, the model
+progresses to the next task, otherwise, the training procedure is terminated. Irrespective
+of how much is the current task accuracy, the model is evaluated on all the tasks - to
+measure its previous task accuracy and future task accuracy.
+4.5
+Analysis of the computational and memory cost of the proposed
+model
+As noted in section 1, an important desideratum in lifelong learning models is that the
+computational and the memory costs of the model should ideally grow sublinearly as the
+model is trained on new tasks. In the context of our proposed model, the computational
+and memory costs can change in the following ways:
+1. The Net2Net component expands the model. In this case, the expanded model
+would take more resources (both in terms of parameters and time) than the earlier
+model. We note that the expansion step does not happen for every new task and
+is performed only when the model’s capacity saturates. This is in contrast to
+approaches like Rusu et al. (2016) where a new copy of the network is added
+every time a new task is introduced thus increasing both the parameters and the
+compute time linearly with the number of tasks. In our case, the frequency of
+expansion is sublinear in the number of tasks.
+2. The GEM model stores some examples (in a buffer) from the previous tasks and
+performs gradient computation with respect to those examples, along with the
+gradient computation for the current examples. As noted in section 4.1, we could
+keep the buffer size to be ﬁxed and replace some examples from the previous tasks
+as new examples are observed while making sure that all the tasks are represented
+through examples in the buffer. In practice, we found that storing a few exam-
+ples per task is sufﬁcient to get beneﬁt from the GEM model (as also observed
+by Lopez-Paz and Ranzato (2017)), making the memory footprint negligible. As
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+noted earlier, future work could look at some systematic ways of selecting the
+examples from the buffer thus reducing the computational overhead.
+One beneﬁcial side effect of using Net2Net expansion is the zero-shot knowledge
+transfer that further amortizes the cost of training a newly initialized larger model -
+either from a smaller, pre-trained model or from dataset corresponding to the tasks
+encountered so far.
+5
+Experiments
+5.1
+Models
+For each “task distribution”, we consider a standard recurrent (LSTM) model operating
+in the lifelong learning setting. We consider the different aspects of training a lifelong
+learning system and describe how the model variants can account these aspects. We
+start with an LSTM model with hidden state size of 128 and refer to this model as the
+small-Lstm model. This model has sufﬁcient capacity to learn the ﬁrst few tasks. We
+start training the (small-Lstm) model as described in section 3.4. To avoid catastrophic
+forgetting, we could additionally use the GEM update when training the model. The
+resulting model is referred to as the small-Lstm-Gem model. After learning some tasks,
+the model would have used up all its capacity (since it is retaining the knowledge of the
+previous tasks as well). In this case, we could expand the model’s capacity using the
+Net2Net transformation and the model with this capability is referred to as the small-
+Lstm-Gem-Net2Net model. This is the model we propose. Alternatively, we could have
+started the training with a larger model (large-Lstm model) and could have used the
+GEM update (large-Lstm-Gem model) to counter forgetting. The strategy of always
+starting training with a large network would not work in practice because in the lifelong
+learning setting we do not know what network would be sufﬁciently large to learn all
+the tasks beforehand. If we start with a very large model, we would need a lot more
+computational resources to train the model and the model would be very prone to over-
+ﬁtting. Our proposed model (small-Lstm-Gem-Net2Net) gets around this problem by
+increasing the capacity on the ﬂy as and when needed. For the large-Lstm model family,
+we set the size of the hidden layer to be 256. Our empirical analysis shows that it is
+possible to expand the models to a size much larger than their current size without
+interfering with the GEM update.
+For the performance on the current task, large-Lstm model can be treated as the gold
+standard since this model has the largest capacity among all the models considered.
+Unlike the models which use the GEM Update, this model does not have to “use” some
+of its capacity for retaining the knowledge of the previous tasks. For the performance
+on the previous tasks (catastrophic forgetting), we consider the large-Lstm-Gem model
+as the gold standard as this model has the largest capacity among all the models and
+is speciﬁcally designed to counter catastrophic forgetting. While we do not have a
+gold standard for the Future Task Accuracy, both large-Lstm-Gem and large-Lstm are
+reasonable models to compare with. Overall, we have three different gold standards for
+three setups (and metrics) and we compare our proposed model to these different gold
+standards (each specialized for a speciﬁc use-case).
+19
+
+================================================================================
+PAGE 20
+================================================================================
+
+5.2
+Hyper Parameters
+All the models are implemented using PyTorch 0.4.1 (Paszke et al., 2017). Adam op-
+timizer (Kingma & Ba, 2014) is used with a learning rate of 0.001. We used one layer
+LSTM models with hidden dimensions of size 128 and 256. Net2Net is used to expand
+LSTM models of size 128 to 256. For the GEM model, we keep one minibatch (10 ex-
+amples) of data per task for obtaining the projected gradients. We follow the guidelines
+and hyperparameter conﬁgurations as speciﬁed in the respective papers for both GEM
+and Net2Net models.
+0
+2
+4
+6
+8
+10
+12
+14
+Task
+0.75
+0.80
+0.85
+0.90
+0.95
+Accuracy
+0
+2
+4
+6
+8
+10
+Task
+0.74
+0.75
+0.76
+0.77
+Accuracy
+small-Lstm-Gem-Net2Net
+large-Lstm
+large-Lstm-Gem
+Expanding small-Lstm-Gem
+2
+4
+6
+8
+10
+12
+Task
+0.60
+0.65
+0.70
+0.75
+0.80
+0.85
+0.90
+Accuracy
+Figure 2: Current Task Accuracy for the different models on the three “task distribu-
+tions” (Copy, Associative Recall, and SSMNIST respectively). On the x-axis, we plot
+the index of the task on which the model is training currently and on the y-axis, we
+plot the accuracy of the model on that task. Higher curves have higher current task
+accuracy and curves extending more have completed more tasks. For all the three “task
+distributions”, our proposed small-Lstm-Gem-Net2Net model clears either more levels
+or same number of levels as the large-Lstm-Gem model. Before the blue dotted line, the
+proposed model is of much smaller capacity (hidden size of 128) as compare to other
+two models which have a larger hidden size (256). Hence the larger models have better
+accuracy initially. Capacity expansion technique allows our proposed model to clear
+more tasks than it would have cleared otherwise.
+5.3
+Results
+Figure 2 shows the trend of the current task accuracy for the different models on the
+three “task distributions”. In these plots, a higher curve corresponds to the model that
+has higher accuracy on the current task and models which learn more tasks are spread
+out more along the x-axis. We compare the performance of the proposed model small-
+Lstm-Gem-Net2Net with the gold standard large-Lstm model. We additionally compare
+with large-Lstm-Gem model as both this model and the proposed model are constrained
+to use some of their capacity on the previous tasks. Hence it provides a more realistic
+estimate of the strength of the proposed model. It also allows us to study the effect of the
+GEM Update on the model’s effective capacity (in terms of the number of tasks cleared).
+The blue dotted line corresponds to the expansion step when the model is not able to
+learn the current task and had to expand. This shows that using the capacity expansion
+technique from Net2Net enables learning on newer tasks. We highlight that before
+expansion, the proposed model small-Lstm-Gem-Net2Net had a much smaller capacity
+(128 hidden dims) as compared to the other two models which started with a much
+larger capacity (256 hidden dims). This explains why the larger models have much
+20
+
+================================================================================
+PAGE 21
+================================================================================
+
+better performance in the initial stages. Post expansion, the proposed model overtakes
+the GEM based model in all the cases (in terms of the number of tasks solved). We can
+observe that in all the cases, large-Lstm model outperforms the large-Lstm-Gem model
+which suggests that using the Gem Update comes at the cost of reducing the capacity
+for the current task. Using capacity expansion techniques with GEM enables the model
+to account for this loss of capacity.
+Figure 3 shows the trend of the previous task accuracy for the different models.
+A higher bar corresponds to better accuracy on the previous tasks (more resilience to
+catastrophic forgetting). We compare the performance of the proposed model small-
+Lstm-Gem-Net2Net with the gold standard model large-Lstm-Gem. We additionally
+compare with the large-Lstm model to demonstrate that GEM Update is essential to
+have a good performance on the previous tasks. The most important observation is the
+relative performance of the proposed small-Lstm-Gem-Net2Net model and the large-
+Lstm-Gem model. The small-Lstm-Gem-Net2Net model started as a smaller model,
+consistently learned more tasks than large-Lstm-Gem model and is still almost as good
+as large-Lstm-Gem model in terms of Previous Task Accuracy. This shows that the pro-
+posed model is very robust to catastrophic forgetting while being very good at learning
+the current task. We also observe that for all the three “task distributions”, the models
+using the GEM update are more resilient to catastrophic forgetting as compared to the
+models without the GEM Update.
+Models
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+Accuracy
+Models
+0.72
+0.73
+0.74
+0.75
+0.76
+0.77
+Accuracy
+large-Lstm
+small-Lstm-Gem-Net2Net
+large-Lstm-Gem
+Models
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+Accuracy
+Figure 3: Previous Task Accuracy for the different models on the three “task distribu-
+tions” (Copy, Associative Recall, and SSMNIST respectively). Different bars represent
+different models and on the y-axis, we plot the average previous task accuracy (aver-
+aged for all the tasks that the model learned). Higher bars have better accuracy on the
+previously seen tasks and are more robust to catastrophic forgetting. For all the three
+“task distributions”, the proposed models are very close in performance to the large-
+Lstm-Gem models and much better than the large-Lstm models.
+Figure 4 shows the trend of the future task accuracy for different models. A higher
+bar corresponds to better accuracy on the future (unseen) tasks. Since we do not have
+any gold standard for this setup, we consider both large-Lstm-Gem and large-Lstm mod-
+els as they both are reasonable models to compare with. The general trend is that our
+proposed model is quite close to the reference models for 2 out of 3 tasks. Note that both
+the larger models started training with a much larger capacity and further, the large-Lstm
+model is not constrained by the GEM Update and hence the maximum amount of ef-
+fective capacity. This could be one reason why the model can outperform our proposed
+model for one of the tasks.
+21
+
+================================================================================
+PAGE 22
+================================================================================
+
+Models
+0.4
+0.5
+0.6
+0.7
+Accuracy
+large-Lstm-Gem
+small-Lstm-Gem-Net2Net
+large-Lstm
+Models
+0.5
+0.6
+0.7
+0.8
+Accuracy
+Models
+0.0
+0.1
+0.2
+0.3
+0.4
+Accuracy
+Figure 4: Future Task Accuracy for the different models on the three “task distribu-
+tions” (Copy, Associative Recall, and SSMNIST respectively). Different bars represent
+different models and on the y-axis, we plot the average future task accuracy (averaged
+for all the tasks that the model learned). Higher bars have better accuracy on the previ-
+ously unseen tasks and are more beneﬁcial for achieving knowledge transfer to future
+tasks. Even though the proposed model does not have any component for speciﬁcally
+generalizing to the future tasks, we expect the proposed model to generalize at least
+as well as the large-Lstm-Gem model and comparable to large-Lstm. Interestingly, our
+model outperforms the large-Lstm model for Copy task and is always better than (or as
+good as) the large-Lstm-Gem model.
+We also consider the heatmap plots where we plot the accuracy of different models
+(for different “task distributions”) as they are trained and evaluated on different tasks.
+As pointed out in section 3.4, the aggregated metrics (current task accuracy, previous
+task accuracy, etc) are not sufﬁcient to compare the performance of different models
+and ﬁne-grained analysis is useful for having a holistic view. We observe that for the
+large-Lstm model, the large values are concentrated along the diagonal while for the
+small-Lstm-Gem-Net2Net and the large-Lstm-Gem models, the high values are concen-
+trated in the lower diagonal region indicating that the two models are quite resilient
+to catastrophic forgetting. Additionally, note that while the large-Lstm-Gem model
+appears to be more resilient to catastrophic forgetting, the small-Lstm-Gem-Net2Net
+model consistently clears more tasks. Note that even though we are evaluating the
+models for all the tasks in the benchmark, we are restricting the heatmap to only show
+evaluation results for the highest task index that the model could solve. This results in
+square-shaped heatmaps which are easier to analyze.
+It is important to note that we are using a single proposed model (small-Lstm-Gem-
+Net2Net) and comparing it with gold-standard models in 3 different contexts - perfor-
+mance on the current task, performance on the backward tasks and performance on
+the future tasks. Our model can provide strong performance on all the three tasks by
+countering catastrophic forgetting and by using capacity expansion.
+6
+Conclusion
+In this work, we study the problem of capacity saturation and catastrophic forgetting
+in lifelong learning in the context of sequential supervised learning. We propose to
+unify Gradient Episodic Memory (a catastrophic forgetting alleviation approach) and
+Net2Net (a capacity expansion approach) to develop a model that is more suitable for
+22
+
+================================================================================
+PAGE 23
+================================================================================
+
+1
+2
+3
+4
+5
+6
+7
+8
+9 10 11
+Training Task
+1
+2
+3
+4
+5
+6
+7
+8
+9 10 11
+Evaluation Task
+0.5
+0.6
+0.7
+0.8
+0.9
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Training Task
+1
+2
+3
+4
+5
+6
+7
+8
+9 10
+Evaluation Task
+0.6
+0.7
+0.8
+0.9
+1
+2
+3
+4
+5
+6
+7
+8
+9 10 11 12 13
+Training Task
+1 2 3 4 5 6 7 8 910111213
+Evaluation Task
+0.5
+0.6
+0.7
+0.8
+0.9
+(a) Copy Task
+1
+2
+3
+4
+5
+6
+7
+Training Task
+1
+2
+3
+4
+5
+6
+7
+Evaluation Task
+0.30
+0.45
+0.60
+0.75
+0.90
+1
+2
+3
+4
+5
+Training Task
+1
+2
+3
+4
+5
+Evaluation Task
+0.30
+0.45
+0.60
+0.75
+0.90
+1
+2
+3
+4
+5
+6
+7
+8
+9 10 11 12 13
+Training Task
+1 2 3 4 5 6 7 8 9101112
+Evaluation Task
+0.15
+0.30
+0.45
+0.60
+0.75
+0.90
+(b) SSMNIST Task
+Figure 5: Accuracy of the different models (small-Lstm-Gem-Net2Net, large-Lstm-Gem
+and large-Lstm respectively) as they are trained and evaluated on different tasks for the
+Copy and the SSMNIST “task distributions”. On the x-axis, we show the task on which
+the model is trained and on the y-axis, we show the accuracy corresponding to the
+different tasks on which the model is evaluated. We observe that for the large-Lstm
+model, the high accuracy values are concentrated along the diagonal which indicates
+that the model does not perform well on the previous task. In case of both small-Lstm-
+Gem-Net2Net and large-Lstm-Gem model, the high values are in the lower diagonal
+region indicating that the two models are quite resilient to catastrophic forgetting.
+23
+
+================================================================================
+PAGE 24
+================================================================================
+
+lifelong learning. We also propose a curriculum-based evaluation benchmark where
+the models are trained on a task with increasing levels of difﬁculty. This enables us to
+sidestep some of the challenges that arise when studying lifelong learning. We conduct
+experiments on the proposed benchmark tasks and show that the proposed model is
+better suited for the lifelong learning setting as compared to the two individual models.
+As future work, we would want to address the computational overhead associated with
+the GEM Update step.
+References
+Aljundi, R., Chakravarty, P., & Tuytelaars, T. (2016, November). Expert Gate: Lifelong
+Learning with a Network of Experts. ArXiv e-prints.
+Bengio, Y., Louradour, J., Collobert, R., & Weston, J. (2009). Curriculum learning.
+In Proceedings of the 26th annual international conference on machine learning
+(pp. 41–48).
+Carlson, A., Betteridge, J., Kisiel, B., Settles, B., Hruschka Jr, E. R., & Mitchell, T. M.
+(2010).
+Toward an architecture for never-ending language learning.
+In Aaai
+(Vol. 5, p. 3).
+Chaudhry, A., Dokania, P. K., Ajanthan, T., & Torr, P. H. S. (2018, January). Rie-
+mannian Walk for Incremental Learning: Understanding Forgetting and Intransi-
+gence. arXiv e-prints.
+Chen, T., Goodfellow, I., & Shlens, J. (2015). Net2net: Accelerating learning via
+knowledge transfer. arXiv preprint arXiv:1511.05641.
+Deng, J., Dong, W., Socher, R., Li, L.-J., Li, K., & Fei-Fei, L. (2009). Imagenet: A
+large-scale hierarchical image database. In Computer vision and pattern recogni-
+tion, 2009. cvpr 2009. ieee conference on (pp. 248–255).
+Dorn, W. S. (1960). Duality in quadratic programming. Quarterly of Applied Mathe-
+matics, 18(2), 155–162.
+Furlanello, T., Lipton, Z. C., Tschannen, M., Itti, L., & Anandkumar, A. (2018, May).
+Born Again Neural Networks. ArXiv e-prints.
+Graves, A., Wayne, G., & Danihelka, I. (2014, October). Neural Turing Machines.
+ArXiv e-prints.
+G¨ulc¸ehre, C¸ ., Chandar, S., & Bengio, Y. (2017). Memory augmented neural networks
+with wormhole connections. CoRR, abs/1701.08718. Retrieved from http://
+arxiv.org/abs/1701.08718
+Gutstein, S., Fuentes, O., & Freudenthal, E. (2008). Knowledge transfer in deep convo-
+lutional neural nets. International Journal on Artiﬁcial Intelligence Tools, 17(03),
+555–567.
+Hinton, G., Vinyals, O., & Dean, J.
+(2015).
+Distilling the knowledge in a neural
+network. arXiv preprint arXiv:1503.02531.
+Kingma, D. P., & Ba, J. (2014, December). Adam: A Method for Stochastic Optimiza-
+tion. ArXiv e-prints.
+Kirkpatrick, J., Pascanu, R., Rabinowitz, N., Veness, J., Desjardins, G., Rusu, A. A.,
+... Hadsell, R. (2016, December). Overcoming catastrophic forgetting in neural
+networks. ArXiv e-prints.
+24
+
+================================================================================
+PAGE 25
+================================================================================
+
+Lee, S.-W., Kim, J.-H., Jun, J., Ha, J.-W., & Zhang, B.-T.
+(2017).
+Overcoming
+catastrophic forgetting by incremental moment matching.
+In I. Guyon et al.
+(Eds.), Advances in neural information processing systems 30 (pp. 4652–4662).
+Curran Associates, Inc.
+Retrieved from http://papers.nips.cc/
+paper/7051-overcoming-catastrophic-forgetting-by
+-incremental-moment-matching.pdf
+Li, Z., & Hoiem, D. (2016). Learning without forgetting. In European conference on
+computer vision (pp. 614–629).
+Liu, X., Masana, M., Herranz, L., Van de Weijer, J., Lopez, A. M., & Bagdanov, A. D.
+(2018). Rotate your networks: Better weight consolidation and less catastrophic
+forgetting. arXiv preprint arXiv:1802.02950.
+Lomonaco, V., & Maltoni, D. (2017, 13–15 Nov). Core50: a new dataset and bench-
+mark for continuous object recognition. In S. Levine, V. Vanhoucke, & K. Gold-
+berg (Eds.), Proceedings of the 1st annual conference on robot learning (Vol. 78,
+pp. 17–26). PMLR. Retrieved from http://proceedings.mlr.press/
+v78/lomonaco17a.html
+Lopez-Paz, D., & Ranzato, M. A.
+(2017).
+Gradient episodic memory for con-
+tinual learning.
+In I. Guyon et al. (Eds.), Advances in neural information
+processing systems 30 (pp. 6467–6476).
+Curran Associates, Inc.
+Retrieved
+from http://papers.nips.cc/paper/7225-gradient-episodic
+-memory-for-continual-learning.pdf
+Mallya, A., Davis, D., & Lazebnik, S. (2018). Piggyback: Adapting a single network
+to multiple tasks by learning to mask weights. In Proceedings of the european
+conference on computer vision (eccv) (pp. 67–82).
+McCloskey, M., & Cohen, N. J. (1989). Catastrophic interference in connectionist
+networks: The sequential learning problem. In Psychology of learning and moti-
+vation (Vol. 24, pp. 109–165). Elsevier.
+Mensink, T., Verbeek, J., Perronnin, F., & Csurka, G. (2012). Metric learning for
+large scale image classiﬁcation: Generalizing to new classes at near-zero cost. In
+Computer vision–eccv 2012 (pp. 488–501). Springer.
+Paszke, A., Gross, S., Chintala, S., Chanan, G., Yang, E., DeVito, Z., ... Lerer, A.
+(2017). Automatic differentiation in pytorch. In Nips-w.
+Rebufﬁ, S.-A., Kolesnikov, A., Sperl, G., & Lampert, C. H. (2017). icarl: Incremental
+classiﬁer and representation learning. In Proc. cvpr.
+Ring, M. B. (1997). Child: A ﬁrst step towards continual learning. Machine Learning,
+28(1), 77–104.
+Romero, A., Ballas, N., Kahou, S. E., Chassang, A., Gatta, C., & Bengio, Y. (2014).
+Fitnets: Hints for thin deep nets. arXiv preprint arXiv:1412.6550.
+Rusu, A. A., Rabinowitz, N. C., Desjardins, G., Soyer, H., Kirkpatrick, J.,
+Kavukcuoglu, K., ... Hadsell, R. (2016). Progressive neural networks. arXiv
+preprint arXiv:1606.04671.
+Serr`a, J., Sur´ıs, D., Miron, M., & Karatzoglou, A. (2018, January). Overcoming catas-
+trophic forgetting with hard attention to the task. arXiv e-prints.
+Silver, D. L., & Mercer, R. E. (2002). The task rehearsal method of life-long learn-
+ing: Overcoming impoverished data. In Conference of the canadian society for
+computational studies of intelligence (pp. 90–101).
+25
+
+================================================================================
+PAGE 26
+================================================================================
+
+Silver, D. L., Yang, Q., & Li, L. (2013). Lifelong machine learning systems: Be-
+yond learning algorithms. In Aaai spring symposium: Lifelong machine learning
+(Vol. 13, p. 05).
+Solomonoff, R. J. (1989). A system for incremental learning based on algorithmic
+probability. In Proceedings of the sixth israeli conference on artiﬁcial intelli-
+gence, computer vision and pattern recognition (pp. 515–527).
+Thrun, S. (1996). Explanation-based neural network learning. In Explanation-based
+neural network learning (pp. 19–48). Springer.
+Thrun, S. (1998). Lifelong learning algorithms. In Learning to learn (pp. 181–209).
+Springer.
+Thrun, S. (2012). Explanation-based neural network learning: A lifelong learning
+approach (Vol. 357). Springer Science & Business Media.
+Zenke, F., Poole, B., & Ganguli, S. (2017, March). Continual Learning Through Synap-
+tic Intelligence. arXiv e-prints.
+7
+Appendix
+7.1
+Results
+Current Task Accuracy
+Task Id
+small-Lstm-Gem-Net2Net
+large-Lstm
+large-Lstm-Gem
+1
+95.03
+96.77
+96.77
+2
+91.29
+98.07
+97.85
+3
+95.11
+98.04
+96.283
+4
+91.83
+97.86
+94.308
+5
+88.03
+96.48
+91.446
+6
+83.58
+94.44
+88.27
+7
+83.107 *
+91.55
+84.61
+8
+85.67
+88.00
+81.66
+9
+82.82
+86.06
+79.52
+10
+81.25
+83.90
+77.64
+11
+77.12
+82.01
+12
+80.35
+13
+78.78
+Table 2: Current Task Accuracy for the different models for the Copy task distribution.
+The row with “*” denotes the task at which the proposed model expanded. Capacity
+expansion technique allows our proposed model to clear more tasks than it would have
+cleared otherwise. The proposed small-Lstm-Gem-Net2Net model clears more levels
+than the large-Lstm-Gem model.
+26
+
+================================================================================
+PAGE 27
+================================================================================
+
+Task Id
+small-Lstm-Gem-Net2Net
+large-Lstm
+large-Lstm-Gem
+1
+75.99
+76.17
+76.17
+2
+74.5 *
+76.57
+75.63
+3
+75.6
+76.9
+75.79
+4
+76.1
+76.03
+75.49
+5
+75.29
+75.3
+74.99
+6
+74.56
+74.9
+74.38
+7
+75.38
+8
+75.5
+9
+75.38
+10
+75.07
+11
+74.8
+Table 3: Current Task Accuracy for the different models for the Associative Recall task
+distribution. The row with “*” denotes the task at which the proposed model expanded.
+Capacity expansion technique allows our proposed model to clear more tasks than it
+would have cleared otherwise. The proposed small-Lstm-Gem-Net2Net model clears as
+many levels as the large-Lstm-Gem model.
+Task Id
+small-Lstm-Gem-Net2Net
+large-Lstm
+large-Lstm-Gem
+1
+89.71
+90.59
+90.59
+2
+77.67
+86.71
+86.33
+3
+73.86
+88.08
+86.51
+4
+74.437
+88.12
+84.68
+5
+71.14
+89.32
+79.13
+6
+67.84 *
+90.5
+7
+61.24
+90.97
+8
+90.3
+9
+89.89
+10
+88.49
+11
+81.64
+12
+74.4
+13
+67.8
+Table 4: Current Task Accuracy for the different models for the SSMNIST task dis-
+tribution. The row with “*” denotes the task at which the proposed model expanded.
+Capacity expansion technique allows our proposed model to clear more tasks than it
+would have cleared otherwise. The proposed small-Lstm-Gem-Net2Net model clears
+more levels than the large-Lstm-Gem model.
+27
+
+================================================================================
+PAGE 28
+================================================================================
+
+Previous Task Accuracy
+large-Lstm
+small-Lstm-Gem-Net2Net
+large-Lstm-Gem
+58.15
+82.97
+90.76
+Table 5: Previous Task Accuracy for the different models for the Copy task distribution.
+The proposed models are very close in performance to the large-Lstm-Gem models and
+much better than the large-Lstm models.
+large-Lstm
+small-Lstm-Gem-Net2Net
+large-Lstm-Gem
+75.2
+76.4
+76.6
+Table 6: Previous Task Accuracy for the different models for the Associative Recall task
+distribution. The proposed models are very close in performance to the large-Lstm-Gem
+models and much better than the large-Lstm models.
+large-Lstm
+small-Lstm-Gem-Net2Net
+large-Lstm-Gem
+51.31
+83.01
+82.92
+Table 7: Previous Task Accuracy for the different models for the SSMNIST task dis-
+tribution. The proposed models are very close in performance to the large-Lstm-Gem
+models and much better than the large-Lstm models.
+Future Task Accuracy
+large-Lstm
+small-Lstm-Gem-Net2Net
+large-Lstm-Gem
+56.55
+60.08
+56.55
+Table 8: Future Task Accuracy for the different models for the Copy task distribution.
+large-Lstm
+small-Lstm-Gem-Net2Net
+large-Lstm-Gem
+74.10
+73.22
+73.14
+Table 9: Future Task Accuracy for the different models for the Associative Recall task
+distribution. The proposed models are very close in performance to the large-Lstm-Gem
+models and much better than the large-Lstm models.
+7.2
+Accuracy of different models for different task distributions
+and tasks
+In the following ﬁgures, we plot the accuracy of the different models (small-Lstm-Gem-
+Net2Net, large-Lstm-Gem and large-Lstm respectively) as they are trained and evaluated
+28
+
+================================================================================
+PAGE 29
+================================================================================
+
+large-Lstm
+small-Lstm-Gem-Net2Net
+large-Lstm-Gem
+37.01
+26.52
+22.58
+Table 10: Future Task Accuracy for the different models for the SSMNIST task dis-
+tribution. The proposed models are very close in performance to the large-Lstm-Gem
+models and much better than the large-Lstm models.
+on different tasks for the Copy and the SSMNIST “task distributions”. On the x-axis,
+we show the task on which the model is trained and on the y-axis, we show the accuracy
+corresponding to the different tasks on which the model is evaluated. We observe that
+for the large-Lstm model, the high accuracy values are concentrated along the diagonal
+which indicates that the model does not perform well on the previous task. In the case
+of both small-Lstm-Gem-Net2Net and large-Lstm-Gem model, the high values are in the
+lower diagonal region indicating that the two models are quite resilient to catastrophic
+forgetting.
+29
+
+================================================================================
+PAGE 30
+================================================================================
+
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+Training Task
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+Evaluation Task
+1.00 0.86 0.86 0.86 0.85 0.85 0.83 0.83 0.85 0.83 0.83
+0.57 0.99 0.90 0.87 0.86 0.85 0.82 0.82 0.82 0.82 0.83
+0.52 0.67 0.99 0.91 0.86 0.84 0.80 0.79 0.78 0.78 0.79
+0.52 0.59 0.75 0.96 0.88 0.84 0.78 0.77 0.76 0.76 0.76
+0.51 0.57 0.65 0.78 0.89 0.87 0.78 0.75 0.75 0.75 0.75
+0.50 0.56 0.61 0.68 0.79 0.87 0.86 0.77 0.76 0.74 0.74
+0.49 0.54 0.58 0.64 0.71 0.79 0.94 0.86 0.79 0.76 0.74
+0.49 0.54 0.56 0.61 0.66 0.71 0.83 0.91 0.84 0.79 0.75
+0.48 0.53 0.55 0.59 0.64 0.67 0.74 0.83 0.85 0.84 0.76
+0.48 0.52 0.54 0.57 0.61 0.64 0.70 0.75 0.79 0.85 0.77
+0.48 0.52 0.53 0.56 0.60 0.62 0.66 0.70 0.73 0.80 0.75
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Figure 6: small-Lstm-Gem-Net2Net model for the Copy task
+30
+
+================================================================================
+PAGE 31
+================================================================================
+
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Training Task
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Evaluation Task
+1.00
+0.88
+0.89
+0.90
+0.89
+0.89
+0.89
+0.88
+0.87
+0.87
+0.54
+1.00
+0.96
+0.97
+0.97
+0.96
+0.96
+0.95
+0.94
+0.95
+0.47
+0.58
+1.00
+0.99
+0.97
+0.97
+0.96
+0.95
+0.95
+0.94
+0.51
+0.56
+0.57
+0.97
+0.94
+0.92
+0.91
+0.92
+0.92
+0.91
+0.53
+0.55
+0.54
+0.83
+0.93
+0.87
+0.87
+0.88
+0.88
+0.86
+0.53
+0.56
+0.52
+0.75
+0.84
+0.90
+0.84
+0.86
+0.84
+0.82
+0.52
+0.54
+0.52
+0.64
+0.78
+0.82
+0.86
+0.84
+0.82
+0.81
+0.52
+0.53
+0.51
+0.56
+0.71
+0.75
+0.80
+0.82
+0.81
+0.80
+0.53
+0.53
+0.50
+0.53
+0.60
+0.71
+0.76
+0.78
+0.80
+0.78
+0.52
+0.52
+0.50
+0.51
+0.55
+0.67
+0.73
+0.74
+0.77
+0.77
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Figure 7: large-Lstm-Gem model for the Copy task
+31
+
+================================================================================
+PAGE 32
+================================================================================
+
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10 11 12 13
+Training Task
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+Evaluation Task
+1.00 0.58 0.49 0.44 0.41 0.41 0.40 0.38 0.41 0.41 0.41 0.42 0.43
+0.54 1.00 0.58 0.54 0.52 0.51 0.50 0.50 0.50 0.50 0.50 0.49 0.49
+0.47 0.55 1.00 0.60 0.56 0.53 0.50 0.47 0.51 0.50 0.49 0.49 0.49
+0.51 0.55 0.57 1.00 0.61 0.55 0.53 0.52 0.51 0.50 0.50 0.49 0.49
+0.53 0.53 0.53 0.59 0.99 0.61 0.56 0.55 0.54 0.53 0.53 0.53 0.53
+0.53 0.55 0.52 0.55 0.80 0.96 0.59 0.56 0.56 0.55 0.55 0.54 0.55
+0.52 0.54 0.53 0.52 0.56 0.78 0.92 0.85 0.57 0.56 0.55 0.55 0.55
+0.52 0.54 0.54 0.51 0.54 0.56 0.83 0.89 0.85 0.59 0.58 0.56 0.56
+0.53 0.53 0.54 0.50 0.53 0.54 0.65 0.81 0.87 0.83 0.78 0.58 0.57
+0.52 0.53 0.54 0.50 0.52 0.53 0.54 0.73 0.80 0.84 0.81 0.76 0.58
+0.52 0.53 0.54 0.50 0.51 0.52 0.52 0.59 0.75 0.79 0.82 0.79 0.77
+0.52 0.53 0.54 0.51 0.50 0.51 0.51 0.54 0.61 0.75 0.77 0.81 0.78
+0.52 0.53 0.53 0.50 0.51 0.51 0.49 0.52 0.55 0.71 0.74 0.76 0.79
+0.45
+0.60
+0.75
+0.90
+Figure 8: large-Lstm model for the Copy task
+32
+
+================================================================================
+PAGE 33
+================================================================================
+
+1
+2
+3
+4
+5
+6
+7
+Training Task
+1
+2
+3
+4
+5
+6
+7
+Evaluation Task
+0.98
+0.76
+0.84
+0.92
+0.93
+0.93
+0.96
+0.45
+0.96
+0.69
+0.78
+0.88
+0.89
+0.93
+0.27
+0.52
+0.96
+0.75
+0.88
+0.90
+0.88
+0.21
+0.37
+0.60
+0.97
+0.86
+0.86
+0.87
+0.19
+0.27
+0.47
+0.61
+0.97
+0.81
+0.85
+0.16
+0.21
+0.38
+0.50
+0.62
+0.96
+0.76
+0.14
+0.17
+0.32
+0.43
+0.54
+0.63
+0.96
+0.15
+0.30
+0.45
+0.60
+0.75
+0.90
+Figure 9: small-Lstm-Gem-Net2Net model for the SSMNIST task
+33
+
+================================================================================
+PAGE 34
+================================================================================
+
+1
+2
+3
+4
+5
+Training Task
+1
+2
+3
+4
+5
+Evaluation Task
+0.98
+0.83
+0.84
+0.95
+0.93
+0.45
+0.98
+0.75
+0.87
+0.89
+0.22
+0.55
+0.97
+0.72
+0.81
+0.14
+0.35
+0.58
+0.98
+0.77
+0.19
+0.25
+0.46
+0.56
+0.96
+0.15
+0.30
+0.45
+0.60
+0.75
+0.90
+Figure 10: large-Lstm-Gem model for the SSMNIST task
+34
+
+================================================================================
+PAGE 35
+================================================================================
+
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10 11 12 13
+Training Task
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+Evaluation Task
+0.98 0.40 0.39 0.39 0.42 0.37 0.43 0.47 0.49 0.49 0.49 0.47 0.39
+0.45 0.98 0.45 0.52 0.50 0.43 0.45 0.43 0.39 0.37 0.32 0.28 0.25
+0.22 0.52 0.98 0.54 0.57 0.63 0.59 0.59 0.55 0.51 0.42 0.40 0.33
+0.14 0.38 0.50 0.99 0.61 0.63 0.64 0.64 0.62 0.59 0.45 0.37 0.33
+0.19 0.29 0.40 0.53 0.99 0.68 0.69 0.69 0.68 0.67 0.60 0.46 0.40
+0.17 0.25 0.34 0.46 0.60 0.99 0.72 0.72 0.70 0.69 0.68 0.60 0.55
+0.12 0.22 0.29 0.40 0.52 0.64 0.99 0.73 0.73 0.72 0.71 0.67 0.62
+0.10 0.19 0.25 0.35 0.46 0.56 0.67 0.99 0.73 0.70 0.70 0.67 0.66
+0.10 0.16 0.23 0.31 0.41 0.50 0.59 0.68 0.99 0.70 0.70 0.68 0.69
+0.10 0.15 0.20 0.29 0.37 0.45 0.53 0.60 0.68 0.99 0.73 0.71 0.72
+0.09 0.13 0.18 0.26 0.34 0.41 0.48 0.55 0.60 0.70 0.99 0.74 0.70
+0.08 0.12 0.17 0.23 0.31 0.37 0.44 0.51 0.55 0.62 0.72 0.99 0.70
+0.08 0.11 0.16 0.22 0.29 0.34 0.41 0.47 0.50 0.56 0.63 0.70 0.98
+0.2
+0.4
+0.6
+0.8
+Figure 11: large-Lstm model for the SSMNIST task
+35

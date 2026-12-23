@@ -1,0 +1,747 @@
+PAPER ID: 1805.09657v4
+NUMBER OF PAGES: 17
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Learning compositionally through attentive
+guidance
+Dieuwke Hupkes1 and Anand Kumar Singh2 and Kris Korrel2 and German
+Kruszewski3 and Elia Bruni1
+1 ILLC, University of Amsterdam
+2 University of Amsterdam
+3 Facebook AI Research
+{d.hupkes, e.bruni}@uva.nl, {anand.singh, kristan.korrel}@student.uva.nl,
+germank@fb.com
+Abstract. While neural network models have been successfully applied
+to domains that require substantial generalisation skills, recent studies
+have implied that they struggle when solving the task they are trained
+on requires inferring its underlying compositional structure. In this pa-
+per, we introduce Attentive Guidance, a mechanism to direct a sequence
+to sequence model equipped with attention to ﬁnd more compositional
+solutions. We test it on two tasks, devised precisely to assess the compo-
+sitional capabilities of neural models, and we show that vanilla sequence
+to sequence models with attention overﬁt the training distribution, while
+the guided versions come up with compositional solutions that ﬁt the
+training and testing distributions almost equally well. Moreover, the
+learned solutions generalise even in cases where the training and testing
+distributions strongly diverge. In this way, we demonstrate that sequence
+to sequence models are capable of ﬁnding compositional solutions without
+requiring extra components. These results helps to disentangle the causes
+for the lack of systematic compositionality in neural networks, which can
+in turn fuel future work.
+1
+Introduction
+In the past decade, neural network research has made astonishing progress on
+many tasks that require signiﬁcant generalisation abilities, such as machine trans-
+lation, visual reasoning and playing complex games such as Go [1,2,3]. However,
+despite these empirical successes on human tasks, the form of generalisation such
+models exhibit diverges strongly from human type generalisation, which becomes
+visible when attacking systems with adversarial examples [4] or testing them on
+data with a diﬀerent distribution than the training data [5].
+One key problem appears to be that neural networks trained with our current
+learning paradigms do not ﬁnd solutions exhibit systematic compositionality [6,5],
+an element which has shown to be crucial for systems to behave in a more human-
+like manner [7]. Neural networks seem to rely strongly on pattern matching and
+arXiv:1805.09657v4  [cs.CL]  5 Jul 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+memorisation, but humans – on the other hand – are known to have a strong
+preference for systematic, compositional solutions [8]. To give an example: If a
+human knows how to walk from their hotel (site 000) to the conference site (110)
+via road t1 and to reach a nice restaurant (011) from there via road t2, they
+won’t have troubles to go from their hotel to the restaurant by composing these
+two routes, even if they are otherwise unfamiliar in the city (we will revisit this
+example later in the ﬁrst of our experiments).
+The lack of systematic compositionality in the solutions found by neural
+networks does not only result in data-hungry models that require large amounts
+of training data, but also severely limits their applicability in domains that
+require exactly this type of generalisation, such as language. An increasing
+amount of hybrid approaches that explicitly build in compositional components
+in connectionist models [9,10,11], but little is known about inducing compositional
+solutions in purely connectionist models, such as LSTMs [12] and GRUs [13].
+Understanding how to make compositional solutions emerge without losing the
+attractive properties of vanilla recurrent models provides an advantage over
+hand-engineering compositional structures, as the latter does not easily generalise
+to diﬀerent domains and might require very large amounts of data.
+In this paper, we hypothesise that this lack of compositionality is due to
+recurrent models’ disability to distinguish salient patterns from spurious ones.
+For instance, from a linguistics perspective, in the sentence the man with the hat
+walks in the park, walks in the park may be such a reusable subsequence, whereas
+hat walks in is not, regardless of how often it may have occured in a corpus.
+We explore a novel approach that addresses exactly this problem, by providing
+additional information to the attention component of a vanilla seq2seq [1,14]
+model during training. This extra information, which we call Attentive Guidance
+(AG), guides the model to compositionally attend to the input while generating
+its output, and with this provides a learning bias that guides the model to
+converge to more compositional solutions.
+We test AG on two diﬀerent datasets that were both speciﬁcally designed
+to test the compositional generalisation abilities of neural networks: the lookup
+table task [6] and the symbol rewriting task [15]. On both datasets, using
+AG consistently and robustly changes the types of solutions found to be more
+compositional.
+2
+Related work
+The ability to learn compositionally by combining small components into larger
+parts is considered one of the hallmarks of human intelligence [16,7, ]. Composi-
+tionality and systematicity have long since played a prominent role in research
+about language [17,18], where it explains that we are able to comprehend expres-
+sions that we have never seen or heard before but are composed of parts that we
+already know, but it has also been proposed as a core aspect of understanding
+visual concepts [7,8] and even of our general motor skills [19].
+
+================================================================================
+PAGE 3
+================================================================================
+
+Given the integral importance of compositional learning, designing machine
+learning models that are capable of discovering and exploiting compositional
+explanations for data has received a lot of interest in diﬀerent communities. One
+important line of work focuses on combining separate custom modules in a more
+complex architecture [20,3]. However, the modules in this case are typically ﬁxed
+and not learned, while the whole system is trained on program traces, and thus
+it receives a strong supervision on how to decompose the tasks. An approach
+to address this is to supervise (neural network) modules on explicitly deﬁned
+data transformations and let a controller issue the desired sequence of operations
+[9,21,22], that can potentially be recursive [23]. These models can learn to perform
+well on complex tasks, but require quite heavy supervision of both the modules
+and the controller, and are constraint in terms of the number of available data
+transformations and how they can be combined. Another approach that is more
+akin to the one we take is that of [24], where, in the context of visual reasoning,
+they propose a new diﬀerentiable architecture speciﬁcally designed to facilitate
+reasoning.
+While some of these newly introduced models are promising steps towards
+ﬁnding more generally applicable solutions for compositional learning, they still
+lack the generality of popular recurrent sequence models such as LSTMs [12] and
+GRUs [13]. The latter, however, have been shown to struggle when it comes to
+learning compositional rules that allow for generalisation outside their train set
+distribution. For example, [5] and [6] show that when the training and testing
+distributions are manipulated such that generalisation requires ﬁnding such
+compositional structures, vanilla LSTMs do not succeed at generalisation to this
+testing space.
+In this paper, we explore whether supervising the model’s attention can help
+it generalise in more systematic ways. This technique has been tried before in
+the context of VQA [25,26] and Machine Translation [27]. Diﬀerently from them,
+here we use it to test our speciﬁc hypothesis.
+3
+Attentive Guidance
+It is well known that a ﬁnite set of input-output pairs can be described in many
+diﬀerent ways [28,29]. In the space of all potential solutions, one extreme is
+to simply memorise all pairs, which does not oﬀer any means to extrapolate
+to new inputs; on the other end of the spectrum we ﬁnd solutions that abide
+by the principle of minimal description length, which provides much stronger
+generalisation capacity [30,31]. Vanilla seq2seq models can in theory represent
+many diﬀerent solutions on this spectrum, but – as it turns out – are very unlikely
+to converge to the type of compositional solutions that we desire when they are
+trained with our current learning paradigms.
+We hypothesise that this is – in part – due to the fact that, within the current
+learning paradigms, very little information is provided regarding the type of
+solutions that we would like a model to ﬁnd. As a consequence, models are unable
+to distinguish salient from non-salient patterns and end up memorising patterns
+
+================================================================================
+PAGE 4
+================================================================================
+
+that may seem reasonable given the training data, but are not when considering
+the underlying system. For instance, a model might memorise the previously
+mentioned composed path from hotel to conference to restaurant as a whole and
+may then not be able to go to the restaurant from the conference site if the latter
+was reached from a gym rather than the hotel.
+In this paper, we investigate if we can use the attentive component of a
+seq2seq model to explicitly tell the model what the salient subsequences of the
+input are and how they should be attended in a compositional way and as such
+bias models to ﬁnd more compositional solutions.
+Concretely, we transmit this bias to a network by adding an extra loss term
+to the objective function used to train a model, which represents the diﬀerence
+between the model’s computed attention and the target attention pattern:
+LAG = 1
+T
+ T
+X
+t=1
+N
+X
+i=1
+−ai,t log ˆai,t
+!
+,
+where T is the length of the target output sequence, N is the length of the input
+sequence, ˆai,t is the decoder-computed attention of input token i at time t and
+ai,t is its corresponding attention target. We weight the original loss of the model
+and the AG loss with their corresponding weighting factors.
+The target attention pattern speciﬁes how the input should be attended in
+a compositional way, we thus call the use of this additional loss term AG. A
+schematic of attentive guidance is given in Figure 1.1
+4
+Experiments
+To test the eﬀectiveness of AG, we look at two diﬀerent data sets, both speciﬁcally
+designed to test the compositional generalisation abilities of recurrent models:
+the lookup tables task [6] and the symbol rewriting task [15]. We discuss both
+datasets below.
+4.1
+Lookup tables
+[6] proposed the lookup table composition task as a simple setup to test com-
+positional behaviour. The task consists in computing the meaning of sequences
+of lookup tables. These lookup tables are bijective mappings from one binary
+string of length L to another binary string of the same length and are – together
+with their input – presented to a network as sequences of words. For instance,
+a potential input sequence could be 000 t1 t2 (from the hotel take path t1
+and then path t2); computing its meaning would involve ﬁrst looking up 000 t1
+(where do I get when I take path t1 from the hotel), and then applying t2 to its
+result. 2
+1 If the paper is accepted, we will make our code available.
+2 Note that we use polish notation, to facilitate an incremental computation of the
+outcome.
+
+================================================================================
+PAGE 5
+================================================================================
+
+◦◦◦◦
+◦◦◦◦
+◦◦◦◦
+000
+t3
+t1
+Encoder
+0.1
+[
+0.5
+0.4 ]
+0.3
+[
+0.4
+0.3 ]
+0.1
+[
+0.2
+0.7 ]
+[ 1 0 0 ]
+[ 0 1 0 ]
+[ 0 0 1 ]
+D(a, ˆa)
+◦◦◦◦
+◦◦◦◦
+◦◦◦◦
+ct = P
+i ˆai,tei
+ˆai,t = MLP(ei,dt)
+P
+j ˆaj,t
+a
+D(a, ˆa) = −P
+i ai log ˆai
+◦◦◦◦
+◦◦◦◦
+◦◦◦◦
+Decoder
+000
+101
+011
+◦◦◦◦◦◦◦◦
+◦◦◦◦
+◦◦◦◦
+◦◦◦◦◦◦◦◦
+Fig. 1: At each time step t, the AG-guided model infers a variable-length alignment
+weight vector ˆa based on the current target state ht and all source states. The
+Cross Entropy D between ˆa and the one-hot AG target a is computed. A context
+vector ct is calculated as the weighted average, according to ˆa over all the encoder
+states and is then concatenated with the output of the previous step to generate
+the next prediction.
+Because applying the lookup tables themselves is nothing more than rote
+memorisation, the diﬃculty of the task resides solely in inferring the compositional
+structure from the input-output sequences. The task performance of the network
+is thus directly linked to the extent to which the solution a network inferred is
+compositional, without being conﬂated by other factors. [6] show that a vanilla
+LSTM model converges to a solution that generalises to the test set for only very
+few initialisations, while the vast majority of trained networks does not exhibit
+compositional behaviour.
+Data Following [6], we use 8 randomly generated 3-bit atomic lookup tables
+and the 64 possible length-two compositions of these atomic tables. For each of
+these 64 compositions, we randomly take out 2 (out of 8) inputs for testing, a
+condition we call heldout inputs. While [6] consider only this condition, we create
+two incrementally more diﬃcult conditions: heldout compositions and heldout
+tables. For the heldout compositions condition, we remove 8 randomly chosen
+compositions from the training set entirely, allowing us to test how the model
+generalises to combinations of tables that never occurred in the training set. With
+the heldout tables condition, we test to what extent the model can generalise to
+compositions with tables t7 and t8 that occur in the training set atomically (e.g.
+000 t7) but never in any composition. The training set consists of remaining
+atomic tables (excluding t7 and t8) and remaining length-two compositions.
+
+================================================================================
+PAGE 6
+================================================================================
+
+Input
+Target
+AG Target
+Atomic
+000 t1
+000 011
+0 1
+001 t2
+001 000
+0 1
+. . .
+. . .
+Composed
+001 t2 t1
+001 000 011
+0 1 2
+110 t2 t3
+110 001 000
+0 1 2
+. . .
+. . .
+Fig. 2: Examples of 3bit lookup tables and a length-two composition. Note that
+the order of presentation is following Polish notation, allowing the encoder to
+process the input right away rather than having to wait until the very last input
+symbol. The AG target is a sequence of indices that represent to which symbols
+in the input sequence the decoder should attend.
+Training signal Following [6], we deﬁne the training signal to be the entire
+sequence of outputs for the input sequence, including the intermediate compu-
+tation steps. To the beginning of the target sequence, we append an additional
+step which asks to identify the input to the sequence of tables. Some examples of
+input-output sequences can be found in Figure 2.
+AG signal We deﬁne the AG target as a sequential reading of the input: during
+the ﬁrst step, the network should identify the input of the composition (000 in
+Figure 1), in the second and third step, the targets corresponds to the ﬁrst and
+second table that should be applied (t3 and t1 in Figure 1).
+4.2
+Symbol rewriting
+To demonstrate the eﬀectiveness and generalisability of AG, we test its perfor-
+mance also on a second task, proposed recently by [15], to test to what extent
+neural networks models can infer linguistic-like structure from a dataset. The
+task they propose consists in rewriting a sequence of input symbols {x1, . . . , xn}
+to a sequence of output symbols {Yi,1, . . . , Yi,n}, following a simple context-free
+grammar. Every of the 40 input symbols xi should be rewritten as a sequence of
+3 (distinct) symbols from its own output alphabet Yi, where each symbol in this
+alphabet can take on 16 diﬀerent values.
+[15] show that seq2seq models trained on this task perform consistently very
+well on diﬀerent examples of the same distribution, but generalise very poorly to
+sequences with fewer or more input symbols than seen in training. This indicates
+that also for this task models rely more on memorising spurious patterns than
+inferring the underlying pattern, which makes this task very suitable as testbed
+for AG.
+Data For our experiments we use the exact same data as [15], whose training
+data consist of 100.000 pairs with input lengths within [5 −10]. Crucially, there
+
+================================================================================
+PAGE 7
+================================================================================
+
+L: X = {A, B},
+YA = {a1, a2, a3}, YB = {b1, b2, b3}.
+a1 →a11|a12, a2 →a21|a22, a3 →a31|a32
+b1 →b11|b12,
+b2 →b21|b22,
+b3 →b31|b32
+Input
+Valid output for L
+AG target
+AAB
+a21a32a12a11a22a32b13b21b32
+000111222
+Fig. 3: An example grammar for the symbol rewriting task, together with a valid
+input-output pair for this grammar.
+are no repetitions of symbols in the input sequences. There are four diﬀerent
+test sets, that test generalisation capacity in diﬀerent scenarios. The examples
+in the Standard test set are drawn from the same distribution as the train data;
+Repeat is a set where the length distribution is kept identical, but repetitions
+introduced in the input sequences are allowed; Short consists of shorter input
+sequences ([1, 4]), and Long consists of longer sequences ([11, 15]). All data sets
+are non-exhaustive and sampled randomly from all valid input-output pairs. For
+model selection, a validation set is created by sampling inputs with length [3−12]
+(including inputs with repetitions), thus containing examples from all diﬀerent
+testing conditions.
+Training signal Following [15], we deﬁne the training signal on the target output
+that occurs in the dataset for a particular input sequence. Note that because
+the mapping from input to output is not a function (one input is connected
+with multiple outputs), a grammatically correct output that is diﬀerent from the
+target output available in the training set will be (partly) considered a mistake.
+AG signal For every output symbol, we deﬁne the attention target to be the
+position of the input word from which it was generated. That is, for the ﬁrst
+three output symbols, the attention target corresponds to the ﬁrst input symbol,
+the second three output symbols should attend to the second input symbol, and
+so on.
+5
+Results
+We compare a standard encoder-decoder model (baseline) with models trained
+with AG (guided). The two model types are identical from an architectural
+perspective, but – as described before – the guided model has the additional
+training objective to minimise the cross-entropy loss between the calculated
+attention vectors and a provided target attention vectors in its backward pass.
+To take apart the learnability of the target attention patterns and their eﬀect
+on the learned solution, in the analysis section of this paper we evaluate also
+the impact of replacing the calculated attention vectors in the forward pass of a
+model with the target attention vectors (oracle guidance).
+
+================================================================================
+PAGE 8
+================================================================================
+
+5.1
+Lookup Tables
+To understand the robustness of AG over diﬀerent parameter settings, we run a
+grid search over multiple model sizes and attention mechanisms.3 For each condi-
+tion (baseline and guided), we search through embedding and hidden layer sizes
+{16, 32, 64 and 128} and {32, 64, 128, 256 and 512}, respectively. Furthermore,
+we test three diﬀerent alignment models for the attention mechanism: dot where
+the attention weights are computed by taking a dot-product between the encoder
+and decoder hidden state; mlp, where instead a multilayer perceptron (MLP)
+is used and full focus, a new alignment mechanism where the context vector is
+used to gate the decoder input. We experiment with computing the attention
+before (pre-rnn attention) and after (post-rnn attention) the recurrency in the
+decoder (following [32] and [33], respectively). More details about the diﬀerent
+attention mechanisms can be found in the supplementary materials. We run each
+conﬁguration 3 times and investigate the development of the accuracy of the
+resulting models on heldout inputs, heldout tables and heldout compositions.
+Model size Our grid search conﬁrms the ﬁndings of [6] that vanilla recurrent
+models cannot solve the lookup table task, irrespective of alignment model, place
+of the attention and network size. The baseline performance slightly increases with
+hidden layer size, but never reaches an average accuracy of higher than 30% across
+the heldout data, even though all models have a near-perfect performance on the
+training data. The guided models, on the other hand, appear to require a certain
+hidden layer size to generalise well, although even the smallest guided models
+outperform the larger baseline models. To illustrate, we depict the development
+of the accuracy for the heldout tables case for all baseline (magenta) and guided
+(green) models in Figure 4.
+Furthermore, all baseline models exhibit overﬁtting on the heldout data,
+whereas the guided models do not overﬁt at all: although smaller models do
+not always reach a high validation accuracy, their validation loss never increases
+during training. In Figure 5, we plot the development of the loss on all test sets
+for a typical run of the best baseline and guided conﬁgurations. Importantly,
+while the training loss converges quickly, the validation loss keeps decreasing
+steadily for much longer, which can be explained by the inﬂuence of the AG loss.
+Attention mechanisms The baseline models are indiﬀerent with respect to
+both the alignment model and the location of the attention. For the guided models,
+the full focus alignment model combined with pre-rnn attention outperform all
+other conditions.
+Evaluation of best conﬁgurations For both the baseline and the guided
+models we pick the conﬁguration that has the best performance across the
+3 We found that GRU models behave better for the lookup table task for both AG
+and guided models. In our further experiments with lookup tables, we therefore only
+use GRU units.
+
+================================================================================
+PAGE 9
+================================================================================
+
+Fig. 4: Accuracy on the easiest generalisation condition – heldout tables – for all
+models in our grid search. The plot illustrates the accross the board diﬀerence
+between the two models: even the worst models trained with attentive guidance
+(green dotted lines) generalise better than the best baseline models (magenta
+lines).
+heldout data. We ﬁnd the best baseline conﬁguration to be a model with an
+embedding size of 128 and a hidden layer size of 512, whereas the best guided
+conﬁguration has 16 and 512 nodes for embeddings and hidden layers, respectively.
+To evaluate the chosen conﬁgurations, we generate 4 new instances of training
+and testing data, generated with similar criteria, but with diﬀerent instances.
+For each conﬁguration and sample we train two models, resulting in 8 diﬀerent
+runs for both baseline and guided models. The average accuracies can be found
+in Figure 6.
+As expected, all baseline models fail to capture a compositional strategy
+and perform poorly across all test sets. All guided models, however, achieve
+a near perfect generalisation accuracy to the simplest case of generalisation
+and also generalise well to compositions that are not seen at all during training
+(heldout compositions). For the most diﬃcult case of compositionality that requires
+using tables compositionally that are only seen atomically (heldout tables) the
+generalisation accuracy goes slightly down, and not all models converge to a
+perfect performance.
+Overall, these results provide a clear demonstration that attentive guidance
+very eﬀectively directs models to more compositional solutions. Later, in the
+analysis section of this paper, we try to push the generalisation skills of the model
+even further, and provide a more in-depth analysis of the guided models.
+
+================================================================================
+PAGE 10
+================================================================================
+
+Fig. 5: Typical loss development for baseline and guided models on all diﬀerent
+test sets. Although both the baseline and models trained with attentive guidance
+converge on the training set (black lines), the baseline model overﬁts the training
+data, as indicated by the increasing loss for the diﬀerent testsets (magenta lines).
+The guided models, on the other hand, do not overﬁt at all: their loss on the test
+sets only decreases as the training progresses (green lines).
+5.2
+Symbol rewriting
+We perform again a modest grid search over embedding sizes {32, 64} and hidden
+layer sizes {64, 128, 256}. For the baseline model, we ﬁnd that the conﬁguration
+of 64x64 performs best, whereas the guided models require more parameters
+(32x256).4 As for attention mechanisms, both the baseline and the guided models
+using the mlp alignment and pre-rnn perform best. Following [15], we train all
+conﬁgurations 50 times and use the validation performance as stopping criterion.
+In Figure 7, we show the average performance of the guided models (green)
+and the baseline (magenta), using the error bars to indicate the score of the
+worst and best performing model, respectively. Although our scores are somewhat
+higher than those found by [15], they do conﬁrm that no baseline model can ﬁnd
+a solution covering all test set distributions. Overall, the guided models exhibit
+both a considerably larger accuracy accross test sets, and show signiﬁcantly less
+variance among diﬀerent runs. Additionally, the guided models converge much
+quicker than the baseline models (see Figure 8). In conclusion, using AG leads
+4 Given the high variance in the baseline performance, we ran our experiments also
+with the baseline model that has the same dimensions as the best guided model, but
+we did not ﬁnd strong diﬀerences.
+
+================================================================================
+PAGE 11
+================================================================================
+
+heldout
+inputs
+heldout
+compositions
+heldout
+tables
+0
+0.5
+1
+Sequence accuracy
+Guided
+Baseline
+Fig. 6: Average accuracies on all diﬀerent test sets for chosen conﬁgurations for the
+lookup-table task. The guided models (green) strongly outperform the baseline
+models (magenta) in all diﬀerent test conditions and exhibit a low variance across
+runs. The error bars indicate the performance of the worst and best performing
+model on an individual testset.
+also to an improvement in the symbol writing task, but does not completely solve
+it.
+6
+Analysis
+With our experiment we showed that AG consistently improves the compositional
+skills of seq2seq models. In particular, we observed that AG helps to decrease the
+variance between diﬀerent initialisations and strongly countereﬀects overﬁtting.
+We now provide a brief analysis of the learned models and assess the inﬂuence of
+the diﬀerent components of AG.
+6.1
+Attention Patterns
+The attention plots demonstrate that the guided models learned to generate
+an (almost) perfect attention pattern, which focuses on the right inputs at the
+right time. The baseline models, on the other hand, do not use their attention
+mechanism in a targetted way, as indicated by their diﬀused attention.
+6.2
+Sparse attentions
+We hypothesise that the eﬀect of AG could be due to the sparsity of the learned
+attention vectors, and investigate to what extent merely enforcing this sparsity
+can match the eﬀect of training with an AG target. We repeat experiments with
+a vanilla seq2seq model for which we ensure peakiness of the attention using
+Gumble softmax [34], but we did not ﬁnd similar improvements.
+
+================================================================================
+PAGE 12
+================================================================================
+
+Long
+Repeat
+Short
+Standard
+0
+0.5
+1
+sequence accuracy
+Guided
+Baseline
+Fig. 7: Average accuracies on all diﬀerent test sets for chosen conﬁgurations for
+the symbol rewriting task. The guided models (green) outperform the baseline
+models (magenta) in all diﬀerent test conditions and exhibit a low variance across
+runs. The error bars indicate the performance of the worst and best performing
+model on an individual testset.
+Standard
+Repeat
+Short
+Long
+Fig. 8: Loss development for chosen conﬁgurations on all four test sets of the
+symbol rewriting task. Both the guided (green) and the baseline (magenta) model
+exhibit overﬁtting on the symbol rewriting task, but the guided models take
+much less time to converge.
+6.3
+Oracle Guidance
+When probing the guided lookup table models to generalise to longer sequences,
+we observe that their attention becomes more diﬀuse (see Figure 11). This failure
+in producing the right attention patterns matches the performance of the models
+on longer compositions, which rapidly drops when the compositions get longer. To
+test to what extent this inability stems from the model’s diﬃculty to generalise
+the attention patterns to longer sequences, we investigate if we can push models
+to ﬁnd solutions for the task when instead of learning the attention patterns, we
+use oracle guidance.
+Our experiments with oracle guidance show that when the right attention
+vector is provided to a model a perfect performance is reached almost always
+
+================================================================================
+PAGE 13
+================================================================================
+
+Fig. 9: Attention plots for a heldout composition processed by a guided model
+(left) and a heldout input processed by a baseline model (right). The x-axis
+represents the input, the y-axis the output, the plot color represents the strength
+of the attention weights (black=0, white=1). E.g., we see that while generating
+the ﬁrst output (represented in the ﬁrst row), the attention of the guided model
+is focused on the ﬁrst symbol of the input, while the baseline attention is diﬀused.
+Fig. 10: The attention patterns for a short composition in the symbol rewriting
+task. The guided model (left) focuses on the input symbols that are relevant for
+the output symbol it is currently generating but the baseline model (right) does
+not.
+
+================================================================================
+PAGE 14
+================================================================================
+
+for both explored tasks. The diﬀerence between train and test performance are
+ﬂattened even in very extreme conditions, such as the very long lookup table
+sequences. We conjecture that this ﬁnding begs into question whether the current
+architecture optimally facilitates AG, and we propose that perhaps it would be
+more suitable to use two distinct models to learn the target outputs and the
+correct attention patterns.
+Fig. 11: An attention pattern for longer lookup table compositions (left) and
+accuracies on symbol rewriting for baseline, guided and oracle attention (right).
+7
+Conclusion
+In this paper, we focus on directing recurrent neural networks to ﬁnd more
+compositional solutions, focusing in particular on seq2seq models equipped with
+an attention mechanism. To do so, we use a technique we call attentive guidance,
+in which we guide the attention mechanism of a seq2seq model to attend to
+the individual components of the input sequence in a compositional way by
+providing an extra loss term at training time. We show that attentive guidance
+can successfully direct models to ﬁnd solutions for two tasks that were speciﬁcally
+designed to evaluate compositional abilities while leaving out other possibly
+confounding signals.
+A strong limitation of AG is the need of an additional supervision signal that
+may often not be available – especially when dealing with real world tasks. One
+potential direction for future work, which could potentially be interesting from a
+cognitive or linguistic perspective, is to investigate whether metadata available
+for some natural corpora (consider, e.g., prosody information), could be injected
+in models via the attention mechanism. Another promising research path would
+
+================================================================================
+PAGE 15
+================================================================================
+
+explore methods that automatically learn the pattern from data, or incorporate
+the positive eﬀects of attentive guidance in the architecture in another way, one
+could explore methods that would automatically learn the pattern from data,
+and as such create a compositional solution not by explicitly adding it, but by
+simply modulating information ﬂow.
+In summary, with these results we conﬁrm that (i) provided the right objective
+function, seq2seq models trained with gradient descent can ﬁnd compositional
+solutions without being enhanced with additional component that explicitly
+models compositionality; (ii) one of the obstacles that prevents vanilla seq2seq
+models to do so is their diﬃculty to distinguish salient patterns from spurious
+ones. Such ﬁndings provide strong support for keep focusing on seq2seq models
+to tackle compositionality, with the big advantage of maintaining rather simple
+and easy to train models.
+References
+1. Sutskever, I., Vinyals, O., Le, Q.V.: Sequence to sequence learning with neural
+networks. In: Advances in neural information processing systems (NIPS). (2014)
+3104–3112
+2. Silver, D., Huang, A., Maddison, C.J., Guez, A., Sifre, L., Van Den Driessche, G.,
+Schrittwieser, J., Antonoglou, I., Panneershelvam, V., Lanctot, M., et al.: Mastering
+the game of go with deep neural networks and tree search. nature 529 (2016)
+484–489
+3. Johnson, J., Hariharan, B., van der Maaten, L., Fei-Fei, L., Zitnick, C.L., Girshick,
+R.: Clevr: A diagnostic dataset for compositional language and elementary visual
+reasoning. In: Computer Vision and Pattern Recognition (CVPR), 2017 IEEE
+Conference on, IEEE (2017) 1988–1997
+4. Bender, E., Daumé III, H., Ettinger, A., Rao, S.: Proceedings of the ﬁrst workshop
+on building linguistically generalizable nlp systems. In: Proceedings of the First
+Workshop on Building Linguistically Generalizable NLP Systems. (2017)
+5. Lake, B.M., Baroni, M.: Still not systematic after all these years: On the composi-
+tional skills of sequence-to-sequence recurrent networks. CoRR abs/1711.00350
+(2017)
+6. Liška, A., Kruszewski, G., Baroni, M.: Memorize or generalize? searching for a
+compositional rnn in a haystack. arXiv preprint arXiv:1802.06467 (2018)
+7. Lake, B.M., Salakhutdinov, R., Tenenbaum, J.B.: Human-level concept learning
+through probabilistic program induction. Science 350 (2015) 1332–1338
+8. Schulz, E., Tenenbaum, J., Duvenaud, D.K., Speekenbrink, M., Gershman, S.J.:
+Probing the compositionality of intuitive functions. In: Advances in neural informa-
+tion processing systems. (2016) 3729–3737
+9. Reed, S., De Freitas, N.:
+Neural programmer-interpreters.
+arXiv preprint
+arXiv:1511.06279 (2015)
+10. Socher, R., Manning, C.D., Ng, A.Y.: Learning continuous phrase representations
+and syntactic parsing with recursive neural networks.
+In: Proceedings of the
+NIPS-2010 Deep Learning and Unsupervised Feature Learning Workshop. (2010)
+1–9
+11. Kuncoro, A., Dyer, C., Hale, J., Yogatama, D., Clark, S., Blunsom, P.: Lstms can
+learn syntax-sensitive dependencies well, but modeling structure makes them better.
+
+================================================================================
+PAGE 16
+================================================================================
+
+In: Proceedings of the 56th Annual Meeting of the Association for Computational
+Linguistics (Volume 1: Long Papers). Volume 1. (2018) 1426–1436
+12. Hochreiter, S., Schmidhuber, J.: Long short-term memory. Neural computation 9
+(1997) 1735–1780
+13. Chung, J., Gulcehre, C., Cho, K., Bengio, Y.:
+Empirical evaluation of gated
+recurrent neural networks on sequence modeling. arXiv preprint arXiv:1412.3555
+(2014)
+14. Cho, K., van Merriënboer, B., Gulcehre, C., Schwenk, F.B.H., Bengio, Y.: Learning
+phrase representations using RNN encoder–decoder for statistical machine trans-
+lation. In: Proceedings of the 2014 Conference on Empirical Methods in Natural
+Language Processing (EMNLP), Association for Computational Linguistics (2014)
+1724–1734
+15. Weber, N., Shekhar, L., Balasubramanian, N.: The ﬁne line between linguistic
+generalization and failure in seq2seq-attention models. In: Workshop on new forms
+of generalization in deep learning and natural language processing, NAACL’18.
+(2018)
+16. Szabó, Z.G.: Compositionality. Stanford Encyclopedia of Philosophy (2010)
+17. Chomsky, N.: Three models for the description of language. IRE Transactions on
+information theory 2 (1956) 113–124
+18. Fodor, J.A., Pylyshyn, Z.W.: Connectionism and cognitive architecture: A critical
+analysis. Cognition 28 (1988) 3–71
+19. Flash, T., Hochner, B.: Motor primitives in vertebrates and invertebrates. Current
+opinion in neurobiology 15 (2005) 660–666
+20. Andreas, J., Klein, D., Levine, S.: Modular multitask reinforcement learning with
+policy sketches. arXiv preprint arXiv:1611.01796 (2016)
+21. Kurach, K., Andrychowicz, M., Sutskever, I.: Neural random-access machines.
+arXiv preprint arXiv:1511.06392 (2015)
+22. Neelakantan, A., Le, Q.V., Sutskever, I.: Neural programmer: Inducing latent
+programs with gradient descent. arXiv preprint arXiv:1511.04834 (2015)
+23. Cai, J., Shin, R., Song, D.: Making neural programming architectures generalize
+via recursion. arXiv preprint arXiv:1704.06611 (2017)
+24. Hudson, D.A., Manning, C.D.: Compositional attention networks for machine rea-
+soning. In: Proceedings of the International Conference on Learning Representations
+(ICLR). (2018)
+25. Qiao, T., Dong, J., Xu, D.: Exploring human-like attention supervision in visual
+question answering. arXiv preprint arXiv:1709.06308 (2017)
+26. Gan, C., Li, Y., Li, H., Sun, C., Gong, B.: Vqs: Linking segmentations to questions
+and answers for supervised attention in vqa and question-focused semantic segmen-
+tation. In: Proceedings of the IEEE International Conference on Computer Vision.
+(2017) 1811–1820
+27. Mi, H., Wang, Z., Ittycheriah, A.:
+Supervised attentions for neural machine
+translation. In: Proceedings of the 2016 Conference on Empirical Methods in Natural
+Language Processing (EMNLP), Austin, Texas, Association for Computational
+Linguistics (ACL) (2016) 2283–2288
+28. Angluin, D., Smith, C.H.: Inductive inference: Theory and methods. ACM Com-
+puting Surveys (CSUR) 15 (1983) 237–269
+29. Gold, E.M., et al.: Language identiﬁcation in the limit. Information and control 10
+(1967) 447–474
+30. Hutter, M.: Universal artiﬁcial intelligence: Sequential decisions based on algorithmic
+probability. Springer Science & Business Media (2004)
+
+================================================================================
+PAGE 17
+================================================================================
+
+31. Rissanen, J.: Modeling by shortest data description. Automatica 14 (1978) 465–658
+32. Bahdanau, D., Cho, K., Bengio, Y.: Neural machine translation by jointly learning
+to align and translate. In: Proceedings of the 3rd International Conference on
+Learning Representations (ICLR2015). (2015)
+33. Luong, T., Pham, H., Manning, C.D.: Eﬀective approaches to attention-based
+neural machine translation. In: Proceedings of the 2015 Conference on Empirical
+Methods in Natural Language Processing (EMNLP), Lisbon, Portugal, Association
+for Computational Linguistics (2015) 1412–1421
+34. Jang, E., Gu, S., Poole, B.: Categorical reparameterization with gumbel-softmax.
+In: Proceedings of the International Conference on Learning Representations
+(ICLR2017). (2017)

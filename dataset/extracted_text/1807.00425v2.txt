@@ -1,0 +1,990 @@
+PAPER ID: 1807.00425v2
+NUMBER OF PAGES: 23
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Dynamic Prediction Length for Time Series
+with Sequence to Sequence Networks
+Mark Harmon,1 Diego Klabjan2
+1 Department of Engineering Sciences and Applied Mathematics
+2 Department of Industrial Engineering and Management Sciences
+Northwestern University
+Abstract
+Recurrent neural networks and sequence to sequence models re-
+quire a predetermined length for prediction output length. Our model
+addresses this by allowing the network to predict a variable length
+output in inference. A new loss function with a tailored gradient com-
+putation is developed that trades oﬀprediction accuracy and output
+length. The model utilizes a function to determine whether a particu-
+lar output at a time should be evaluated or not given a predetermined
+threshold. We evaluate the model on the problem of predicting the
+prices of securities. We ﬁnd that the model makes longer predictions
+for more stable securities and it naturally balances prediction accuracy
+and length.
+1
+Introduction
+Recurrent neural networks are very popular and eﬀective at solving diﬃcult
+sequence problems such as language translation, creation of artiﬁcial mu-
+sic, and video prediction. New architectures, such as Sequence to Sequences
+networks by Sutskever, Vinyals, and Le (2014) and Memory Networks by
+Sukhbaatar, Weston, Fergus et al. (2015) are used to solve problems in lan-
+guage translation and answer questions using a large memory bank. However,
+these problems generally have training data with given sequence outputs (for
+1
+arXiv:1807.00425v2  [cs.LG]  18 Aug 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+example, a model translating a sentence from English to Spanish). Because
+input and output sequences are known a priori for these problems, it is pos-
+sible to solve them with a ﬁxed model architecture.
+A ﬁxed model architecture is eﬀective for sequences, but there are a num-
+ber of problems related to multiple time series datasets that do not have
+a natural sequence size. For example, a company may wish to predict the
+number of products to be shipped out for sale based upon customer demand.
+Each product has a diﬀerent amount of demand volatility, which can make
+an enormous diﬀerence in how far in advance they are willing to predict the
+demand of a product. In this case, it would be extremely useful to have a
+model that can balance F1 score and the number of future predictions based
+upon a product’s base demand.
+Another example, which we explore in this work, is ﬁnancial security price
+prediction. Some securities are extremely volatile, which makes prediction for
+longer times highly inaccurate. On the other hand, low volatility securities
+are easier to predict further into the future.
+The biggest problem in multiple time series predictions when it comes to
+dynamic prediction length is that the training data does not exhibit output
+sequences of various length. For this reason, a diﬀerent model is required. In
+multiple time series, input sequences can be naturally created for example
+by a ﬁxed-size sliding window. However, the length of the output sequences
+can be dynamic since typically there is ﬂexibility in how far to predict in the
+future. In inference, we allow our prediction model to generate a diﬀerent
+number of predictions depending on the current input sequence as well as a
+diﬀerent number of predictions per time series. The number of predictions
+the model generates depends on a thresholding function that determines the
+model’s conﬁdence of that particular output. If the conﬁdence is too low,
+we no longer consider the predictions our model generates for that particular
+sample.
+The main objective of our study is to create a prediction model that bal-
+ances F1 score and predicting into the future. The main challenge is the fact
+that samples which are taken from inﬁnite time series do not naturally con-
+tain dynamic length predictions. This aspect requires a diﬀerent loss function
+that includes the notion of conﬁdence and tailored computation of gradients
+on diﬀerent length output sequences. We create a model architecture relying
+on a novel loss function that allows for a dynamic number of output predic-
+tions. We explain the ideas and concepts by utilizing predictions of several
+correlated ﬁnancial securities.
+In this case, rather than having to adjust
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+the predictive length manually depending on market volatility, the model
+learns how far in advance it can conﬁdently predict during training. For
+security prediction, a model that is not limited to a ﬁxed number of output
+predictions can provide much more robust price predictions. For example,
+we expect that some security j with high volatility during the training phase
+should result in fewer predictions. On the other hand, if the same security j is
+trained during a low volatility period, we expect the model to generate more
+predictions. Clearly, a dynamic model that can easily adjust to the current
+training environment of a security can provide huge beneﬁts. In inference
+the model provides a natural way to stop generating output predictions.
+Our work contains two main contributions. First, we create a way to
+measure the conﬁdence of a model’s prediction without having to rely on
+Bayesian statistics. Second, our model is the ﬁrst of its kind to allow for
+dynamic prediction length with sequence to sequence networks. Along the
+way, we have to tailor gradient computation.
+In our study, we use two ﬁnancial security datasets which consist of sev-
+eral years of tick prices. One contains ﬁve distinct securities and the other
+contains twenty-two diﬀerent securities. We ﬁnd that our new architecture
+successfully balances prediction F1 score and the number of future predic-
+tions. In addition, our architecture uses diﬀerent prediction lengths at diﬀer-
+ent times for each security due to stochastic drift between training and test
+sets. The best dynamic output prediction length model is a sequence to se-
+quence network which earns an F1 score of 0.503 in contrast to a traditional
+LSTM structure that only gets an F1 score of 0.209 for a single prediction.
+In Section 4.2, we review two main subjects related to our work. First, we
+inspect studies within the realm of deep learning related to our new model
+architecture. Second, we analyze other work on predicting ﬁnancial securities
+with a focus on machine learning and deep learning methods. In Section 4.3,
+we present the dynamic prediction length model while in Section 4.4 we
+present a computational study based on securities.
+2
+Related Work
+Similar to our concept of dynamic output prediction, Pointer Networks by
+Vinyals, Fortunato, and Jaitly (2015) are used for problems such as sorting
+variable sized sequences. They use an attention mechanism that points to
+a particular part of the input sequence that is used as the next output.
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+Although this architecture can allow for variable input sizes, the output size
+is constrained to be the same size as the input. Our model allows for any
+size output (unrelated to the input size) up to some arbitrary maximum size.
+Pointer networks are also not applicable to our case since output is not a
+speciﬁc part of input.
+Graves (2016) introduces adaptive computation time (ACT) for recurrent
+networks. The author creates an additional metric that allows the network
+to continue “pondering” the input through additional computation. We can
+think of ACT as a model that in each time has a dynamic number of stacked
+LSTM or GRU cells. We considered using ACT along with our architec-
+ture, but it increases the computational complexity by recalculating the feed-
+forward step a number of times. Basing the stopping decision with respect
+to the natural choice of the output time requiring substantial computational
+time, does not work when most times a single layer is needed. In time series
+with a walk forward strategy, smaller less complex models are more eﬀective.
+This renders ACT not appropriate. In addition, online algorithms need to
+be agile, and adding computational time would be a detriment to a model.
+Therefore, we choose to use traditional LSTM architectures that train much
+faster.
+To achieve better training and dynamic output sizes, we added an ad-
+ditional term to the loss function and modify the measure of predictions.
+Although there have been many new architectures such as Residual Net-
+works by He, Zhang, Ren, and Sun (2016), Memory Networks by Sukhbaatar
+et al. (2015), and Neural Turing Machines by Graves, Wayne, and Danihelka
+(2014), none of these incorporate a new loss function with their architec-
+ture. This tendency of not creating new loss functions is noted by Janocha,
+Czarnecki et al. (2017). The authors explain that although there is a lot of
+work in neural network activations, optimization, and architecture, the loss
+function used for nearly all neural networks is a combination of log loss and
+L1/L2 norms. Janocha et al. (2017) show that functions that were previ-
+ously deemed to be inferior in deep learning can be more robust than log loss
+for classiﬁcation problems. Therefore, it is important for studies to continue
+exploring loss functions to increase the network performance and to create a
+variety of new models.
+There are some studies that signiﬁcantly change the loss function in deep
+learning. For example, GAN’s by Goodfellow, Pouget-Abadie, Mirza, Xu,
+Warde-Farley, Ozair, Courville, and Bengio (2014) are immensely popular
+and design a loss function for their speciﬁc problem and architecture to bal-
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+ance generation and classiﬁcation. ACT by Graves (2016) also uses a unique
+addition to the loss function so that their network does not “ponder” on the
+input for too long. There is growing momentum for using the Wasserstein
+metric as the loss function as seen in the work by Frogner, Zhang, Mobahi,
+Araya, and Poggio (2015). The Wasserstein metric is even successfully being
+used in GAN’s in the work of Arjovsky, Chintala, and Bottou (2017). We
+expand the volume of work in this area by developing a loss function that
+encourages a model to have a dynamic output length at prediction. In con-
+trast to loss functions speciﬁc to problem type, our architecture can be used
+with any recurrent neural network architecture.
+Next, we focus on works on predicting ﬁnancial securities with deep net-
+works. Most work utilizing deep neural networks focuses on applying other
+forms of data for prediction, such as news about ﬁnancial markets or speciﬁc
+companies. Chong, Han, and Park (2017) review many of the prediction
+methods commonly used for security prediction and the predicted outcome.
+Niaki and Hoseinzade (2013), focuses on predicting upward and downward
+movement of S&P 500 with a deep feed-forward network. Ding, Zhang, Liu,
+and Duan (2015) use historical pricing data in combination with ﬁnancial
+news data with a deep feed forward network. Krauss, Do, and Huck (2017)
+utilizes both random forests and deep feed-forward networks to ﬁnd statisti-
+cal arbitrage on the S&P 500. In contrast to the aforementioned models, we
+predict signiﬁcant movement in prices, utilize temporal models, and predict
+multiple securities with a single model.
+Sirignano (2016) uses deep learning directly on ﬁnancial security price
+data as well. He utilizes limit order book data with multiple ask/bid prices
+for each security to predict the change in the spread. In addition, he uses a
+deep feed-forward network and a separate model for the prediction of each
+security.
+In contrast, we predict all securities with one model and apply
+recurrent neural networks in addition to feed forward networks.
+Another
+similar work, Dixon, Klabjan, and Bang (2016), uses deep feed-forward net-
+works for prediction directly on security prices. In contrast, our study applies
+recurrent and convolutional recurrent models in addition to the baseline feed
+forward network.
+There is also work on security prediction beyond the standard feed-
+forward network.
+Borovykh, Bohte, and Oosterlee (2017) uses convolutional neural networks
+over the security time series to make predictions. Others, such as Bao, Yue,
+and Rao (2017), use stacked auto-encoders and wavelet transformations to
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+form an embedding of ﬁnancial data, and feed this into an RNN model for
+prediction.
+Chen, Zhou, and Dai (2015) use an RNN model on opening
+and closing security prices on the Chinese market with seven classiﬁcation
+categories. Akita, Yoshihara, Matsubara, and Uehara (2016) use both textual
+and price information to predict a security price. In contrast to these works,
+our model consists only of security price data. Also, we apply sequence to
+sequence and convolutional LSTM models in addition to having a dynamic
+output length for security predictions.
+3
+Model
+In this section, we explain the architecture of our model that predicts a dy-
+namic number of outputs. The model uses a sequence to sequence (Seq2Seq)
+network in combination with our new proposed loss function. For details on
+Seq2Seq networks, please see the original paper by Sutskever et al. (2014).
+We also use attention in our model which is explained in the paper by Bah-
+danau, Cho, and Bengio (2014).
+In addition, we use teacher forcing. We found that the ﬁrst input to the
+decoder has a great impact on accuracy. By far the best performing ﬁrst
+decoder input is the ground truth associated with the last encoder input.
+For a general Seq2Seq network, let θ describe the trainable weights, X
+be our input sample, and f q
+t (X, θ, fi<t) be the ﬁnal output via a softmax
+function at time t for time series q, q = 1...Q. In the presence of several time
+series, each time series requires a separate softmax. The general formulation
+for a Seq2Seq network with Kullback-Leibler divergence is the following with
+true labels Y = {Y q
+t }t:
+min
+θ
+E(X,Y )
+Q
+X
+q=1
+T
+X
+t=1
+KL(Y q
+t ||f q
+t (X; θ; fi<t)).
+Here
+fi<t = (f q
+¯t )t−1,Q
+¯t=1,q=1.
+A general Seq2Seq network is eﬀective for multiple time series problems
+that rely on a known training output size which is often not the case. How-
+ever, if the natural sequence size is not known a priori, a basic Seq2Seq is
+insuﬃcient. We create a model that is able to learn from training data that
+contains a capped output length during the training phase and predicts a
+dynamic output sequence during the prediction phase.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+3.1
+Dynamic Prediction Length Sequence to Sequence
+To create a model that predicts a dynamic output length for each time series,
+we introduce a function, g(fi≤t) that captures conﬁdence of the prediction
+at time t. Note that the conﬁdence function may be dependent on previous
+values f1, f2, ...ft. To determine output length, we measure the conﬁdence
+function against a threshold value τ (which is a hyper-parameter) resulting
+in
+min
+θ
+E(X,Y )
+Q
+X
+q=1
+X
+g(fq
+i≤t(X;θ;fi<t))≥τ
+KL(Y q
+t ||f q
+t (X; θ; fi<t)).
+(1)
+For the remainder of our work, we let Lq
+t := KL(Y q
+t ||f q
+t (X; θ; fi<t)) and
+Gq
+t := g(f q
+i≤t(X; θ; fi<t)). Note that we use the output of the softmax func-
+tion f q
+t (X; θ; fi) as a loss measure in the Kullback-Leibler divergence and
+the conﬁdence measure for dynamic output length. As an example, Gq
+t can
+return the maximum predicted probability at time t, but it can also be total
+variation between one time step and the next.
+The baseline loss function above contains a ﬂaw. Since the set of optimal
+values are Θ∗:= {θ∗: Gq
+t(θ∗) ≥τ}, the model does not have to make accurate
+predictions to minimize the loss function. It can for example select θ such
+that Gq
+1 < τ and thus an “empty” sum. Therefore, we add a penalty to
+the loss function that punishes the model for not meeting the threshold to
+generate accurate prediction outputs.
+Next, we introduce a second hyperparameter, λ, with the new penalty
+function in the loss. If the model makes few predictions, we can increase λ
+and decrease τ. To balance the F1 score and output length, we adjust each
+of these hyperparameters. By using the indicator function I[Gq
+t ≥τ] for 1 if
+Gq
+t ≥τ and 0 otherwise, the loss function reads
+min
+θ
+E(X,Y ))
+Q
+X
+q=1
+T
+X
+t=1
+ I[Gq
+t ≥τ]Lq
+t + λ max(τ −Gq
+t, 0)
+
+.
+(2)
+By design, if the model masks the Kullback-Leibler divergence (i.e. Gq
+t < τ),
+the penalty function produces a nonnegative output and vice-versa.
+In addition to designing our penalty function to counter the Kullback-
+Leibler error, we make the penalty function in the form of a rectiﬁer unit.
+We do this since rectiﬁer units are eﬀective with neural networks for training
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+and have a simple non-vanishing gradient. Since there is only a single gradient
+diﬀerence between this function and the Kullback-Leibler loss, we save a lot
+of computational eﬀort.
+We also consider a smooth masking function to improve diﬀerentiability.
+We propose a form of the sigmoid function. With the sigmoid function our
+loss reads
+min
+θ
+E(X,Y )
+Q
+X
+q=1
+T
+X
+t=1
+
+Hk,τ
+t
+(Gq
+t)Lq
+t + λ max(τ −Gq
+t, 0)
+
+.
+(3)
+where
+Hk,τ
+t
+(x) =
+1
+1+e−k( x−τ
+1−τ )
+for positive and possibly large hyperparameter k. Since the loss function in
+(3) is diﬀerentiable, standard back propagation can be used. On the other
+hand, (2) is not diﬀerentiable since the number of summation term depends
+on trainable parameters θ.
+Up until this point, we have not considered the various possibilities for
+the function
+g(f q
+i≤t(X; θ; fi<t). To properly balance accuracy and future predictions, we
+require that the function can express the conﬁdence of the model and/or be
+an eﬀective measure of volatility. We choose four diﬀerent functions that
+range in both complexity and time dependency:
+• Maximum: maxj f q
+t,j(X; θ; fi<t)
+• Conﬁdence Distance: maxj(f q
+t,j(X; θ; fi<t)) −maxk,k̸=j∗(f q
+t,k(X; θ; fi<t))
+where j∗:= arg maxj(f q
+t,j(X; θ; fi<t))
+• Total Variation: maxj |f q
+t,j(X; θ; fi<t) −f q
+t−1,j(X; θ; fi<t−1)|
+• Wasserstein/Earth Mover Distance: W 1(f q
+t (X; θ; fi<t), f q
+t−1(X; θ; fi<t−1)).
+The ﬁrst two functions are based upon the current prediction time while
+the other two are dependent on the current and previous outputs. Conﬁ-
+dence distance and maximum measure conﬁdence of the current prediction.
+If the model is struggling between two diﬀerent labels (uncertainty), then we
+expect this value to be small enough to be below the threshold. Both Total
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+Variation and the Wasserstein Distance are classic measures for the distance
+between two probability distributions. Note that we speciﬁcally choose the
+ﬁrst Wasserstein Distance, which is also known as the Earth Mover Distance.
+In addition, because total variation and the earth mover distance measure
+volatility, we deﬁne Gq
+t to be the negative of these two measures, which then
+leads to Gq
+t ≤τ.
+3.2
+Training and Inference
+There are diﬀerences between the training of a typical Seq2Seq model and our
+new model during training and prediction. For example, when our network
+stops at ˆT(q) for time series q, we no longer consider the accuracy error terms
+for t > ˆT(q) when computing the gradient.
+In the forward pass, we stop when Gq
+¯t < τ occurs the ﬁrst time for time
+series q and thus ¯t = ¯t(q). It may happen that for some Gq
+ˆt(q) ≥τ for some
+ˆt(q) > ¯t(q). When this occurs, we do not consider the terms corresponding to
+ˆt(q) in the Kullback-Leibler divergence or in our F1 score calculation. With
+the indicator function, the outputs from the Kullback-Leibler divergence are
+completely masked to zero. However, with the sigmoid function, the outputs
+below τ are only partially masked. In addition, when utilizing the sigmoid
+function, we calculate the F1 scores in the same manner as in the case of the
+indicator function.
+After obtaining ¯t(q) in the forward pass for each time series q, we change
+the loss to the following when using (1):
+min
+θ
+E(X,Y ))
+Q
+X
+q=1
+
+
+¯t(q)
+X
+t=1
+Lq
+t +
+T
+X
+ˆt=¯t(q)+1
+λ max(τ −Gq
+ˆt, 0)
+
+.
+From this point on, we do standard backpropagation treating ¯t(q) as ﬁxed
+for the current sample.
+4
+Computational Study
+4.1
+Data Preparation
+We study our model on ﬁnancial time series data. Our data consists of four-
+teen years of securities at ﬁve minute tick intervals for two sets consisting of
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+twenty-two ETF’s and ﬁve distinct commodities. The identity of the secu-
+rities are unknown; therefore, we do not incorporate any additional features
+such as news and market announcements. To clarify, the dataset consists of
+only the single tick price rather than prices on multiple levels of an order
+book. In addition, we do not have trade volume information. The prices
+for the twenty-two ETF dataset are the returns of each security, which is
+the relative change in price from one 5 minute interval to the next. The
+ﬁve commodity dataset consists of the price of each security at each time
+t. In order to have consistency between the two datasets, we choose to only
+consider the returns of the ﬁve commodity dataset.
+We create two representations of our data: one for the feed forward and
+seq2seq networks and the other for the convolutional seq2seq network. First,
+we create a sequence of inputs consisting of ¯T returns for each ﬁnancial
+asset.
+Since our data can be viewed as a continuous streaming sequence
+(no obvious beginning or end), we create sequences of various size ¯T. For
+each sequence, the next sequence moves forward by a 5 minute interval. We
+found that including this overlap increased prediction accuracy. In our best
+performing feed forward networks, our feature vectors consist of ten returns.
+For a seq2seq network we increase the sequence size to twenty.
+Since an increase in the sequence size greatly increases the computation
+time of a seq2seq neural network, we consider a 1-dimensional convolutional
+LSTM. A convolutional LSTM layer can take much larger sequences because
+the convolutional step in each LSTM node reduces the total number of se-
+quences via a convolutional kernel. Since we input multiple returns from
+diﬀerent ﬁnancial assets, each channel of convolution represents a diﬀerence
+ﬁnancial security (similar to RGB). We tried two models: convolution feed-
+ing into LSTM and ConvLSTM (Xingjian, Chen, Wang, Yeung, Wong, and
+Woo (2015)). All seq2seq models are embedded with our loss function unless
+stated otherwise.
+For normalization, we use the standard approach of calculating the mean
+and standard deviation of the training set and using that to normalize both
+the training and validation/test sets. For our data, we use one year of training
+data (47,000 samples), and classify the next week of returns (1,000 samples).
+We utilize a walk-forward methodology to evaluate our model over the
+entire dataset. After each training phase we move the training and testing
+windows one week forward. The ﬁrst week of the previous training data is
+dropped form the training data of the next phase. Each training is warm-
+started (pretrained) from the previous window.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+To classify the returns of each security, we split the labels into ﬁve classes:
+large upward movement, small upward movement, insigniﬁcant movement,
+small downward movement, and large downward movement.
+We calculate the mean (µD) and standard deviation (σD) of the returns
+sD of the previous day to create our labeling scheme of ﬁve classes for the
+returns of day D + 1. To classify the return xD+1
+t
+on day D + 1 at time t, we
+use the following rules.
+xD+1
+t
+< µD −σD,
+µD −σD ≤xD+1
+t
+< µD −βσD,
+µD −βσD ≤xD+1
+t
+< µD + βσD,
+µD + βσD ≤xD+1
+t
+< µD + σD,
+µD + σD ≤xD+1
+t
+Here β is a paramter. We set β such that roughly 50% of all values lie
+within insigniﬁcant movement (β = 0.14) for the twenty-two security dataset.
+For the other dataset, a few of the securities contain large data imbalances
+at the large upward and downward movements. Since this is the case, we
+pick β = 0.1 so that the majority class contains roughly 50% of all labels.
+These choices lead to class imbalances of roughly [5%, 20%, 50%, 20%, 5%].
+4.2
+Results
+The following results are based upon the best sequence sizes, neurons per
+layer, optimization method, and number of layers found through hyperpa-
+rameterization of each network. The models were trained on Titan X’s and
+Nvidia 1080’s and implemented in tensorﬂow. For each dataset, we have one
+model to classify all twenty-two ETF’s from one dataset and one model to
+classify all ﬁve commodities in the other dataset. We test the ETF dataset
+on all baseline and ﬁnal model architectures. Due to computational time
+constraints, we only calculate the results of the commodity dataset using the
+best model from the ETF dataset.
+4.3
+Baseline Test
+For our ﬁrst experiments, we use a FFN, LSTM network, LSTM Seq2Seq
+network, and a ConvLSTM Seq2Seq network in the setting of a ﬁxed pre-
+diction of 1 or 10. The FFN consists of two layers with sixty-four neurons
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+Table 1: F1 Scores of Baseline Models
+Architecture
+ETF’s
+Commodities
+FFN (One Pred)
+0.176
+0.159
+LSTM (One Pred)
+0.209
+0.286
+ConvLSTM (One Pred)
+0.513
+0.410
+LSTM Seq2Seq (One Pred)
+0.598
+0.513
+LSTM Seq2Seq (Ten Pred)
+0.509
+0.474
+and ten returns for each security. We train the FFN with the stochastic
+gradient optimization method. The basic recurrent LSTM network consists
+of two LSTM layers, each with sixty-four neurons and input sequence size of
+twenty. For all recurrent networks, we use the ADAM optimization method
+by Kingma and Ba (2014), which is known to perform well for recurrent net-
+works. We train for a number of epochs until the F1 score no longer increases
+on the validation dataset. Last, the sequence to sequence network consists
+of one encoder and one decoder layer, each with sixty-four neurons and ei-
+ther LSTM or ConvLSTM layers. We tried using deeper networks, but those
+resulted in much lower F1 score. We utilize the same model architecture for
+both the ETF and commodity datasets.
+We are using ﬁnancial security datasets, which typically contain imbal-
+anced classes. When considering imbalanced classes, the traditional accuracy
+measure does not display the true eﬀectiveness of a model. Therefore, we
+utilize the F1 score, which accounts for imbalanced classes. The F1 score is
+calculated via a one-against-all structure of precision and recall for each of
+the ﬁve classes. The values we report are an average of the F1 scores for each
+class and security.
+The FFN, LSTM, LSTM Seq2Seq, and ConvLSTM Seq2Seq results are
+presented in Table 1. To produce these results, we give each model a warm
+start by training on 5 windows of data. We then train the models for 25
+more windows on the 22 ETF’s and 5 commodities datasets. The F1 scores
+in Table 1 are the average test scores over this 25 window period.
+We use our baseline results in Table 1 to determine the best architecture
+for our dynamic output length model and to examine the diﬀerences of the
+various seq2seq networks.
+We observe that each single prediction model
+generally increases in performance when using more robust models (such as
+seq2seq). As expected, the seq2seq models and recurrent LSTM models far
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+outperform the FFN, but we did not expect such a large performance increase
+when utilizing a seq2seq model. Even when making 10 predictions forward
+in time, the seq2seq model more than doubles the F1 score compared to the
+traditional LSTM network that makes a single prediction. With ConvLSTM
+layers, we found that the best formulation is utilizing 1D convolutions with
+each security representing a channel in the image. Ultimately, we ﬁnd that
+the best ConvLSTM seq2seq model does not perform as well as the LSTM
+seq2seq model. Since the LSTM seq2seq model is by far the most accurate,
+we choose it for our dynamic output length model.
+4.4
+Maximum and Conﬁdence Distance Conﬁdence Func-
+tions
+We begin with the two conﬁdence functions that depend only upon the cur-
+rent prediction: maximum and CD. We study the sensitivity of τ and λ, and
+the comparison between the indicator (Ind) and sigmoid (Sig) functions, i.e.
+loss functions (4.2) and (4.3) respectively. In the following sections, we refer
+to the indicator and sigmoid functions as masking functions because they
+mask the output from the Kullback-Leibler divergence.
+A large gradient for λ max(τ −Gq
+t, 0) means that we encourage the model
+to make more predictions. We can control the output length by adjusting the
+hyperparameters λ and τ. In Figure 1 we present a range of τ and λ values
+and the respective F1 scores with Gq
+t being the maximum. In addition, we
+place an annotation of the best pair (τ, λ) that results in the largest distance
+above the static curve in bold. We add this annotation to all ﬁgures of this
+type.
+In Figure 1, we ﬁrst create a line that gives the F1 scores from a static
+seq2seq model for 5 training windows after a 5 window warm start.
+We
+compute F1 for 1, 4, 7, 10 predictions by the static model and interpolate the
+remaining values. It is important to point out that the F1 scores here are
+diﬀerent than in Table 1 since we are measuring 5 windows rather than 25.
+We expect the dynamic model to be above this curve when using appropriate
+values for (τ, λ). Each point in Figure 1 is the average output length and
+F1 score of the 22 ETF dataset for a pair (τ, λ). On the left is the indicator
+masking function and the right is the sigmoid masking function. For both
+ﬁgures, we use the same values for τ and λ. We ﬁnd that with τ = 0.5, our
+model has high accuracy with a relatively large average output length.
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+Figure 1: F1 and average output length for pairs of τ and λ. We use the
+maximum conﬁdence function with the indicator function on the left and
+sigmoid on the right.
+The red points are a pair (τ, λ) that perform worse than the static model
+and the green are those that perform better. We expect to ﬁnd many pairs
+of hyperparameters that lead to superior F1 scores since our model uses a
+dynamic prediction length for each sample. There are a few outliers that fall
+well below the estimated performance in the ﬁgure on the left, which uses
+the indicator masking function. The sigmoid function on the right has many
+more points above the static curve and does not have any points below the
+0.4 F1 score. We observe that many red points usually have large λ’s. When
+λ is too big, the model stops training for prediction accuracy and only focuses
+on creating more predictions. Note that not all large λ’s lead to strictly poor
+performance since the best sigmoid pair has λ = 5.0.
+Next we consider CD. As in Figure 1, Figure 2 shows a hyperparameter
+search (τ, λ) with the indicator masking function on the left and sigmoid
+masking function on the right. Note that with CD, the number of points
+below the static line is smaller compared to the maximum function. When
+λ is too large, the indicator version has three points that fall far below our
+estimation. It is important to point out that there is a large distance between
+the green points and the blue curve that is rarely seen with other conﬁdence
+functions.
+Based on these results, we recommend using the CD over the
+maximum function. It requires very little extra computation and leads to
+better F1 with a similar average output length.
+In Figures 1 and 2, we show that large λ’s usually lead to inferior models.
+Therefore, we explore τ to see if we can ﬁnd a relationship between this
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+Figure 2: F1 score and average output length for pairs of τ and λ. We use
+CD with the indicator function on the left and sigmoid function on the right.
+hyperparameter and the average output length. We present two images in
+Figure 3 of the sensitivity of the indicator and sigmoid masking functions
+with maximum and CD functions. We create these ﬁgures by choosing λ =
+0.1, which produces the best performance for all cases of τ and plot the
+relationship between average number of predictions and τ. Note that we
+use the same approach of utilizing a 5 window warm start and measure the
+average output length based upon the next 5 windows.
+On the left, we observe that the slope for the sigmoid masking function
+is sharper than the indcator function for both conﬁdence functions. In the
+case of these two functions, the sensitivity is not nearly as large as the other
+two conﬁdence functions that we explore in the next section. For CD, the
+slope is much smaller (in terms of absolute value), which provides additional
+evidence to recommend it over the maximum conﬁdence function.
+Given these two conﬁdence and masking functions, we recommend us-
+ing CD with the sigmoid masking function. Although the sigmoid masking
+function is more sensitive to τ, we ﬁnd that sigmoid does not have as many
+points falling under the static curve. Next, we examine the two conﬁdence
+functions that depend on the current and previous predictions.
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+Figure 3: The output length and τ values for both CD and maximum func-
+tions with λ = 0.1. The trend lines are made via linear regression and show
+high statistical signiﬁcance between τ and output length.
+4.5
+Total Variation and Wasserstein Conﬁdence Func-
+tions
+The other two functions we test are total variation (TV) and the ﬁrst Wasser-
+stein distance (EMD). We design the ﬁrst two functions, maximum and CD,
+to ﬁnd the conﬁdence of the current prediction using only the current pre-
+diction and input sequence. On the other hand, we use TV and EMD to
+determine the volatility between the current and previous prediction. If the
+volatility is low, we expect the model to be conﬁdent enough to make several
+predictions. We ﬁrst examine the results from TV in Figure 4.
+TV does not garner high performance with either masking function. There
+are some points with the sigmoid masking function that are slightly better
+than the expected F1 scores, but TV is clearly not a successful measure.
+There are likely some cases where the TV may be large between two pre-
+dictions, but the model may still be conﬁdent about that prediction. For
+example, if the prediction changes from one label to another at the next pre-
+diction step, the TV between these two predictions may be large. However,
+this does not necessarily imply that the model is not conﬁdent about its next
+prediction. Also note that there are two rows of points above and below the
+static curve of the sigmoid version. The diﬀerence between these two is that
+the value for λ is larger for the points below the estimated curve, which is
+similar to the results we obtain form the maximum and CD functions.
+In Figure 5, we observe that EMD contains a similar pattern to TV.
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+Figure 4: The F1 score and respective output length for various (τ, λ) pairs
+with TV. The indicator function is on the left while the sigmoid function is
+on the right.
+Similar to TV, the indicator masking function with EMD performs poorly
+on the left compared to the better F1 scores of the sigmoid masking function
+on the right. EMD performs slightly better than TV with a few more points
+above the estimated curve. This likely occurs because EMD is a more robust
+probability measure. Instead of ﬁnding the maximum distance between two
+probability measures P and Q (TV), EMD ﬁnds the cost of transforming
+the entirety of one distribution P into another distribution Q. EMD is more
+robust, but a label change from one time step to the next may correlate
+with a large EMD. However, this does not always imply lower prediction
+conﬁdence.
+To conclude our examination of TV and EMD, we observe the relation-
+ship between the number of predictions and τ in Figure 6. Note that the
+relationship is the opposite of the maximum and CD functions since we re-
+verse the relationship with respect to τ, which we clarify in Section 4.3.1.
+The slopes for the sigmoid versions of both metrics are larger than their
+indicator function counterparts. We also observe that the slopes are large
+overall when compared to both the maximum and CD conﬁdence functions.
+Slight changes in τ lead to large changes in output lengths for TV and EMD.
+In general, we found that the values of these two metrics tend to be small,
+which is what leads to their sensitivity to τ. Overall, for all metrics, the
+sigmoid masking function slope is larger in magnitude than the same ver-
+sion with the indicator masking function. Also, TV and EMD show that
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+Figure 5: The F1 score and respective output length for various (τ, λ) pairs
+with EMD. The indicator function is on the left while the sigmoid function
+is on the right.
+conﬁdence in predictions depends upon more than volatility.
+4.6
+Five Commodity Results
+Next, we test our model on the ﬁve commodity dataset. Since we observe
+that the CD with the sigmoid masking function provide the best performing
+model with the ETF dataset, we use the identical functions on the commodity
+dataset. In addition, we create four static models predicting 1, 4, 7, 10 time
+steps each to create the blue curve as with the previous ETF ﬁgures. In
+Figure 7, we present the dynamic model results with the commodity dataset.
+As with the previous ﬁgures of the same type, we run the model for a total of
+10 walk-forward steps and average the ﬁnal 5 F1 scores, which are reported
+in Figure 7.
+The ﬁrst thing we observe is that this is the ﬁrst time that every single
+pair (τ, λ) is above the static predictions.
+This probably occurs because
+of volatility in the commodity dataset.
+Some commodities are extremely
+volatile, and the price ranges from big highs to lows for a high percentage
+of the labels. In addition, other commodities in the dataset have very low
+volatility for a long period of time. Because of the skewed nature of the
+commodity dataset, it is possible for our model to only choose to predict at
+times when it can make many correct predictions. To observe the dynamic
+model in Figure 8, we observe the F1 scores of our best dynamic commodity
+model and two static models over 10 walk forward periods.
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+Figure 6: The output length and τ values for both TV and the EMD with
+λ = 0.1. The trend lines are made via traditional linear regression and show
+high statistical signiﬁcance between τ and output length.
+Figure 7: The F1 score and respective output length for various (τ, λ) pairs
+with CD and the sigmoid masking function with the ﬁve commodity dataset.
+The F1 score of our dynamic model is superior at nearly every walk
+forward time period in comparison to a static single prediction model, except
+for walk forward period 5. As expected, the single prediction static model
+has a better F1 score on average than the static model making 7 predictions.
+However, the diﬀerence between 1 prediction and 7 predictions is small, which
+19
+
+================================================================================
+PAGE 20
+================================================================================
+
+Figure 8: The F1 score of our best dynamice model: τ = 0.3 and λ = 0.1
+and an average prediction length of 7. We showcase its F1 score for each
+walk forward period against two static models.
+is in stark contrast to the ETF dataset. This provides additional evidence
+that the price volatility of the labels makes a static number of predictions
+diﬃcult, and shows that a dynamic model can be advantageous with a time
+series dataset that has a skewed distribution.
+4.7
+Summary of Results
+In Table 2, we present a summary of the best results for our dynamic model.
+To measure which pair (τ, λ) is best, we measure the relative improvement
+between the F1 score of the dynamic model and the equivalent prediction
+length F1 score of the static model (from the blue curves shown in previous
+ﬁgures). The dynamic model with CD and sigmoid does extremely well for
+the commodity dataset. The same functions also give the best F1 score with
+the ETF dataset.
+20
+
+================================================================================
+PAGE 21
+================================================================================
+
+Table 2: Dynamic Model Summary (All Sigmoid)
+Architecture
+F1 Gap %
+(τ, λ)
+Prediction Length
+Dynamic Max (ETF)
+5.44
+(0.50, 5.0)
+7.68
+Dynamic CD (ETF)
+6.45
+(0.40, 1.0)
+6.76
+Dynamic TV (ETF)
+4.49
+(0.07, 0.1)
+6.16
+Dynamic EMD (ETF)
+3.72
+(0.12, 0.1)
+6.00
+Dynamic CD (Commodity)
+21.2
+(0.30, 0.5)
+6.89
+5
+Summary
+In this work, we create a new loss function with the seq2seq network that
+makes a dynamic number of predictions for each input sequence. In addi-
+tion, we construct a new metric called “Conﬁdence Distance” to measure
+the conﬁdence the model has when making a prediction. When testing the
+new model, we ﬁnd that a dynamic prediction length model can outperform
+a similar static seq2seq network. In addition, we ﬁnd that of our four con-
+ﬁdence functions, CD gives the most accurate predictions over maximum,
+TV, and the EMD. We examine two versions of our model with each conﬁ-
+dence function: masking the Kullback-Leibler divergence with the indicator
+function and masking with the sigmoid function. We ﬁnd that the sigmoid
+function leads to better and more reliable prediction F1 even though it is
+more sensitive to hyperparameter τ.
+When using the dynamic model, we recommend to keep the value for λ
+low and to vary τ to get the desired output length to F1 ratio. Seq2Seq
+models perform well with ﬁnancial security data, and we recommend their
+use and to make the ﬁrst decoder input the label associated with the ﬁnal
+encoder input. For the best dynamic output length performance, the best
+setting utilizes τ ∈[0.05, 0.5] and λ ≤1.0 with the conﬁdence distance metric
+and sigmoid masking.
+References
+Akita, R., A. Yoshihara, T. Matsubara, and K. Uehara (2016): “Deep learn-
+ing for stock prediction using numerical and textual information,” in 15th
+International Conference on Computer and Information Science, 1–6.
+21
+
+================================================================================
+PAGE 22
+================================================================================
+
+Arjovsky, M., S. Chintala, and L. Bottou (2017): “Wasserstein GAN,” arXiv
+preprint arXiv:1701.07875.
+Bahdanau, D., K. Cho, and Y. Bengio (2014): “Neural machine translation
+by jointly learning to align and translate,” arXiv preprint arXiv:1409.0473.
+Bao, W., J. Yue, and Y. Rao (2017): “A deep learning framework for ﬁnan-
+cial time series using stacked autoencoders and long-short term memory,”
+PLOS ONE.
+Borovykh, A., S. Bohte, and C. W. Oosterlee (2017): “Conditional time
+series forecasting with convolutional neural networks,” arXiv preprint
+arXiv:1703.04691.
+Chen, K., Y. Zhou, and F. Dai (2015): “A LSTM-based method for stock
+returns prediction: A case study of china stock market,” in IEEE Interna-
+tional Conference on Big Data, 2823–2824.
+Chong, E., C. Han, and F. C. Park (2017): “Deep learning networks for stock
+market analysis and prediction: Methodology, data representations, and
+case studies,” Expert Systems with Applications, 187–205.
+Ding, X., Y. Zhang, T. Liu, and J. Duan (2015): “Deep learning for event-
+driven stock prediction,” in Twenty-Fourth International Joint Conference
+on Artiﬁcial Intelligence.
+Dixon, M., D. Klabjan, and J. H. Bang (2016): “Classiﬁcation-based ﬁnancial
+markets prediction using deep neural networks,” Algorithmic Finance, 1–
+11.
+Frogner, C., C. Zhang, H. Mobahi, M. Araya, and T. A. Poggio (2015):
+“Learning with a wasserstein loss,” in Advances in Neural Information
+Processing Systems, 2053–2061.
+Goodfellow, I., J. Pouget-Abadie, M. Mirza, B. Xu, D. Warde-Farley,
+S. Ozair, A. Courville, and Y. Bengio (2014): “Generative adversarial
+nets,” in Advances in Neural Information Processing Systems, 2672–2680.
+Graves, A. (2016): “Adaptive computation time for recurrent neural net-
+works,” arXiv preprint arXiv:1603.08983.
+22
+
+================================================================================
+PAGE 23
+================================================================================
+
+Graves, A., G. Wayne, and I. Danihelka (2014): “Neural turing machines,”
+arXiv preprint arXiv:1410.5401.
+He, K., X. Zhang, S. Ren, and J. Sun (2016): “Deep residual learning for
+image recognition,” in Proceedings of the IEEE Conference on Computer
+Vision and Pattern Recognition, 770–778.
+Janocha, K., W. M. Czarnecki, et al. (2017): “On loss functions for deep
+neural networks in classiﬁcation,” Schedae Informaticae, 2016, 4959.
+Kingma, D. P. and J. Ba (2014): “Adam: A method for stochastic optimiza-
+tion,” arXiv preprint arXiv:1412.6980.
+Krauss, C., X. A. Do, and N. Huck (2017): “Deep neural networks, gradient-
+boosted trees, random forests: Statistical arbitrage on the s&p 500,” Eu-
+ropean Journal of Operational Research, 689–702.
+Niaki, S. T. A. and S. Hoseinzade (2013): “Forecasting s&p 500 index using
+artiﬁcial neural networks and design of experiments,” Journal of Industrial
+Engineering International, 1.
+Sirignano, J. A. (2016): “Deep learning for limit order books,” arXiv preprint
+arXiv:1601.01987.
+Sukhbaatar, S., J. Weston, R. Fergus, et al. (2015): “End-to-end memory
+networks,” in Advances in Neural Information Processing Systems, 2440–
+2448.
+Sutskever, I., O. Vinyals, and Q. V. Le (2014): “Sequence to sequence learn-
+ing with neural networks,” in Advances in Neural Information Processing
+Systems, 3104–3112.
+Vinyals, O., M. Fortunato, and N. Jaitly (2015): “Pointer networks,” in
+Advances in Neural Information Processing Systems, 2692–2700.
+Xingjian, S., Z. Chen, H. Wang, D.-Y. Yeung, W.-K. Wong, and W.-c. Woo
+(2015): “Convolutional LSTM network: A machine learning approach for
+precipitation nowcasting,” in Advances in Neural Information Processing
+Systems, 802–810.
+23

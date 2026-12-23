@@ -1,0 +1,1729 @@
+PAPER ID: 1902.01838v2
+NUMBER OF PAGES: 13
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+1
+How to “DODGE” Complex Software Analytics
+Amritanshu Agrawal, Wei Fu, Di Chen, Xipeng Shen IEEE Senior Member, Tim Menzies, IEEE Fellow
+Abstract—Machine learning techniques applied to software engineering tasks can be improved by hyperparameter optimization, i.e.,
+automatic tools that ﬁnd good settings for a learner’s control parameters. We show that such hyperparameter optimization can be
+unnecessarily slow, particularly when the optimizers waste time exploring “redundant tunings”, i.e., pairs of tunings which lead to
+indistinguishable results. By ignoring redundant tunings, DODGE(E), a tuning tool, runs orders of magnitude faster, while also
+generating learners with more accurate predictions than seen in prior state-of-the-art approaches.
+Index Terms—Software analytics, hyperparameter optimization, defect prediction, text mining
+!
+1
+INTRODUCTION
+Fisher et al. [20] deﬁnes software analytics as a workﬂow
+that distills large quantities of low-value data into smaller
+sets of higher value data. Such analytics aims at generating
+insights and building predictors for software systems.
+Due to the complexities and computational cost of SE
+analytics, Fisher et al warn that “the luxuries of interactivity,
+direct manipulation, and fast system response are gone”. In
+fact, they characterize modern cloud-based analytics as a
+throwback to the 1960s- batch processing mainframes where
+jobs are submitted and then analysts wait long for results
+with “little insight into whats really going on behind the
+scenes, how long it will take, or how much its going to
+cost”. Fisher et al. document issues seen by industrial data
+scientists, one who says “Fast iteration is key, but incompatible
+with jobs ... in the cloud. Its frustrating to wait for hours, only to
+realize you need a slight tweak...”
+One impediment to fast iterations are hyperparameter
+optimizers that automatically tune control options for data
+mining. Off-the-shelf learners come with defaults for control
+parameters, which may be sub-optimal. For example, in the
+distance function d(x, y, p) = (P
+i(xi −yi)p)1/p, a standard
+default is p = 2. Yet Agrawal et al. [3] found that p > 2
+worked much better for their processing.
+Hyperparameter optimizers automatically ﬁnd better
+control parameters by experimenting with adjustments to
+the control parameters of a learner [10] [21]. When done
+using 21st century optimizers (e.g., NSGA-2 [17], IBEA [70],
+MOEA/D [68], FLASH [43]), it is now possible to optimize
+for multiple goals (even when they are competing). Table 1
+lists some tuning options for data pre-processing and ma-
+chine learning for two well-studied SE tasks:
+• Software
+defect
+prediction
+(classifying
+modules
+into
+“buggy” or otherwise [3], [15], [22], [24], [36], [56], [57]);
+• Software bug report text mining (to ﬁnd severity [3], [44]).
+Table 1 is a partial list of some of the tunings that might
+be explored. Even this incomplete sample includes billions
+of conﬁguration options. With enough CPU, automatic hy-
+perparameter optimizers can prune those options to ﬁnd
+tunings that improve the performance of software quality
+A. Agrawal (aagrawa8@ncsu.edu) works at Wayfair. W. Fu (wfu@ncsu.edu)
+works at Landing.AI. D. Chen (dchen20@ncsu.edu) works at Facebook. X.
+Shen (xshen5@ncsu.edu), T. Menzies (timm@ieee.org) are NC State professors.
+predictors [3], [22], [31], [44], [54], [56], [57], [58], [69]. For
+example, Tantithamthavorn et al. [56], [57] showed that
+tuning can convert bad learners into very good ones.
+The problem with hyperparameter optimization is ﬁnd-
+ing enough CPU. The cost of running a data miner through
+all those options is very high, requiring days to weeks to
+decades of CPU [56], [57], [58], [59], [62], [64]. For many
+years, we have addressed these long CPU times via cloud-
+based CPU farms. Fisher et al. [20] warn that cloud com-
+putation is a heavily monetized environment that charges
+for all their services (storage, uploads, downloads, and CPU
+time). While each small part of that service is cheap, the total
+annual cost to an organization can be exorbitant.
+Recently
+it
+was
+discovered
+how
+to
+(a)
+save
+most
+of
+that
+CPU
+cost
+while
+at
+the
+same
+time
+Fig. 1: For
+E = 0.2,
+outputs have 25 cells.
+Green cells are pre-
+ferred (high recall and
+low false alarms).
+(b) ﬁnd better tunings. As dis-
+cussed
+later,
+a
+method
+called
+“FFtrees” [51] (which just selects a
+best model within a small forest of
+shallow decision trees) generates
+much better predictions than sup-
+posed state-of-the-art results ob-
+tained after CPU intensive tun-
+ing [15]. This is strange since stan-
+dard tuning tries thousands of op-
+tions, but FFtrees tries just a dozen.
+To
+explain
+these
+FFtree
+re-
+sults [15], we observe that (a) a
+learner assessed by p performance
+scores has a p dimensional output
+space; and (b) there is some variation E where a learner’s
+performance appears in that space. As shown in Figure 1, if
+E = 0.2 then the 2 performance scores (p = 2) output space
+divides into 1/Ep = 1/0.22 = 25 cells. That is, if we ex-
+plored more than 25 tunings, certain pairs of tunings would
+be redundant (i.e., would have very similar outcomes).
+It turns out there are better ways to avoid redundant tun-
+ings than FFtrees. Our method DODGE(E) learns to ignore
+redundant tunings (parameter settings including which
+classiﬁer and preprocessor to use) those that fall within E
+of other results. When tested on defect prediction and text
+mining, DODGE(E) terminated after fewer evaluations than
+standard optimizers. Also, it produced better performance
+arXiv:1902.01838v2  [cs.SE]  1 Dec 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+2
+TABLE 1: Hyperparameter tuning options explored in this paper. Options in learners from recent SE papers on hyperparameter optimization [2],
+[3], [22], [24] then consulting the documentation of a widely-used data mining library (Scikit-learn [49]). Randint, randuniform and randchoice
+are all random functions to choose either integer, ﬂoat, or a choice among the parameter ranges.
+DATA PRE-PROCESSING
+Software defect prediction:
+• StandardScaler
+• MinMaxScaler
+• MaxAbsScaler
+• RobustScaler(quantile range=(a, b))
+– a,b = randint(0,50), randint(51,100)
+• KernelCenterer
+• QuantileTransformer(n quantiles=a,
+output distribution=c, subsample=b)
+– a, b = randint(100, 1000), randint(1000, 1e5)
+– c = randchoice([‘normal’,‘uniform’])
+• Normalizer(norm=a)
+– a = randchoice([‘l1’, ‘l2’,‘max’])
+• Binarizer(threshold=a)
+– a = randuniform(0,100)
+• SMOTE(a=n neighbors, b=n synthetics,
+c=Minkowski exponent)
+– a,b = randint(1,20),randchoice(50,100,200,400)
+– c = randuniform(0.1,5)
+Text mining:
+• CountVectorizer(max df=a, min df=b)
+– a, b = randint(100, 1000), randint(1, 10)
+• TﬁdfVectorizer(max df=a, min df=b, norm=c)
+– a, b,c = randint(100, 1000), randint(1, 10), randchoice([‘l1’, ‘l2’, None])
+• HashingVectorizer(n features=a, norm=b)
+– a = randchoice([1000, 2000, 4000, 6000, 8000, 10000])
+– b = randchoice([‘l1’, ‘l2’, None])
+• LatentDirichletAllocation(n components=a, doc topic prior=b,
+topic word prior=c, learning decay=d, learning offset=e,batch size=f)
+– a, b, c = randint(10, 50), randuniform(0, 1), randuniform(0, 1)
+– d, e = randuniform(0.51, 1.0), randuniform(1, 50),
+– f = randchoice([150,180,210,250,300])
+LEARNERS
+Software defect prediction and text mining:
+• DecisionTreeClassiﬁer(criterion=b, splitter=c, min samples split=a)
+– a, b, c= randuniform(0.0,1.0), randchoice([‘gini’,‘entropy’]), randchoice([‘best’,‘random’])
+• RandomForestClassiﬁer(n estimators=a,criterion=b, min samples split=c)
+– a,b,c = randint(50, 150), randchoice([’gini’, ’entropy’]), randuniform(0.0, 1.0)
+• LogisticRegression(penalty=a, tol=b, C=ﬂoat(c))
+– a,b,c=randchoice([‘l1’,‘l2’]), randuniform(0.0,0.1), randint(1,500)
+• MultinomialNB(alpha=a)
+– a= randuniform(0.0,0.1)
+• KNeighborsClassiﬁer(n neighbors=a, weights=b, p=d, metric=c)
+– a, b,c = randint(2, 25), randchoice([‘uniform’, ‘distance’]), randchoice([‘minkowski’,‘chebyshev’])
+– if c==’minkowski’: d= randint(1,15) else: d=2
+scores than state-of-the art research articles (for the two well-
+studied SE tasks listed before [2], [3], [15], [22], [24], [48]).
+We conjecture that other methods perform relatively worse
+since they do not appreciate just how small the output space
+is. Hence, those other methods waste CPU as they struggle
+to cover billions of redundant tuning options like Table 1
+(most of which yield indistinguishable results).
+This article introduces and evaluates DODGE(E). §3
+describes how FFtrees lead to the design of DODGE(E) (in
+§4). §5 then answers the following research questions.
+RQ1: Is DODGE(E) too complicated? How to ﬁnd
+appropriate value of E? We can not recommend a method
+if it is too complex to use. Fortunately, we show that it is
+easy to ﬁnd DODGE(E)’s parameters since its success is not
+altered by large changes to E.
+RQ2: How does DODGE(E) compare to recent promi-
+nent defect prediction and hyperparameter optimization
+results? When compared to recent tuning papers at IST’16,
+ICSE’18 and FSE’18 results [15], [22], [24], DODGE(E) ex-
+plored a much larger parameter search space and exhibited
+much faster termination. Also, in terms of goal performance:
+• DODGE(E) out-performed an ICSE’15 article exploring
+different learners for defect prediction [24] by around
+50% and 40% for d2h and Popt(20) respectively1.
+• DODGE(E) also did better than the IST’16 journal article
+that demonstrated the value of tuning for learners [22] by
+about 30% and 10% (for d2h and Popt(20)).
+• This approach also does better than the ICSE’18 article
+that advocated to tune data pre-preprocessors [3] by
+about 10% and 5% on an average (for d2h and Popt(20)).
+• Further, DODGE(E) also does better by 10% and 5%
+(for d2h and Popt(20)) than the FSE’18 article mentioned
+earlier that reported FFtrees [15].
+RQ3: Is DODGE(E) only useful for defect predic-
+tion? In order to stress test our methods, we must apply
+DODGE(E) to some harder task than defect prediction.
+Software bug report text mining is a harder task than
+defect prediction since the latter only process a few dozen
+attributes while former task have tens of thousands of
+attributes. For text mining, we show DODGE(E) performs
+better than the IST’18 journal article that showed the value
+1. d2h scores highest for models with high recalls and low false
+alarms while Popt(20) scores highest when many defects are localized
+to a small part of the code. For full details on these measures, and why
+we use them, see §2.3.
+
+================================================================================
+PAGE 3
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+3
+Fig. 2: Comparisons of the computational cost of the different methods
+studied in the paper. Here, the computational cost is measured in terms
+of the number of evaluations required to ﬁnd a model. The y-axis shows
+various methods, discussed later in this paper. The essential point of
+this ﬁgure is that methods that know how to avoid redundant tunings
+(i.e. FFT and DODGE(E)) cost orders of magnitude less than otherwise.
+of tuning for SE text mining applications [2] by about 20%
+on an average for d2h. Also DODGE(E) performs better
+than the ICSE’13 article that applied genetic algorithms to
+learn the settings for a text miner [48] by about 20% on an
+average for d2h. As with the defect prediction studies, for
+both these IST’18 and ICSE’13 papers, DODGE(E) explored
+a much larger parameter search space and exhibited much
+faster termination.
+From our ﬁndings, we could recommend FFtrees if the
+goal is only to produce succinct, approximate summaries
+of the factors that matter in the data. Also, as shown in
+Figure 2, FFtrees are slightly faster than DODGE(E).
+That said, if the goal is maximizing predictive prowess
+then we must caution that FFtree’s faster generation of
+smaller models comes at a price- FFtrees usually generates
+signiﬁcantly weaker predictions than DODGE(E) (see the
+RQ2 and RQ3 results, discussed later). Another reason to
+recommend DODGE(E) is that it generates better predic-
+tors than numerous recent SE state-of-the-art research arti-
+cles [2], [3], [15], [22], [24], [48].
+But more fundamentally, the other reason to explore
+DODGE(E) is that it tests the theory that much better
+hyperparameter optimizers can be built by assuming the
+output space divides into just a few regions of size E.
+DODGE(E) is one way to exploit this effect. We believe
+that further research could be performed in many others
+ways (e.g., different learners, better visualizations and/or
+explanations of analytics, faster implementations of other
+tools).
+1.1
+Relation to Prior Work
+All the DODGE(E) work is novel for this paper (this
+research team invented DODGE(E) and this is the ﬁrst
+publication to discuss it). As to the work on FFtrees, for
+defect prediction, this paper includes the prior results with
+that of Chen et al. results [15]. The application of FFtrees to
+text mining (in this paper) is a novel result.
+2
+BACKGROUND
+This section describes the background on defect prediction,
+and text mining and the corresponding data and methods
+which are considered baselines.
+TABLE
+2:
+Dataset
+statistics.
+Data
+comes
+from
+the
+SEACRAFT repository: http://tiny.cc/seacraft
+Dataset
+No. of Documents
+No. of Unique Words
+Severe %
+PitsA
+965
+155,165
+39
+PitsB
+1650
+104,052
+40
+PitsC
+323
+23,799
+56
+PitsD
+182
+15,517
+92
+PitsE
+825
+93,750
+63
+PitsF
+744
+28,620
+64
+2.1
+Text Mining
+Many SE project artifacts come in the form of unstructured
+text such as word processing ﬁles, slide presentations, com-
+ments, Github issue reports, etc. According to White [63],
+80% of business is conducted on unstructured data, 85%
+of all data stored is held in an unstructured format and
+unstructured data doubles every three months. Nadkarni
+and Yezhkova [42] say that 1,600 Exabytes of data appears
+in unstructured sources and that each year, humans generate
+more unstructured artifacts than structured.
+Lately, there have been much interest in SE text min-
+ing [2], [32], [34], [37], [48], [65] since it covers a much
+wider range of SE activities. Text mining is harder than other
+case studies (like defect prediction) due to presence of free
+form natural language which is semantically very complex
+and may not conform to any known grammar. In practice,
+text documents require tens of thousands of attributes (one
+for each word). For example, consider NASA’s software
+project and issue tracking systems (or PITS) [34], [37] that
+contain text discussing bugs and changes in source code. As
+shown in Table 2, our text data contains tens to hundreds of
+thousands of words (even when reduced to unique words,
+there are still 10,000+ unique words).
+2.1.1
+Data and Algorithms for Text Mining
+Table 2 describes our PITS data, which comes from six
+different NASA systems (which we label PitsA, PitsB,...etc).
+For this study, all datasets were preprocessed using the
+usual text mining ﬁlters [19]. We implemented stop words
+removal using NLTK toolkit [12] (to ignore very common
+short words such as “and” or “the”). Next, Porter’s stem-
+ming ﬁlter [52] was used to delete uninformative word
+endings (e.g., after performing stemming, all the following
+words would be rewritten to “connect”: “connection”, “con-
+nections”, “connective”, “connected”, “connecting”). After
+that, DODGE(E) selected other pre-processors using the
+space of options from Table 1.
+A standard text mining learner is SVM (support vector
+machine). A drawback with SVM is that its models may
+not be human comprehensible. Finding insights among un-
+structured text is difﬁcult unless we can search, characterize,
+and classify the textual data in a meaningful way. One of
+the common techniques for ﬁnding related topics within
+unstructured text (an area called topic modeling) is the
+Latent Dirichlet allocation (LDA) [13]. LDA clusters text into
+“topics” deﬁned by the high-frequency words in that cluster.
+For example, the topics found by LDA for one of our PITS
+data sets are shown in Table 3. We studied LDA since it is a
+widely-used technique in prominent SE research articles [2].
+
+================================================================================
+PAGE 4
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+4
+TABLE 3: Top 10 topics found by LDA for PitsA dataset
+fromTable 2. Within each topic, the weight of words de-
+creases exponentially left to right across the order shown
+here. The words here are truncated (e.g., “software” be-
+comes “softwar”) due to stemming.
+Topics= Top words in topic
+01= command engcntrl section spacecraft unit icd tabl point referenc indic
+02= softwar command test ﬂight srobc srup memori script telemetri link
+03= ﬁle variabl line deﬁn messag code macro initi use redund
+04= ﬁle includ section obc issu fsw code number matrix src
+05= mode safe control state error power attitud obc reset boot
+06= function eeprom send non uplink srup control load chang support
+07= valu function cmd return list ptr curr tss line code
+08= tabl command valu data tlm load rang line count type
+09= ﬂight sequenc link capabl spacecraft softwar provid time srvml trace
+10= line messag locat column access symbol ﬁle referenc code bld
+TABLE 4: Document Topic distribution found by LDA for
+PitsA dataset
+Issue
+10 Topics
+Severe?
+01
+.60
+.10
+.00
+.15
+.00
+.05
+.03
+.04
+.03
+.00
+y
+02
+.10
+.03
+.02
+.00
+.03
+.02
+.15
+.65
+.00
+.00
+n
+03
+.00
+.20
+.05
+.05
+.00
+.60
+.02
+.03
+.03
+.02
+n
+04
+.03
+.01
+.01
+.10
+.15
+.00
+.70
+.00
+.00
+.00
+y
+etc
+LDA is controlled by various parameters (see Table 1).
+At ICSE’13, Panichella et al. [48] used a genetic algorithm to
+tune their LDA text miners. More recently, in the IST’18 jour-
+nal article, Agrawal et al. [2] saw that differential evolution
+can out-perform genetic algorithms for tuning LDA.
+A standard pre-processor for text mining is vectorization;
+i.e., replace the raw observations of wordX appearing in
+documentY with some more informative statistic. For ex-
+ample, Agrawal et al. converted the PITS text data into
+the vectors of Table 4. The cells in that table shows how
+much each issue report matches each topic (and the ﬁnal
+column shows the issue severity of that report). Table 1
+lists the options for the LDA vectorization, plus three other
+vectorization methods.
+2.2
+Defect Prediction
+Software developers are smart, but sometimes make mis-
+takes. Hence, it is essential to test software before the
+deployment [8], [41], [45], [67]. Software quality assurance
+budgets are ﬁnite but increasing assessment effectiveness by
+some linear amount can take exponentially more effort [22].
+Therefore, standard practice is to apply the best available
+methods on code sections that seem most critical and bug-
+prone. Software bugs are not evenly distributed across the
+project [26], [30], [39], [46]. Hence, a useful way to perform
+software testing is to allocate most assessment budgets to
+the more defect-prone parts in software projects. Software
+defect predictors are never 100% correct. But they can be
+used to suggest where to focus more expensive methods.
+There is much commercial interest in defect prediction.
+In a survey of 395 practitioners from 33 countries and ﬁve
+continents, Wan et al. [61] found that over 90% of the respon-
+dents were willing to adopt defect prediction techniques.
+When Misirli et al. [39] built a defect prediction model for a
+telecommunications company, those models could predict
+87% of ﬁles with defects. Those models also decreased
+inspection efforts by 72%, and hence reduced post-release
+defects by 44%.
+Software defect predictors not only save labor compared
+with traditional manual methods, but they are also com-
+petitive with certain automatic methods. A recent study at
+ICSE’14, Rahman et al. [53] compared (a) static code analy-
+sis tools FindBugs, Jlint, and PMD and (b) static code defect
+predictors (which they called “statistical defect prediction”)
+built using logistic regression. They found no signiﬁcant
+differences in the cost-effectiveness of these approaches.
+Given this equivalence, it is signiﬁcant to note that
+static code defect prediction can be quickly adapted to new
+languages by building lightweight parsers to extract static
+code metrics such as Table 5. The same is not true for static
+code analyzers - these need extensive modiﬁcation before
+they can be used in new languages.
+2.2.1
+Data and Algorithms for Defect Prediction
+Our defect predictors where applied to the data described in
+Table 6. As shown in Table 6, this data is available for multi-
+ple software versions (from http://tiny.cc/seacraft). This is
+important since, an important principle of data mining is not
+to test on the data used in training. There are many ways to
+design a experiment that satisﬁes this principle. Some of the
+methods where we do not test data mining on training data
+itself have limitations too; e.g., leave-one-out is too slow
+for large data sets and cross-validation mixes up older and
+newer data (such that data from the past may be used to
+test on future data). In this work, for each project data, we
+set the latest version of project data as the testing data and
+all the older data as the training data. For example, we use
+poi1.5, poi2.0, poi2.5 data for training predictors, and the
+newer data, poi3.0 is left for testing.
+Table 6 illustrates the variability of SE data. The data
+can be observed to have imbalanced class frequencies. If the
+target class is not common (as in the camel, ivy, etc test data
+in Table 6), it is difﬁcult to generate a model that can locate
+TABLE 5: OO code metrics used for the defect prediction
+studies of this article. For deﬁnitions on code metrics, please
+refer table 1 of [3]. Last line, shown in gray , denotes the
+dependent variable.
+amc
+average method complexity
+avg cc
+average McCabe
+ca
+afferent couplings
+cam
+cohesion among classes
+cbm
+coupling between methods
+cbo
+coupling between objects
+ce
+efferent couplings
+dam
+data access
+dit
+depth of inheritance tree
+ic
+inheritance coupling
+lcom (lcom3)
+2 measures of lack of cohesion in methods
+loc
+lines of code
+max cc
+maximum McCabe
+mfa
+functional abstraction
+moa
+aggregation
+noc
+number of children
+npm
+number of public methods
+rfc
+response for a class
+wmc
+weighted methods per class
+defects
+Boolean: where defects found in bug-tracking
+
+================================================================================
+PAGE 5
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+5
+TABLE 6: Statistics of the studied data sets. For the training
+data, the reported statistics come from the combination of
+all the versions used in training. In this table, the defective
+ratio represents the combination of total defective ratio after
+combining all the software versions used for training (hence,
+we only report one ratio.
+Training Data
+Testing Data
+Project
+Versions
+% of Defects
+Versions
+% of Defects
+Poi
+1.5, 2.0, 2.5
+426/936 = 46%
+3.0
+281/442 = 64%
+Lucene
+2.0, 2.2
+235/442 = 53%
+2.4
+203/340 = 60%
+Camel
+1.0, 1.2, 1.4
+374/1819 = 21%
+1.6
+188/965 = 19%
+Log4j
+1.0, 1.1
+71/244 = 29%
+1.2
+189/205 = 92%
+Xerces
+1.2, 1.3
+140/893 = 16%
+1.4
+437/588 = 74%
+Velocity
+1.4, 1.5
+289/410 = 70%
+1.6
+78/229 = 34%
+Xalan
+2.4, 2.5, 2.6
+908/2411 = 38%
+2.7
+898/909 = 99%
+Ivy
+1.1, 1.4
+79/352 = 22%
+2.0
+40/352 = 11%
+Synapse
+1.0, 1.1
+76/379 = 20%
+1.2
+86/256 = 34%
+Jedit
+3.2,4.0, 4.1,4.2
+292/1257 = 23%
+4.3
+11/492 = 2%
+it. A standard trick for class imbalance is SMOTE [14] that
+synthetically create members of the minority class. Table 1
+show controlled parameters of SMOTE.
+As to machine learning algorithms, there are many and
+varied. At ICSE’15, Ghotra et al. [24] applied 32 different
+machine learning algorithms to defect prediction. In a result
+consistent with the theme of this article, they found that
+those 32 algorithms formed into four groups of Table 9 in
+[24] (and the performance of two learners in any one group
+were statistically indistinguishable from each other).
+2.3
+Evaluation
+2.3.1
+Measures of Performance
+We eschew precision and accuracy since these can be inac-
+curate for data sets where the target class is rare (which is
+common in defect prediction data sets) [35]. For example,
+consider a test data set with 20% defective examples. A
+learner could be 80% accurate for that data set, while still
+missing 100% of the defective examples. As to why we
+deprecate precision, we refer the interested reader to a prior
+work [35].
+Instead, we will evaluate our predictors on metrics that
+aggregate multiple metrics. D2h, or “distance to heaven”,
+shows how close scores fall to “heaven” (where recall=1 and
+false alarms (FPR)=0) [15]. D2h was used to evaluate both
+defect predictors as well as text mining.
+Recall
+=
+TruePositives
+TruePositives + FalseNegatives
+(1)
+FPR
+=
+FalsePositives
+FalsePositives + TrueNegatives
+(2)
+d2h
+=
+p
+(1 −Recall)2 + (0 −FPR)2
+√
+2
+(3)
+Here, the
+√
+2 term normalizes d2h to the range zero to one.
+For defect prediction, Popt(20) comments on the effort
+required after a defect predictor triggers and humans have to
+read code, looking for errors. Popt(20) is a specialized metric
+which can be used only with defect predictor. Popt(20) =
+1 −∆opt, where ∆opt is the area between the effort (code-
+churn-based) cumulative lift charts of the optimal learner
+and the proposed learner. To calculate Popt(20), we divide
+all the code modules into those predicted to be defective
+(D) or not (N). Both sets are then sorted in ascending order
+of lines of code. The two sorted sets are then laid out across
+the x-axis, with D before N. This layout means that the x-
+axis extends from 0 to 100% where lower values of x are
+predicted to be more defective than x higher values. On
+such a chart, the y-axis shows what percent of the defects
+would be recalled if we traverse the code sorted that x-axis
+order. Following from the recommendations of Ostrand et
+al. [46], Popt is reported at the 20% point; show how many
+bugs are ﬁnd if we inspect a small portion of the code (20%).
+Kamei, Yang et al. [28], [40], [66] normalized Popt using:
+Popt(m) = 1 −
+S(optimal) −S(m)
+S(optimal) −S(worst)
+(4)
+where S(optimal), S(m) and S(worst) represent the area
+of curve under the optimal learner, proposed learner, and
+worst learner. Note that the worst model is built by sorting
+all the changes according to the actual defect density in
+ascending order. After normalization, Popt(20) (like d2h) has
+the range zero to one. Please note two important points.
+Firstly, unlike the defect prediction data of Table 6, the
+data for text mining task is not conveniently divided into
+versions. Hence, to generate separate train and test data
+sets, we use a x ∗y cross-validation study where, x = 5
+times, we randomize the order of the data then divide into
+y = 5 bins. Then, we test on that bin after training on all the
+others. Secondly:
+• larger values of Popt(20) are better;
+• smaller values of d2h are better.
+2.3.2
+Statistical Analysis
+As to statistical methods, the following results use two
+approaches. Firstly, when comparing one result to a sample
+of N others, we will sometime see “small effects” (which
+can be ignored). To deﬁne “small effect”, we use Cohen’s
+delta [16]:
+d = small eﬀect = 0.2 ∗
+sPx
+i (xi −(Pxi/n))2
+n −1
+(5)
+i.e., 20% of the standard deviation.
+Secondly, other statistical tests are required when com-
+paring results from two samples; e.g., when two variants
+of some stochastic process are applied, many times, to a
+population. For this second kind of comparison, we need a
+statistical signiﬁcance test (to certify that the distributions
+are indeed different) and an effect size test (to check that the
+differences are more than a “small effect”). There are many
+ways to implement second kind of test. Here, we used those
+which have been past peer reviewed in the literature [2],
+[3]. Speciﬁcally, we use Efron’s 95% conﬁdence bootstrap
+procedure [18] and the A12 test [6]. In this second test, to
+say that one sample S1 is “worse” than another sample S2
+is to say: 1) The mean Popt(20) values of S1 are less than
+S2; 2) The mean D2h values of S1 are more than S2; and
+3) The populations are not statistically similar; i.e., (a) their
+mean difference is larger than a small effect (using A12)
+and that (b) a statistical signiﬁcance test (bootstrapping) has
+not rejected the hypothesis that they are different (at 95%
+conﬁdence). Note we do not use A12 or bootstrap for the
+ﬁrst kind of test, since those statistics are not deﬁned for
+comparisons of individuals to a sample.
+
+================================================================================
+PAGE 6
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+6
+TABLE 7: An example FFtree generated from Table 6 data
+sets. Attributes come from Table 5. “True” means “predicted
+to be defective”.
+if
+cbo <= 4
+then false
+else if rfc > 32
+then true
+else if dam >
+0
+then true
+else if amc < 32.25 then true
+else false
+3
+MOTIVATION FOR NEW WORK: SURPRISING RE-
+SULTS FROM FFTREES
+This section describes the FFtrees results published by Chen
+et al. in FSE’18 [15] that (a) motivated this article and (b) lead
+to our hypothesis that “redundant parameter choices might
+be leading to indistinguishable results”. This will in turn
+lead to (next section) a new method called DODGE(E) that
+deprioritizes choices that lead to redundant results.
+Fast and Frugal Trees (FFtrees) were developed by psy-
+chological scientists [33] trying to generate succinct, easily
+comprehensible models. FFtrees are binary trees that return
+a binary classiﬁcation (e.g., true, false). Unlike standard
+decision trees, each level of an FFtree must have at least one
+leaf node. For example, Table 7 shows an FFTtree generated
+from the log4j JAVA system of Table 6. The goal of this tree is
+to classify a software module as “defective=true” or “defec-
+tive=false”. The four nodes in the Table 7 FFTree reference
+four attributes cbo, rfc, dam, amc (deﬁned in Table 5).
+Following the advice of [15], [51], we generate trees of
+depth of d = 4. This means that FFtrees make their decisions
+using at most four attributes (where numeric ranges have
+been binarized by splitting at the median point).
+Standard rule learners select ranges that best select for
+some goal (e.g., selecting for the “true” examples). This
+can lead to overﬁtting. To avoid overﬁtting, FFtrees use a
+somewhat unique strategy: at each level of the tree, FFtrees
+builds two trees using the ranges that most and least satisfy
+some goal; e.g., d2h or Popt20. That is, half the time, FFtrees
+will try to avoid the target class by building a leaf node that
+exits to “false”. Assuming a maximum tree depth of d = 4
+and two choices at each level, then FFtree builds 2d = 16
+trees then prunes away all but one, as follows:
+• Firstly, select a goal predicate; e.g., d2h or Popt20.
+• Next, while building one tree, at each level of the tree,
+FFtree scores each range according to how well that range
+{does, does not} satisfy that goal. These selected range
+becomes a leaf note. FFtree then calls itself recursively on
+all examples that do not fall into that range.
+• Finally, while assessing 16 trees, the training data is run
+through each tree to ﬁnd what examples are selected
+by that tree. Each tree is scored by passing the selected
+examples through the goal predicate.
+• The tree with the best score is applied to the test data.
+In summary, FFtrees explore around a few dozen times, trying
+different options for how to best model the data (i.e., what
+exit node to use at each level of the tree). After a few
+explorations, FFtrees deletes the worst models, and uses the
+remaining model on the test data.
+D2h: less is better.
+Popt(20): more is better.
+“small effect” = 5.1
+“small effect” = 5.2
+Fig. 3: Defect prediction results for FFtree vs untuned learners.
+From [15]. FFtrees is almost never beaten by other methods (by more
+than a “small effect”). Exception: see the synapse+EM results in the left
+column.
+Figure 3 shows results from Chen et al. [15] that com-
+pared FFtrees to standard defect predictors. In that compar-
+ison, Ghotra et al. [24] was used to guide learner selection.
+They found that 32 defect predictors group together into
+just four ranks from best to worse. (Please look for all four
+groups in Table 9 of [24]). We picked at random from each of
+their ranks to select SL=Simple Logistic, NB=Naive Bayes,
+EM=Expectation Maximization, SMO=Sequential Minimal
+Optimization (a kind of support vector machine). We call
+these learners “standard” since, in Figure 3, we use them
+with their defaults from Scikit-learn [49]. In Figure 3:
+• Performance is evaluated using metrics from §2.3.
+• Data comes from Table 6.
+• This data has the attributes of Table 5.
+• For data with multiple versions, we test on the latest
+version and train on a combination of all the rest.
+• If FFtrees perform worse than any other learner by more
+than a “small effect” (deﬁned using Equation 5), then that
+result is highlighted in red (see the synapse d2h results of
+Figure 3). For each column, the size of a “small effect” is
+listed at top.
+As shown in Figure 3, FFtrees nearly always performs as
+well, or better, than anything else.
+4
+RESEARCH METHOD: THE DODGE(E) ALGO-
+RITHM
+It is very surprising that something as simple as FFtree
+perform so well (see Figure 3), especially since:
+• FFtrees explores very few alternate models (only 16).
+• Each model references only four attributes.
+
+================================================================================
+PAGE 7
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+7
+• To handle numeric variables, a very basic discretization
+policy is applied at each level of tree (numerics are
+separated at the median value).
+• Strange to say, half the time, FFtree’s overﬁtting mecha-
+nism will try to avoid the target class when it selects a leaf
+node that exits to “false”.
+Under what conditions would something that simple work
+as well as the other methods shown in Figure 3? One
+possible answer was offered in the introduction. If the data
+has large E in its output space, then:
+• The output/objective space has just a few cells; so
+• If there are c cells and t tunings, and when t > c, then
+some of those will be redundant; i.e., they achieve results
+within E of other results.
+• Which means that exploring around c times will cover
+much of the output space.
+If that is true, then to do better than FFtrees:
+• Try exploring around across a wider range of options.
+• If some options result in a performance score α, then we
+will deprecate options that lead to α ± E.
+To ﬁnd a wider range of options, DODGE(E) uses the Table 1
+tree of options. Leaves in that tree are either:
+• Single choices; e.g., DecisionTree, “splitter=random”; or
+• Numeric ranges; e.g., Normalizer, “norm=l2”.
+Each node in the tree is assigned a weight w = 0. When
+evaluating a branch, the options in that branch conﬁgure,
+then executes, a pre-processor/learner. Each evaluation se-
+lects one leaf from the learner sub-tree and one from the
+pre-processing tree (and defect prediction and text mining
+explores different pre-processing sub-trees, see Table 1). If
+the evaluation score is more than E of prior scores, then all
+nodes in that branch are endorsed (w = w + 1). Otherwise,
+DODGE(E) deprecates (w = w −1). DODGE(E) uses these
+weights to select options via a recursive weighted descent
+where, at each level, it selects sub-trees whose root has the
+largest weight (i.e., those most endorsed).
+The design conjecture of DODGE(E) is that exploring
+some tuning options matters but, given a large E output
+space, the details of those options are not so important.
+Hence, a limited number of N1 times, we pick some options
+at random. Having selected those options, for further N2
+samples, we learn which of the N1 options should be most
+deprecated or endorsed.
+When a parameter range is initially evaluated, a ran-
+dom number r = random(lo, hi) is selected and its weight
+w(r) is set to zero. Subsequently, this weight is en-
+dorsed/deprecated technique as described above, with one
+reﬁnement. When a new value is required (i.e., when the
+branch is evaluated again) then DODGE(E) restricts the
+{lo, hi} range as follows. If the best,worst weights seen so
+far (in this range) are associated with b, w (respectively) then
+use lo = b and hi =
+b+w
+2 . Important point: endorse and
+deprecate is done each time a branch is evaluated within
+each N1 and N2 steps. Figure 4 provides a summarized
+procedure on how DODGE(E) works.
+In summary, DODGE(E) is a method for learning what
+tunings are redundant; i.e., lead to results that are very
+similar to other tunings [1]. It is controlled by two meta-
+parameters:
+• E: results are “similar” if they differ by less than E;
+INPUT:
+• A dataset
+• E ∈{0.05, 0.1, 0.2}
+• A goal predicate p; e.g., Popt or d2h;
+• Objective, either to maximize or minimize p.
+OUTPUT:
+• Optimal choices of preprocessor and learner with corre-
+sponding parameter settings.
+PROCEDURE:
+• Separate the data into train and test
+• Choose set of preprocessors, data miners with different
+parameter settings from Table 1.
+• Build a tree of options for preprocessing and learning.
+Initialize all nodes with a weight of 0.
+• Sample at random from the tree to create random combi-
+nations of preprocessors and learners.
+• Evaluate N1 (in our case N1 = 12) random samples on
+training set and reweigh the choices as follows:
+– Deprecate (w = w −1) those options that result in the
+similar region of the performance score α (α ± E)
+– Otherwise endorse those choices (w = w + 1)
+• Now, for N2 (N2 ∈{30, 100, 1000}) evaluations
+– Pick the learner and preprocessor choices with the
+highest weight and mutate its parameter settings. Mu-
+tation is done, using some basic rules, for numeric
+ranges of attribute (look for a random value between
+(best, (best + worst)/2) seen so far in N1 + N2). For
+categorical values, we look for the highest weight.
+• For N1+N2 evaluations, track optimal settings (those that
+lead to best results on training data).
+• Return the optimal setting and apply these to test data.
+Fig. 4: Pseudocode of DODGE(E)
+• N: the number of sampled tunings.
+Recall that N = N1 + N2 where
+• The ﬁrst N1 times, the set of tuning options grows;
+• For the remaining N2 times, that set is frozen while we
+reﬁne our understanding of what tunings to avoid.
+5
+EXPERIMENTAL RESULTS
+Using DODGE(E), we can now answer the research ques-
+tions asked in this article’s introduction.
+5.1
+RQ1: Is DODGE(E) too complicated? How to ﬁnd
+appropriate value of E?
+Firstly, we wanted to verify whether our hypothesis of
+”redundant options (similar region deﬁned within E) might
+be leading to indistinguishable results”. To test this, we use
+Figure 5 to see how quickly (i.e., after how many evaluations
+N) the performance of DODGE(E) plateaus. In ﬁgure 5,
+the X-axis represents number of samples (N) and the Y-axis
+represents the max value of Popt seen until that sample (and
+for that measure, larger values are better). We used E of 0.05,
+0.1, and 0.2 values, and looked for the number of samples
+needed before the performance plateaus. We also show the
+performance variability measured in terms of the interquar-
+tile range (IQR) (which is the (75-25)th percentile). These
+IQR values are very small; i.e., DODGE(E)’s performance is
+very stable.
+
+================================================================================
+PAGE 8
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+8
+Fig. 5: DODGE(E) for Popt on ivy dataset (for results on
+other datasets, http://tiny.cc/rq1a tabu). Here the X-axis
+represents number of samples needed and the Y-axis rep-
+resents the Max value of Popt seen until that sample. On the
+y-axis, larger values are better. Note that the performance
+seen after 50 samples is nearly the same as seen after 500 or
+1000 samples.
+D2h: less is better.
+Popt(20): more is better.
+“small effect” = 4.4
+“small effect” = 6.1
+Fig. 6: RQ1 results. Defect prediction with DODGE(E ∈
+{0.2, 0.1, 0.05}), terminating DODGE(E) at N = 30 eval-
+uations. As before, changing E does not change learner
+performance any more than a “small effect”. This ﬁgure was
+generated using the same experimental set up as Figure 7.
+In Figure 5, we observe that most change in improve-
+ment happens after just few tens of evaluations. This sup-
+ports our hypothesis that there are ”redundant options
+which lead to indistinguishable results”. Figure 6 and Fig-
+ure 7 explore different settings of {N, E}.
+• Figure 6 varies E but keeps N constant. In this treatment,
+we check how much improvement do we miss on when
+we try to ﬁnd the right E value. Let’s say we cut the
+Figure 5 at N = 30 line on x-axis, we report the values of
+E for 0.05, 0.1 and 0.2.
+D2h: less is better.
+Popt(20): more is better.
+“small effect” = 4.0
+“small effect” = 4.9
+Fig.
+7:
+More
+RQ1
+results.
+Defect
+prediction
+with
+DODGE(.2), varying samples N. Note that for any data set,
+all these results are very similar; i.e., changing the number of
+evaluations does not change learner performance any more
+than a “small effect”. This ﬁgure was generated using the
+same experimental set up as Figure 3 (where tuning options
+taken from Table 1).
+• Figure 7 varies N but keeps E constant. Please note,
+when we say E constant, we wanted to see how much
+improvement do we miss on when we try to ﬁnd the right
+N value. Let’s say we look at E = 0.2 line, we report the
+values of N for 30, 100 and 1000.
+As shown in these ﬁgures, changes to {N, E} alter the
+performance of DODGE(E) by less than a “small effect”.
+That is, (a) the output space for this data falls into a very
+small number of regions so (b) a large number of samples
+across a ﬁne-grained division of the output space performs
+just as well as a few samples over a coarse-grained division.
+In summary, our answer to RQ1 is that the values of
+{N, E} can be set very easily. Based on the results of Figure 6
+and Figure 7, for the rest of this article we will use E = 0.2
+while taking N = 30 samples of the options from Table 1.
+We observed that there is no signiﬁcant loss in performance
+if we move E to different values or N provided in ﬁgures 6
+and 7. We picked E = 0.2 as we are looking for larger
+redundant region in data at the same time faster evaluations
+of N = 30.
+5.2
+RQ2: How does DODGE(E) compare to recent
+prominent defect prediction and hyperparamter opti-
+mization results?
+SMOTUNED is Agrawal et al. ICSE’18 [3]’s hyperparamater
+optimizer that tunes SMOTE, a data pre-processor (recall
+that SMOTE is a tool for addressing class imbalance and
+was described in §2.2.1). Agrawal et al. reported that SMO-
+TUNED’s tunings greatly improved classiﬁer performance.
+SMOTUNED uses differential evolutionary algorithm [55]
+and tunes the control parameters of SMOTE (see Table 1).
+DE+RF is a hyperparameter optimizer proposed by Fu
+et al. [23] that uses differential evolution to tune the control
+parameters of random forests. The premise of RF (which is
+short for random forests) is “if one tree is useful, why not a
+
+================================================================================
+PAGE 9
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+9
+D2h: less is better.
+Popt(20): more is better.
+Mean results from 25 runs
+Mean results from 25 runs
+Fig. 8: RQ2 results. Defect prediction results for DODGE(.2),
+N = 30 vs (FFtrees, SMOTUNED, DE+RF, RANDOM). In
+only a few cases (those highlighted in red) is DODGE(.2)’s
+performance worse than anything else (where “worse” is
+deﬁned using the statistics of §2.3.2.)
+hundred?”. RF quickly builds many trees, each time using a
+random selection of the attributes and examples. The ﬁnal
+conclusion is then generated by polling across all the trees
+in the forest. RF’s control parameters are listed in Table 1.
+SMOTUNED and DE+RF used DE since (a) DE can han-
+dle numeric and discrete options; and (b) it has proven use-
+ful in prior SE studies [22]. Further, other evolutionary algo-
+rithms (genetic algorithms [25], simulated annealing [29])
+mutate each attribute in isolation. When two attributes
+are correlated, those algorithms can mutate variables inap-
+propriately in different directions. DE, on the other hand,
+mutates attributes in tandem along known data trends.
+Hence, DE’s tandem search can outperform other optimizers
+such as (a) particle swarm optimization [60]; (b) the grid
+search used by Tantithamthavorn et al. to tune their defect
+predictors [56], [57]; or (c) the genetic algorithm used by
+Panichella et al. [48] to tune a text miner (see below).
+Figure 8 compares hyperparameter optimizers with
+DODGE(.2), FFtrees and (just for completeness) a random
+search method that picks 30 random options (equivalent N
+as of DODGE(E)) from Table 1. These experiments make
+extensive use of stochastic algorithms whose behavior can
+signiﬁcantly differ between each run (DE and Random30).
+Hence, Figure 8 shows mean results from 25 runs using 25
+different seeds. In those results:
+• Usually, random performs badly and never defeats
+DODGE(E). This result tells us that the reweighing
+scheme within DODGE(E) is useful.
+• In 16/20 cases combining the d2h and Popt20 datasets,
+DODGE(.2) is no worse than anything else (where
+“worse” is deﬁned as per §2.3.2).
+• In two cases, DODGE(.2) is beaten by FFtrees (see the d2h
+D2h: less is better.
+Mean results from 25 runs.
+Fig. 9: RQ3 results. Mean text mining prediction results
+using DODGE(.2) and N = 30. In only one case (PitsB),
+DODGE(E)’s performance is worse than anything else
+(where “worse” is deﬁned as per §2.3.2). Same experimental
+set up as Figure 3 except here, we use Efron’s 95% conﬁ-
+dence bootstrap procedure [18] (to demonstrate signiﬁcant
+differences), then the A12 effect size test [6] (to demonstrate
+that the observed delta is bigger than a “small effect”).
+results for jedit and log4j). That is, in 90% of these results,
+methods that explore a little around the results space do
+no worse than methods that try to extensively explore the
+space of tuning options.
+In summary, our answer to RQ2 is that DODGE(E) often
+performs much better than recent prominent standard hy-
+perparameter optimization results.
+5.3
+RQ3: Is DODGE(E) only useful for defect predic-
+tion?
+DODGE(E) was designed in the context of defect predic-
+tion. This section checks if that design applies to a very
+different software analytics; i.e., SE text mining. Note that,
+as with defect prediction, hyperparameter optimizers (like
+DODGE(E)) adjust the control parameters of Table 1. In the
+particular case of text mining, we adjust the Table 1 text
+mining data pre-processing options (used to generate data
+sets like Table 4). We also adjust the Table 1 learner options.
+Figure 9 shows our text mining results. As before, for
+completeness sake, we include results by RANDOMly se-
+lecting tuning and learning options.
+As seen in Figure 9, in only one case DODGE(E)’s
+performance is worse than anything else (where “worse”
+is deﬁned as per §2.3.2). The LDA-FFT results for PitsF
+is 2% better than DODGE(E), but difference was deemed
+insigniﬁcant by our statistical tests. And, just as with the
+Figure 8 results, when DODGE(E) fails, it is beaten by a
+treatment that uses FFtree (see the PitsB LDA-FFT results).
+That is, in 100% of these results, methods that explore a
+
+================================================================================
+PAGE 10
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+10
+little around the results space do no worse than methods
+that try to extensively explore the space of tuning options
+(e.g., genetic algorithms and differential evolution).
+In summary, our answer to RQ3 is that DODGE(E) is not
+just a defect prediction method. Its success with text mining
+make it an interesting candidate for further experimentation
+with other SE tasks.
+6
+THREATS TO VALIDITY
+This paper is not about how to generate good predictors,
+per se. Instead, it is more about an instrument (DODGE(E))
+that probes the nature of the space options associated with
+AI tools applied to SE. We show that when prior work
+has tried to generate good predictors, their algorithms have
+been much slower than necessary since they waste much
+time exploring a large number of redundant options.
+Nevertheless, our experimental rig repeats numerous
+prior studies (this time adding in DODGE(E)). Such is the
+nature of repeated studies that our work shares the same
+threats to validity as that of prior work (discussed below).
+Sampling Bias: This article shares the same sampling
+bias problem as every other data mining paper. Sampling
+bias threatens any classiﬁcation experiment (since what
+matters in one data set may or may not hold in another).
+For example, one of our sampling biases is that all our data
+comes from open source projects.
+Having said that, our sample bias is somewhat smaller
+than other papers since, we applied our frameworks to
+16 SE data sets giving us more conclusive results. Also,
+we showed that there exists more than one domain where
+DODGE(E) is a useful approach.
+Learner Bias: For building different classiﬁers in this
+study, we used many preprocessors (13) and learners (6).
+We chose these learners because past studies have shown
+that, these have been extensively used [3], [24], [56], [57].
+Thus they are selected as the state-of-the-art learners to be
+compared with DODGE(E). In theory, there exists other
+learners (which we have not explored) and could change
+our results.
+One important class of learners not studied here are
+those that use numerous hyperparameters. All the learners
+explored here by DODGE have less than dozen hyperpa-
+rameters. In the future, it would be worth studying the value
+of DODGE on more complex machine learning algorithms
+such as neural networks.
+Evaluation Bias: This paper uses two performance mea-
+sures, i.e., Popt and dist2heaven. Other quality measures are
+often used in software engineering to quantify the effective-
+ness of prediction [27], [35], [38]. We used these measures
+since we wanted to show the success of DODGE(E) for
+multi-goals and these two measures are more prominent in
+the literature.
+Order Bias: For the performance evaluation part, the or-
+der that the data trained and predicted can affect the results.
+Also, for the defect prediction datasets, we deliberately
+choose an ordering that mimics how our software projects
+releases versions so, for those experiments, we would say
+that bias was required and needed. Further, for the other
+text mining datasets, to mitigate this order bias, we ran our
+rig in a 5-bin cross validation 5 times, randomly changing
+the order of the data each time.
+Construct Validity: At various stages of data collection
+by different researchers, they must have made engineering
+decisions about what object-oriented metrics need to be
+extracted. Though all these decisions have been veriﬁed
+and evaluated by past researchers [2], [3] to make sure the
+dataset collection do not suffer from any construct validity.
+External Validity: DODGE(E) self-selects the tunings
+used in the pre-processors and data miners. Hence, by its
+very nature, this article avoids one threat to external validity
+(i.e., important control parameter settings are explored).
+This paper reports results from two tasks (defect predic-
+tion and text mining) to show that the same effect holds in
+both tasks; i.e., algorithms can be remarkably effective when
+they assume the output space seems to divide into a very
+small number of regions. Most software analytics papers
+report results from one task; i.e., either defect prediction or
+text mining. In that sense, the external validity of this paper
+is greater than most analytics papers.
+On the other hand, this paper only reports results from
+two tasks. There are many more kinds of SE tasks that
+should be explored before it can be conclusively stated that
+DODGE(E) is widely applicable and useful.
+Another threat to external validity is that this article
+compares DODGE(E) against existing hyperparameter op-
+timization in the software analytics literature. We do not
+compare our new approach against the kinds of optimizers
+we might ﬁnd in search-based SE literature [50]. There are
+two reasons for this. Firstly, search-based SE methods are
+typically CPU intensive and so do not address our faster
+termination goal. Secondly, the main point of this article is
+to document a previous unobserved feature of the output
+space of software analytics. In order to motivate the commu-
+nity to explore that space, some article must demonstrate its
+existence and offer an initial results showing that, using the
+knowledge of output space, it is possible to do better than
+past work.
+7
+RELATED WORK
+DODGE(E) is a novel hyperparameter optimizer. This sec-
+tion offers some brief notes on other research into hyper-
+parameter optimizers. Note that applications of hyperpa-
+rameter optimization to software engineering is a very large
+topic. Elsewhere [4] we offer an extensive literature review
+on hyperparameter optimization and its applications in
+software engineering. Here, we offer some overview notes.
+Apart from DODGE(E), there are many ways to im-
+plement hyperparameter optimizers. For example, grid
+search [9] creates C nested for-loops to explore C control
+parameters. Bergstra et al. deprecate grid search arguing
+that (a) the best hyperparameters are usually found within a
+very small region of the total space; and (b) a grid search that
+is ﬁne-grained enough to ﬁnd that region for any learner
+and any data set would be very slow indeed [9]. Despite
+this, some SE researchers persist in using grid search [56],
+[57].
+Another way to implement hyperparamter optimization
+is random search [9]. This approach sets up ranges of hy-
+perparameter values and select random combinations to
+
+================================================================================
+PAGE 11
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+11
+train the model and evaluate. There are many other ways
+to implement this kind of optimization including those
+that use some form of genetic algorithm like differential
+evolution [55], NSGA-2 [17], IBEA [70], or MOEA/D [68].
+In this paper, we have already seen examples of the these
+standard hyperparameter optimizers. For example, LDA-
+GA SVM used its own genetic algorithm while LDADE
+FFT and LDADE SVM both used differential evolution [55].
+As shown in Figure 2, those algorithms took (much) longer
+to execute and (measured in terms of d2h, usually perform
+worse than as DODGE(E)).
+The slowness of standard hyperparameter optimizers
+restricts the space of hyperparameters that can be explored.
+For example, Arcuri & Fraser [7] warn that “the possible
+number of parameter combinations is exponential in the
+number of parameters, so only a limited number of pa-
+rameters and values could be used.”. We conjecture that
+if they used DODGE(E), then they could have explored
+more parameters and possibly reversed their conclusion
+that hyperparameter optimization adds little extra value.
+Since Arcuri & Fraser’s 2013 study, other researchers in
+that research sub-area (test case generation) have found
+hyperparameter tuning very useful; e.g., see the 2015 study
+by Panichella et al. [47].
+The Panichella et al. study is very relevant to this paper
+since their 12,800 experiments (each with a give-up time of
+600 seconds), required 12.7 weeks of CPU to terminate. We
+conjecture that with tools like DODGE(E), more studies like
+Panichella et al. could be completed, much quicker, with far
+fewer resources.
+More generally, DODGE(E) could speed up standard
+hyperparameter optimization. We conjecture that those op-
+timizers could run much faster if they pruned away redun-
+dant evaluations using DODGE(E). If that were true then
+DODGE(E) could have a very large impact over a very wide
+range of research.
+There is another way that DODGE(E) comments on
+standard optimization methods. Landscape analysis is the
+process of exploring a large complex problem/solution
+space in order to learn its shape. Once that is learned,
+then different search strategies could be proposed to better
+survey that particular shape. One drawback with landscape
+analysis is that it can be extremely computationally ex-
+pensive. To learn the landscape associated with the test
+suites of 19 software programs, 30 times, Aleti et al. [5]
+evaluated 1,000,000 test suites. The lesson of DODGE(E) is
+that, sometimes, landscapes can be mapped without requir-
+ing 19*30*1,000,000=570 million evaluations. For example,
+in this paper, we assumed a particular “landscape” (see
+Figure 1) then designed a search method, DODGE(E), that
+would succeed quickly if that landscape existed, or fail
+badly otherwise. Perhaps this strategy could be used in
+future research to reduce the cost of landscape analysis.
+8
+CONCLUSION
+This article has discussed ways to reduce the CPU cost
+associated with hyperparameter optimization for software
+analytics. Tools like FFtrees or DODGE(E) were shown to
+work as well, or better, than numerous recent SE results:
+• FFtrees work so well since the output space looks like
+Figure 1 (i.e., it contains only a few regions where results
+can be distinguished from each other). In that space,
+FFtree’s limited probing serves to sample the space.
+• DODGE(E) works better than FFtrees since the depreca-
+tion strategy of Figure 4 is a better way to sample Figure 1
+than FFtree’s random probes.
+• Other methods (used in prior SE research) perform worse
+than DODGE(E) since they do not appreciate the sim-
+plicity of the output space (where “simplicity” means
+that it only contains a few distinct results). Hence, those
+other methods waste much CPU as they struggle to cover
+billions of tuning options like Table 1 (most of which yield
+indistinguishably different results).
+Generalizing from our results, perhaps it is time for a new
+characterization of software analytics:
+Software analytics is that branch of machine learning
+that studies problems with large E outputs.
+This new characterization is interesting since it means that a
+machine learning algorithm developed in the AI community
+might not apply to SE. A similar conclusion has recently
+been offered by Binkley et al. who argue for SE-speciﬁc
+information retrieval methods [11].
+We suspect that understanding SE is a different problem
+to understanding other problems that are more precisely
+retrained. Perhaps, it is time to design new machine learning
+algorithms (like DODGE(E)) that are better suited to large E
+SE problems. As shown in this article, such new algorithms
+can exploit the peculiarities of SE data to dramatically
+improve software analytics.
+We hope that this article inspires much future work on
+a next generation of SE data miners. For example, tools like
+DODGE(E) need to be applied to more SE tasks to check the
+external validity of these results. Another useful extension
+to this work would be to explore problems with three or
+more goals (e.g., reduce false alarms while at the same time
+improving precision and recall). Further, as discussed in
+the Related Work section, there are research opportunities
+where (a) DODGE(E) is used to repeat and improve prior
+work or (b) speed up a wide range of other search-based
+SE algorithms (by using redundancy pruning to reduce the
+space of candidate mutations).
+Lastly, there are many ways in which DODGE(E) could
+be improved. Right now we only deprecate tunings that lead
+to similar results. Another approach would be to deprecate
+tunings that lead to similar and worse results (perhaps to
+rule out parts of the output space, sooner). Also, it would
+be useful if the Table 1 list could be reduced to a smaller,
+faster to run, set of learners. That is, here we could select
+learners which can terminate faster while generating the
+most variable kinds of models.
+ACKNOWLEDGEMENTS
+This work was partially funded by an NSF Grant #1703487.
+
+================================================================================
+PAGE 12
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+12
+REFERENCES
+[1]
+A. Agrawal, “On the nature of software engineering data (implica-
+tions of ε-dominance in software engineering),” Ph.D. dissertation,
+North Carolina State University, 2019.
+[2]
+A. Agrawal, W. Fu, and T. Menzies, “What is wrong with topic
+modeling? and how to ﬁx it using search-based software engi-
+neering,” Information and Software Technology, vol. 98, pp. 74–88,
+2018.
+[3]
+A. Agrawal and T. Menzies, “Is better data better than better data
+miners?: on the beneﬁts of tuning smote for defect prediction,” in
+International Conference on Software Engineering, 2018.
+[4]
+A. Agrawal, T. Menzies, L. L. Minku, M. Wagner, and Z. Yu,
+“Better software analytics via ”duo”: Data mining algorithms
+using/used-by optimizers,” CoRR, vol. abs/1812.01550, 2018,
+available online at https://arxiv.org/abs/1812.01550. [Online].
+Available: http://arxiv.org/abs/1812.01550
+[5]
+A. Aleti, I. Moser, and L. Grunske, “Analysing the ﬁtness land-
+scape of search-based software testing problems,” Automated Soft-
+ware Engineering, 2017.
+[6]
+A. Arcuri and L. Briand, “A practical guide for using statistical
+tests to assess randomized algorithms in software engineering,”
+in International Conference on Software Engineering, 2011.
+[7]
+A. Arcuri and G. Fraser, “Parameter tuning or default values?
+an empirical investigation in search-based software engineering,”
+Empirical Software Engineering, 2013.
+[8]
+E. T. Barr et al., “The oracle problem in software testing: A survey,”
+IEEE transactions on software engineering, 2015.
+[9]
+J. Bergstra and Y. Bengio, “Random search for hyper-parameter
+optimization,” Journal of Machine Learning Research, 2012.
+[10] A. Biedenkapp, K. Eggensperger, T. Elsken, S. Falkner, M. Feurer,
+M. Gargiani, F. Hutter, A. Klein, M. Lindauer, I. Loshchilov et al.,
+“Hyperparameter optimization,” Artiﬁcial Intelligence, vol. 1, p. 35,
+2018.
+[11] D. Binkley, D. Lawrie, and C. Morrell, “The need for software spe-
+ciﬁc natural language techniques,” Empirical Software Engineering,
+2018.
+[12] S. Bird, “Nltk: the natural language toolkit,” in Proceedings of the
+COLING/ACL on Interactive presentation sessions.
+Association for
+Computational Linguistics, 2006, pp. 69–72.
+[13] D. M. Blei, A. Y. Ng, and M. I. Jordan, “Latent dirichlet allocation,”
+Journal of machine Learning research, vol. 3, no. Jan, pp. 993–1022,
+2003.
+[14] N. V. Chawla et al., “Smote: Synthetic minority over-sampling
+technique,” J. Artif. Int. Res., 2002.
+[15] D. Chen et al., “Applications of psychological science for action-
+able analytics,” Foundations of Software Engineering, 2018.
+[16] J. Cohen, Statistical power analysis for the behavioral sciences.
+Rout-
+ledge, 2013.
+[17] K. Deb, A. Pratap, S. Agarwal, and T. Meyarivan, “A fast elitist
+multi-objective genetic algorithm: NSGA-II,” IEEE Transactions on
+Evolutionary Computation, 2000.
+[18] B. Efron and R. J. Tibshirani, An Introduction to the Bootstrap.
+New
+York: Chapman & Hall, 1993.
+[19] R.-S. Feldman, J, The Text Mining Handbook. New York: Cambridge
+University Press, 2006.
+[20] D. Fisher, R. DeLine, M. Czerwinski, and S. Drucker, “Interactions
+with big data analytics,” ACM interactions, 2012.
+[21] L. Franceschi, M. Donini, P. Frasconi, and M. Pontil, “Forward and
+reverse gradient-based hyperparameter optimization,” in Proceed-
+ings of the 34th International Conference on Machine Learning-Volume
+70.
+JMLR. org, 2017, pp. 1165–1173.
+[22] W. Fu, T. Menzies, and X. Shen, “Tuning for software analytics: Is
+it really necessary?” Information and Software Technology, 2016.
+[23] W.
+Fu,
+V.
+Nair,
+and
+T.
+Menzies,
+“Why
+is
+differential
+evolution better than grid search for tuning defect predictors?”
+CoRR,
+vol.
+abs/1609.02613,
+2016.
+[Online].
+Available:
+http:
+//arxiv.org/abs/1609.02613
+[24] B. Ghotra, S. McIntosh, and A. E. Hassan, “Revisiting the impact of
+classiﬁcation techniques on the performance of defect prediction
+models,” in International Conference on Software Engineering, 2015.
+[25] D. E. Goldberg, Genetic algorithms. Pearson Education India, 2006.
+[26] M. Hamill and K. Goseva-Popstojanova, “Common trends in
+software fault and failure data,” IEEE Transactions on Software
+Engineering, 2009.
+[27] M. Jorgensen, “Realism in assessment of effort estimation un-
+certainty: It matters how you ask,” IEEE Transactions on Software
+Engineering, 2004.
+[28] Y. Kamei, E. Shihab, B. Adams, A. E. Hassan, A. Mockus, A. Sinha,
+and N. Ubayashi, “A large-scale empirical study of just-in-time
+quality assurance,” IEEE Transactions on Software Engineering, 2013.
+[29] S. Kirkpatrick, C. D. Gelatt, and M. P. Vecchi, “Optimization by
+simulated annealing,” science, vol. 220, no. 4598, pp. 671–680, 1983.
+[30] A. G. Koru, D. Zhang, K. El Emam, and H. Liu, “An investigation
+into the functional form of the size-defect relationship for software
+modules,” IEEE Transactions on Software Engineering, 2009.
+[31] Y. Liu, T. M. Khoshgoftaar, and N. Seliya, “Evolutionary opti-
+mization of software quality modeling with multiple repositories,”
+IEEE Transactions on Software Engineering, 2010.
+[32] S. Majumder et al., “500+ times faster than deep learning (A case
+study exploring faster methods for text mining stackoverﬂow),”
+in Mining Software Repository, 2018.
+[33] L. Martignon, K. V. Katsikopoulos, and J. K. Woike, “Categoriza-
+tion with limited resources: A family of simple heuristics,” Journal
+of Mathematical Psychology, vol. 52, no. 6, pp. 352–361, 2008.
+[34] T. Menzies, “Improving IV&V techniques through the analysis
+of project anomalies: Text mining pits issue reports-ﬁnal report,”
+Citeseer, 01 2008.
+[35] T. Menzies, A. Dekhtyar, J. Distefano, and J. Greenwald, “Problems
+with precision: A response to ”comments on ’data mining static
+code attributes to learn defect predictors’”,” IEEE Transactions of
+Software Engineering, 2007.
+[36] T. Menzies, J. Greenwald, and A. Frank, “Data mining static code
+attributes to learn defect predictors,” IEEE Transactions on Software
+Engineering, vol. 33, no. 1, 2007.
+[37] T. Menzies and A. Marcus, “Automated severity assessment of
+software defect reports,” in International Conference on Software
+Maintenance.
+IEEE, 2008.
+[38] T. Menzies, D. Port, Z. Chen, and J. Hihn, “Simple software cost
+analysis: safe or unsafe?” in ACM SIGSOFT Software Engineering
+Notes.
+ACM, 2005.
+[39] A. T. Misirli, A. Bener, and R. Kale, “Ai-based software defect
+predictors: Applications and beneﬁts in a case study,” in Twenty-
+Second IAAI Conference, 2010.
+[40] A. Monden et al., “Assessing the cost effectiveness of fault predic-
+tion in acceptance testing,” IEEE Transactions on Software Engineer-
+ing, 2013.
+[41] G. J. Myers, C. Sandler, and T. Badgett, The art of software testing.
+John Wiley & Sons, 2011.
+[42] A. Nadkarni and N. Yezhkova, “Structured versus unstructured
+data: The balance of power continues to shift,” IDC (Industry
+Development and Models) Mar, 2014.
+[43] V. Nair, Z. Yu, T. Menzies, N. Siegmund, and S. Apel, “Finding
+faster conﬁgurations using ﬂash,” IEEE Transactions on Software
+Engineering, 2018.
+[44] A. L. Oliveira, P. L. Braga, R. M. Lima, and M. L. Corn´elio, “Ga-
+based method for feature selection and parameters optimization
+for machine learning regression applied to software effort estima-
+tion,” Information and Software Technology Journal, 2010.
+[45] A. Orso and G. Rothermel, “Software testing: a research travelogue
+(2000–2014),” in Future of Software Engineering.
+ACM, 2014.
+[46] T. J. Ostrand, E. J. Weyuker, and R. M. Bell, “Where the bugs are,”
+in ACM SIGSOFT Software Engineering Notes.
+ACM, 2004.
+[47] A. Panichella, F. M. Kifetew, and P. Tonella, “Reformulating
+branch coverage as a many-objective optimization problem,” in
+International Conference on Software Testing, Veriﬁcation and Valida-
+tion (ICST), 2015.
+[48] A. Panichella, B. Dit, R. Oliveto, M. Di Penta, D. Poshyvanyk, and
+A. De Lucia, “How to effectively use topic models for software
+engineering tasks? an approach based on genetic algorithms,” in
+International Conference on Software Engineering, 2013.
+[49] F. Pedregosa, G. Varoquaux, A. Gramfort, V. Michel, B. Thirion,
+O. Grisel, M. Blondel, P. Prettenhofer, R. Weiss, V. Dubourg et al.,
+“Scikit-learn: Machine learning in python,” Journal of machine
+learning research, vol. 12, no. Oct, pp. 2825–2830, 2011.
+[50] J. Petke and T. Menzies, “Guest editorial for the special section
+from the 9th international symposium on search based software
+engineering,” Information and Software Technology, vol. 104, p. 194,
+2018.
+[51] N. D. Phillips, H. Neth, J. K. Woike, and W. Gaissmaier, “Fftrees: A
+toolbox to create, visualize, and evaluate fast-and-frugal decision
+trees,” Judgment and Decision Making, vol. 12, no. 4, p. 344, 2017.
+[52] M. Porter, “The Porter Stemming Algorithm,” pp. 130–137, 1980.
+[Online]. Available: http://tartarus.org/martin/PorterStemmer/
+
+================================================================================
+PAGE 13
+================================================================================
+
+IEEE TRANSACTIONS IN SOFTWARE ENGINEERING, VOL. XXX, NO. XX, AUGUST XXXX
+13
+[53] F. Rahman, S. Khatri, E. T. Barr, and P. Devanbu, “Comparing static
+bug ﬁnders and statistical prediction,” in International Conference
+on Software Engineering.
+ACM, 2014.
+[54] F. Sarro, S. Di Martino, F. Ferrucci, and C. Gravino, “A further
+analysis on the use of genetic algorithm to conﬁgure support
+vector machines for inter-release fault prediction,” in Symposium
+on applied computing.
+ACM, 2012.
+[55] R. Storn and K. Price, “Differential evolution–a simple and efﬁ-
+cient heuristic for global optimization over continuous spaces,”
+Journal of global optimization, vol. 11, no. 4, pp. 341–359, 1997.
+[56] C. Tantithamthavorn, S. McIntosh, A. E. Hassan, and K. Mat-
+sumoto, “The impact of automated parameter optimization on de-
+fect prediction models,” IEEE Transactions on Software Engineering,
+vol. 45, no. 7, pp. 683–711, July 2019.
+[57] C. Tantithamthavorn, S. McIntosh, A. E. Hassan, and K. Mat-
+sumoto, “Automated parameter optimization of classiﬁcation
+techniques for defect prediction models,” in International Confer-
+ence on Software Engineering.
+IEEE, 2016.
+[58] C. Treude and M. Wagner, “Per-corpus conﬁguration of topic mod-
+elling for github and stack overﬂow collections,” arXiv preprint
+arXiv:1804.04749, pp. 157–168, 2018.
+[59] H. Tu and V. Nair, “Is one hyperparameter optimizer enough?” in
+ACM SIGSOFT International Workshop on Software Analytics, 2018.
+[60] J. Vesterstrøm and R. Thomsen, “A comparative study of differ-
+ential evolution, particle swarm optimization, and evolutionary
+algorithms on numerical benchmark problems,” in Congress on
+Evolutionary Computation.
+IEEE, 2004.
+[61] Z. Wan, X. Xia, A. E. Hassan, D. Lo, J. Yin, and X. Yang, “Per-
+ceptions, expectations, and challenges in defect prediction,” IEEE
+Transactions on Software Engineering, pp. 1–1, 2018.
+[62] T. Wang, M. Harman, Y. Jia, and J. Krinke, “Searching for better
+conﬁgurations: a rigorous approach to clone evaluation,” in Foun-
+dations of Software Engineering.
+ACM, 2013.
+[63] C. White, “Consolidating, accessing and analyzing unstructured
+data,” 2005, http://www.b-eye-network.com/view/2098.
+[64] T.
+Xia,
+R.
+Krishna,
+J.
+Chen,
+G.
+Mathew,
+X.
+Shen,
+and
+T. Menzies, “Hyperparameter optimization for effort estimation,”
+CoRR,
+vol.
+abs/1805.00336,
+2018.
+[Online].
+Available:
+http:
+//arxiv.org/abs/1805.00336
+[65] B. Xu, D. Ye, Z. Xing, X. Xia, G. Chen, and S. Li, “Predicting
+semantically linkable knowledge in developer online forums via
+convolutional neural network,” in International Conference on Auto-
+mated Software Engineering.
+ACM, 2016.
+[66] Y. Yang, Y. Zhou, J. Liu, Y. Zhao, H. Lu, L. Xu, B. Xu, and H. Leung,
+“Effort-aware just-in-time defect prediction: simple unsupervised
+models could be better than supervised models,” in Foundations of
+Software Engineering.
+ACM, 2016.
+[67] S. Yoo and M. Harman, “Regression testing minimization, selec-
+tion and prioritization: a survey,” Software Testing, Veriﬁcation and
+Reliability, vol. 22, no. 2, pp. 67–120, 2012.
+[68] Q. Zhang and H. Li, “Moea/d: A multiobjective evolutionary algo-
+rithm based on decomposition,” IEEE Transactions on evolutionary
+computation, 2007.
+[69] S. Zhong, T. M. Khoshgoftaar, and N. Seliya, “Analyzing software
+measurement data with clustering techniques,” IEEE Intelligent
+Systems, vol. 19, no. 2, pp. 20–27, 2004.
+[70] E. Zitzler and S. K¨unzli, “Indicator-based selection in multiobjec-
+tive search,” in International Conference on Parallel Problem Solving
+from Nature.
+Springer, 2004.
+Amritanshu Agrawal holds a Ph.D. in Com-
+puter Science from North Carolina State Univer-
+sity, Raleigh, NC. He explored better and faster
+hyperparameter optimizers for software analyt-
+ics. He works as a Data Scientist at Wayfair,
+Boston. For more, see http://www.amritanshu.
+us.
+Wei Fu holds a Ph.D. from CS, NC State Uni-
+versity. He now works at Landing.ai in Palo Alto.
+http://fuwei.us
+Di Chen holds a master in CS from NC State
+University where he explored crowdsourcing and
+Machine learning. Mr Chen now works at Face-
+book, California.
+Xipeng Shen is a Professor in CS at NC State.
+His research interests are data mining, program-
+ming languages and optimization. Prof. Shen
+is an ACM Distinguished Member and a senior
+member of IEEE. https://people.engr.ncsu.edu/
+xshen5/
+Tim Menzies is a Professor in CS at NC State
+His research interests include software engi-
+neering (SE), data mining, artiﬁcial intelligence,
+and search-based SE, open access science.
+Prof. Menzies is an IEEE Fellow. http://menzies.
+us

@@ -1,0 +1,1390 @@
+PAPER ID: 2010.04736v1
+NUMBER OF PAGES: 14
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Evaluating and Characterizing Human Rationales
+Samuel Carton∗, Anirudh Rathore∗, Chenhao Tan
+University of Colorado Boulder
+{samuel.carton,anirudh.rathore,chenhao.tan}@colorado.edu
+Abstract
+Two main approaches for evaluating the qual-
+ity of machine-generated rationales are: 1) us-
+ing human rationales as a gold standard; and
+2) automated metrics based on how rationales
+affect model behavior. An open question, how-
+ever, is how human rationales fare with these
+automatic metrics.
+Analyzing a variety of
+datasets and models, we ﬁnd that human ra-
+tionales do not necessarily perform well on
+these metrics. To unpack this ﬁnding, we pro-
+pose improved metrics to account for model-
+dependent baseline performance. We then pro-
+pose two methods to further characterize ra-
+tionale quality, one based on model retraining
+and one on using “ﬁdelity curves” to reveal
+properties such as irrelevance and redundancy.
+Our work leads to actionable suggestions for
+evaluating and characterizing rationales.
+1
+Introduction
+Explanations in NLP often take the form of ra-
+tionales, subsets of input tokens that are consid-
+ered important to the model’s decision (DeYoung
+et al., 2019). As interest in explainable AI has in-
+creased, so has interest in evaluating the quality of
+explanatory rationales. However, this is a challeng-
+ing task because it can be difﬁcult to pin down ex-
+actly what constitutes “good” rationales for model
+predictions (Jain and Wallace, 2019; Wiegreffe and
+Pinter, 2019; Serrano and Smith, 2019).
+Two main strategies that have been proposed
+in recent work are: 1) to view human-generated
+rationales as a gold standard and evaluate model-
+generated rationales in comparison to them; and 2)
+to assess the “ﬁdelity” of a rationale to a prediction
+using automatic metrics.
+The human-gold-standard approach views ratio-
+nales as an additional form of label that can be col-
+lected alongside document-level labels. Because
+∗Equal contribution.
+NLP tasks tend to involve human-generated labels,
+it makes intuitive sense that human-generated ra-
+tionales might be considered authoritative.
+When human rationales are not available, eval-
+uations of machine rationales turn to automatic
+metrics. These metrics divorce rationale evaluation
+from an external standard, seeking instead to judge
+whether rationales are coherent relative to model
+behavior. Popular recent metrics are sufﬁciency
+and comprehensiveness (i.e., necessity), which as-
+sess whether a rationale is sufﬁcient/necessary for a
+model prediction by comparing the model’s behav-
+ior on the full input to its behavior on input masked
+according to the rationale or its complement. We
+use the term ﬁdelity to refer jointly to sufﬁciency
+and comprehensiveness.
+To the best of our knowledge, no existing work
+has systematically examined human rationales us-
+ing these automatic metrics. However, this is an
+important step towards evaluating rationales be-
+cause it helps characterize the disparities between
+the two types of approach. Are human rationales
+sufﬁcient to allow models to predict human labels?
+Are they comprehensive? And what other insights
+can we gain about human rationales and ﬁdelity
+metrics by performing this assessment?
+In practice, both human rationales and automatic
+metrics can fail to work as intended (Table 1). For
+instance, human rationales may be insufﬁcient be-
+cause they fail to include needed information (e.g.,
+the album title in Table 1.1), or non-comprehensive
+because they miss redundant-yet-relevant informa-
+tion (e.g., the second personal attack in Table 1.2).
+By contrast, a truly sufﬁcient rationale can be
+deemed insufﬁcient due to a model not learning
+expected classiﬁcation rules (e.g., “sits” ∼“lay-
+ing” in Table 1.3). While this type of failure is
+inevitable in machine learning, more avoidable are
+cases where model bias causes rationales to be eval-
+uated incorrectly or inconsistently. For instance,
+arXiv:2010.04736v1  [cs.CL]  9 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+Human rationale
+Sufﬁciency Comprehen-
+siveness
+Failure
+type
+Dataset
+1.
+No Way Out is the debut studio album by ... Puff Daddy .
+It was released on July 1 , 1997 , by his Bad Boy record label
+. ... [SEP] 1997 was the year No Way Out was released.
+0.005
+0.224
+Human
+FEVER
+2.
+== what the f*** is your problem , b**** !!!!!!!!!!! == why
+the f*** did you delete the dreamtime festival page , s******
+1.0
+0.001
+Human
+WikiAttack
+3.
+A man sits on a couch beside a colorful cushion with a pencil
+in his hand. [SEP] The man is laying down on the couch.
+0.002
+0.999
+Metric
+E-SNLI
+4.
+:: makes sense . have a good one .
+0.971
+0.0
+Metric
+WikiAttack
+Table 1: Example rationales drawn from various datasets. Underlined tokens are rationales provided by humans.
+Human annotators can fail to produce faithful rationales (row 1 and 2), and ﬁdelity metrics themselves can be
+misleading (row 3 and 4).
+in Table 1.4, the model has learned a heavy bias
+toward the no-attack class (i.e., the model predicts
+no-attack for the empty input), so an empty ratio-
+nale for a no-attack prediction is deemed perfectly
+sufﬁcient yet entirely noncomprehensive.
+To investigate the empirical properties of human
+rationales and automatic metrics, we analyze the
+ﬁdelity of human rationales across six datasets. We
+show that human rationales do not necessarily have
+high sufﬁciency or comprehensiveness based on
+automatic metrics, and their ﬁdelity varies greatly
+from model to model and class to class.
+We propose extensions to existing ﬁdelity met-
+rics and develop novel methods to further character-
+ize the quality of human rationales. First, we note
+that ﬁdelity is highly model-dependent, and that
+model behavior can result in misleading ﬁdelity
+results. We propose a normalization procedure to
+allow for fair comparison of these metrics across
+models, classes, and datasets. We show that this
+normalization helps contextualize ﬁdelity results
+by accounting for baseline model behavior.
+Second,
+we evaluate model accuracy on
+full vs.
+rationale-only data, linking typical
+output-sufﬁciency to performance outcomes (i.e.,
+accuracy-sufﬁciency). We examine the effect of
+allowing models to adapt to rationale-only data
+during training, drawing a distinction between a
+rationale’s “incidental” ﬁdelity and its “potential”
+ﬁdelity to a model. We analyze the effect of these
+two interventions and discuss their implications for
+evaluation of (and learning from) human rationales.
+Finally, we introduce the idea of “ﬁdelity
+curves”, which examine how sufﬁciency and com-
+prehensiveness degrade as tokens are randomly oc-
+cluded from a rationale. We discuss how the shapes
+of these curves can be used to infer ﬁne-grained
+attributes about rationales, such as the extent to
+which they contain redundant or highly interdepen-
+dent tokens. We ﬁnd that rationales in our datasets
+vary greatly in their level of irrelevancy, redun-
+dancy, and mutual dependence. We ﬁnd that our
+three classiﬁcation tasks exhibit less dependence
+and more redundancy in their rationales than our
+three document/query-style tasks.
+Evaluating rationales is a signiﬁcant challenge.
+We argue that in order to be conﬁdent in either
+human rationales or automatic ﬁdelity metrics,
+we have to understand how these two evaluation
+approaches interact with one another, and what
+caveats they can reveal about each other. Our anal-
+yses lead to the following actionable implications:
+• Fidelity metrics are highly model-dependent and
+should be normalized to assist interpretation.
+• Models trained on rationale-only data can pro-
+vide accuracy-based metrics to complement the
+“incidental” metrics.
+• “Fidelity curves” provide a novel way to infer
+ﬁne-grained qualities about rationales, such as
+irrelevance and redundancy.
+2
+Datasets
+The goal of this paper is to evaluate and charac-
+terize human rationales. We analyze six datasets,
+four drawn from the ERASER collection (DeYoung
+et al., 2019), and two from other sources. They con-
+sist of three single-text classiﬁcation tasks and three
+document/query-style tasks where it is important
+to understand the relations between texts.
+For each dataset, the human rationales have a
+qualitative expected comprehensiveness based on
+whether, by construction or design, they are in-
+tended to contain all pertinent information for their
+respective prediction task. Four of our six datasets
+are expected to have comprehensive rationales.
+• WikiAttack (Carton et al., 2018). A classiﬁca-
+tion dataset of 115,859 Wikipedia revision com-
+
+================================================================================
+PAGE 3
+================================================================================
+
+Dataset
+Text
+length
+Task type
+Rationale
+Length
+Ratio
+Comprehensive
+Granularity
+Class
+asymmetry
+WikiAttack
+51.8
+classiﬁcation
+6.5
+19.1%
+
+Token
+
+SST
+19.3
+classiﬁcation
+6.5
+34.6%
+
+Token
+
+Movie
+774.3
+classiﬁcation
+82.4
+11.3%
+
+Token
+
+MultiRC
+321.7
+document/query-style
+69.8
+22.9%
+
+Sentence
+
+FEVER
+320.7
+document/query-style
+53.6
+24.0%
+
+Sentence
+
+E-SNLI
+21.3
+document/query-style
+5.0
+25.2%
+
+Token
+
+Table 2: Basic statistics. Dataset rationales exhibit a range of average rationale-to-text ratios, expected comprehen-
+sivenesses, granularities, and class asymmetries.
+ments labeled for presence of personal attacks
+by Wulczyn et al. (2017) and augmented with
+1,049 human rationales by Carton et al. (2018).
+The rationales in this dataset are expected to be
+comprehensive, as labelers were asked to identify
+all personal attacks in each text.
+• Stanford Sentiment Treebank (SST) (Socher
+et al., 2013).
+A classiﬁcation dataset of
+9,620 movie review snippets annotated for pos-
+itive/negative sentiment at every syntactic tree
+node. We ﬂatten these into rationales using a
+heuristic algorithm (see the appendix). The ratio-
+nales are expected to be comprehensive, as they
+contain all high-sentiment phrases.
+• Movie (Zaidan and Eisner, 2008). A classiﬁ-
+cation dataset of 2,000 movie reviews labeled
+with rationales. The rationales are not necessarily
+comprehensive, as annotators were not instructed
+to identify all evidence.
+• MultiRC (Khashabi et al., 2018) A reading com-
+prehension dataset of 32,091 document-question-
+answer triplets that are true or false. Rationales
+are expected to be comprehensive as they each
+consist of 2-4 sentences from a document that
+are required to answer the given question.
+• FEVER (Thorne et al., 2018) A fact veriﬁca-
+tion dataset of 76,051 snippets of Wikipedia ar-
+ticles paired with claims that they support or re-
+fute. Rationales consist of a single contiguous
+sub-snippet (and the claim itself), and are not
+expected to be comprehensive as they may not
+cover all pertinent information.
+• E-SNLI (Camburu et al., 2018) A textual entail-
+ment dataset of 568,939 short snippets and claims
+for which each snippet either refutes, supports,
+or is neutral toward. Explanations for this dataset
+are expected to be comprehensive as the texts are
+short and labelers were instructed to identify all
+relevant tokens.
+Table 2 shows the basic statistics of each dataset.
+Signiﬁcant variation exists between datasets in ra-
+WikiAttack
+0: no-attack, 1: personal-attack
+SST
+0: negative, 1: positive
+Movie
+0: negative, 1: positive
+MultiRC
+0: false, 1: true
+FEVER
+0: refutes, 1: supports
+E-SNLI
+0: contradiction, 1: entailment, 2: neutral
+Figure 1: Percentage of rationales by class. Signiﬁcant
+variations exist in WikiAttack and E-SNLI.
+tionale length and rationale percentage. For ex-
+ample, rationales only cover 11.3% of the words
+in Movie, consistent with our expectation of non-
+comprehensiveness. We also report rationale gran-
+ularity, whether annotations were provided at the
+token or sentence level, and class asymmetry,
+whether rationale lengths vary signiﬁcantly be-
+tween classes. For the purpose of this analysis,
+tokenization is provided by the individual dataset
+sources, so we simply split texts by whitespace.
+Fig. 1 shows class asymmetry in rationale per-
+centages. For WikiAttack, labelers were asked to
+highlight personal attacks, and thus evidence for
+the no-attack class comes in the form of no high-
+lighted tokens. This results in a situation where
+rationales for no-attack examples constitute less
+than 5% on average, while they constitute 35% of
+personal-attack examples. Signiﬁcant variation be-
+tween classes also exists in E-SNLI: entailment
+contains close to 40% of tokens as rationales, but
+neutral merely consists of 16% — another case of
+evidence through absence (negative evidence).
+3
+Evaluating Human Rationales
+Popular automatic metrics for evaluating machine-
+generated rationales are sufﬁciency and comprehen-
+siveness, articulated by Yu et al. (2019) and em-
+
+================================================================================
+PAGE 4
+================================================================================
+
+ployed in the ERASER benchmark (DeYoung et al.,
+2019). Sufﬁciency measures how well rationales
+can provide the same prediction as using full in-
+formation, while comprehensiveness measures how
+well rationales include all relevant information.
+It remains an open question whether human-
+generated rationales have good sufﬁciency and
+comprehensiveness. We ﬁnd that this is in fact
+not necessarily the case. This result reveals a con-
+tradiction in the evaluation of machine-generated
+rationales: human-generated rationales are used
+as a gold standard, but being similar to human-
+generated rationales may not lead to high sufﬁ-
+ciency and comprehensiveness. Another impor-
+tant observation from our experiments is that there
+exists signiﬁcant variation between datasets and
+classes within the same dataset.
+3.1
+Formal Deﬁnitions & Experiment Setup
+A rationale is sufﬁcient if it contains enough infor-
+mation to allow the model to make a prediction
+close to what it would make with full information.
+Formally, we represent rationales as a binary mask
+α over the input x that indicates whether each to-
+ken belongs to the rationale or not (1 to include,
+0 to exclude). The sufﬁciency of rationales for a
+given prediction ˆy is based on the difference in
+class probability between using full information
+and using only the rationale:
+Suﬀ(x, ˆy, α) = 1 −max(0, p(ˆy|x) −p(ˆy|x, α)),
+(1)
+where ˆy = arg maxy p(y|x). Note that we use the
+reverse of the difference so that higher sufﬁciency
+indicates faithful rationales. We also enforce the
+difference in class probability to be above 0, which
+differs from DeYoung et al. (2019).1 This operation
+bounds sufﬁciency to between 0 and 1.
+Comprehensiveness (i.e., necessity) captures the
+extent to which a rationale is needed for a predic-
+tion, by assessing the model’s prediction on the
+complement of the rationale (1 −α). For a highly
+comprehensive explanation, the model’s prediction
+on its complement should differ greatly from its
+prediction on the full information. As above, we
+enforce this value to be bounded between 0 and 1:
+Comp(x, ˆy, α) = max(0, p(ˆy|x) −p(ˆy|x, 1 −α)). (2)
+Our deﬁnitions entail that a faithful rationale should
+have both high sufﬁciency and comprehensiveness.
+1Arguably, the sufﬁciency metric should not go above 1
+no matter how good the rationales are. That said, our results
+demonstrate similar qualitative trends from the deﬁnitions
+without the max operation. See the appendix.
+Implicit in the deﬁnition of sufﬁciency and com-
+prehensiveness is a dependence on the properties
+of the underlying model. To study the relation-
+ship between model property and human rationale
+ﬁdelity, we experiment with a range of models: lo-
+gistic regression, random forests, LSTM (Hochre-
+iter and Schmidhuber, 1997) and RoBERTa (Liu
+et al., 2019). We use the same train/dev/test splits
+as in the original datasets. We report the result-
+ing model with the best validation accuracy in
+the main paper. To apply rationale masking, we
+simply remove the tokens which correspond with
+0s in the rationale mask. See the supplementary
+material for implementation details.
+Our code
+is available at https://github.com/BoulderDS/
+evaluating-human-rationales.
+3.2
+Overall Results
+Fig. 2a shows the accuracy of our models on each
+dataset. As expected, RoBERTa shows the best
+performance followed generally by LSTM, then
+random forest and logistic regression. The only
+exception is Movie, where LSTM models struggle
+with the long texts (774 tokens on average) due to
+the limited dataset size and vanishing gradients.
+We ﬁnd that human rationales do not neces-
+sarily have high sufﬁciency and comprehensive-
+ness. Moreover, human-generated rationales ob-
+tain weaker sufﬁciency in highly accurate models
+(Fig. 2b). In fact, human rationales have lower
+sufﬁciency in RoBERTa than logistic regression or
+random forest in ﬁve of six datasets. This ﬁnding
+demonstrates that the sufﬁciency of an explana-
+tion can be inversely correlated with model perfor-
+mance, which is a problem for comparing explana-
+tion methods across different models.
+By contrast, strong models show better compre-
+hensiveness scores for human rationales (Fig. 2c),
+with values ranging from 0.3 to 0.5 for RoBERTa.
+E-SNLI demonstrates the highest comprehensive-
+ness in this model while Movie and MultiRC, both
+expected to be non-comprehensive, respectively
+achieve the 2nd and 4th highest comprehensive-
+ness, in deﬁance of our expectations.
+Moving forward, we focus on RoBERTa as it
+is the most accurate and represents the industry
+standard for general NLP.
+Classes matter. Breaking down ﬁdelity by class
+reveals further nuances. Fig. 3b shows that suf-
+ﬁciency is mostly even between classes, though
+signiﬁcant differences exist for E-SNLI. Surpris-
+
+================================================================================
+PAGE 5
+================================================================================
+
+(a) Accuracy
+(b) Sufﬁciency
+(c) Comprehensiveness
+Figure 2: Accuracy, sufﬁciency, and comprehensiveness of human rationales with different models.
+While
+RoBERTa performs signiﬁcantly better in all datasets in accuracy, it is rarely the best in sufﬁciency. In comparison,
+human rationales tend to have abysmal comprehensiveness with classic models.
+(a) Accuracy by class
+(b) Sufﬁciency by class
+(c) Comprehensiveness by class
+Figure 3: Accuracy, sufﬁciency, and comprehensiveness of human rationales grouped by class for RoBERTa.
+While sufﬁciency is relatively stable across classes, we observe dramatic differences between classes in com-
+prehensiveness (e.g., WikiAttack and Movie).
+ingly, in WikiAttack, sufﬁciency is higher in the
+no-attack class where there are a small number of
+tokens in human rationales.
+The evenness in sufﬁciency is not mirrored in
+comprehensiveness (Fig. 3c), which differs wildly
+from class to class for different datasets. The most
+extreme case is WikiAttack, where by design the
+“rationale” for a no-attack comment is for noth-
+ing to be highlighted. The comprehensiveness of
+these empty rationales is correspondingly low. In-
+terestingly, E-SNLI demonstrates a relatively even
+spread of comprehensiveness across classes despite
+its class-asymmetric rationale lengths.
+Movie, MultiRC, and FEVER all show large
+class discrepancies in comprehensiveness despite
+having similar-length rationales across classes. In
+FEVER, for example, this means that removing the
+identiﬁed evidence for a “refutes” outcome tends
+to have a higher impact on the model prediction
+than for “support” outcomes. This could be due
+to task semantics (e.g., that refuting evidence is
+generally more unique than supporting evidence),
+or model bias (e.g., that the model tends to predict
+“supports” by default and therefore is less affected
+by removing the rationales for this outcome).
+4
+Normalizing Sufﬁciency and
+Comprehensiveness
+Human rationales do not necessarily have high ﬁ-
+delity, suggesting that either human rationales or
+evaluation metrics may be problematic. We start by
+rethinking the ﬁdelity metrics in this section and
+will propose novel methods to characterize human
+rationales in §5.
+A salient observation in Fig. 2 is that sufﬁciency
+and comprehensiveness are in completely separate
+value ranges, although they are both theoretically
+bounded between 0 and 1. To properly interpret
+these numbers, we need to establish a baseline for
+them. We do so by deﬁning a “null difference”, the
+difference in output between the model operating
+on full information vs. no information (i.e., the
+empty input). This value is equivalent to (the com-
+plement of) the sufﬁciency of an all-zero (empty)
+rationale mask, or the comprehensiveness of an
+all-one mask.
+Null difference is an intrinsic value for a given
+model and dataset, and depends on the class bal-
+ance of the dataset, the bias term(s) learned by the
+model, and the calibration of output probability.
+It serves as a baseline value in the sense that no
+rationale should be much less sufﬁcient than an all-
+zero rationale or much more comprehensive than
+an all-one rationales. By normalizing sufﬁciency
+and comprehensiveness scores against this value,
+we can estimate how faithful rationales are relative
+to the baseline ﬁdelity of the model.
+We use min-max normalization to normalize suf-
+ﬁciency and comprehensiveness with this null dif-
+
+================================================================================
+PAGE 6
+================================================================================
+
+(a) Null difference.
+(b) Normalized sufﬁciency.
+(c) Normalized comprehensiveness.
+Figure 4: Normalization is critical for interpreting sufﬁciency and comprehensiveness. Here we show evaluations
+of human-generated rationales based on RoBERTa.
+ference. Formally, we deﬁne the metrics as follows:
+NullDiﬀ(x, ˆy) = max(0, p(ˆy|x) −p(ˆy|x, 0))
+(3)
+NormSuﬀ(x, ˆy, α) = Suﬀ(x,ˆy,α)−Suﬀ(x,ˆy,0)
+1−Suﬀ(x,ˆy,0)
+(4)
+NormComp(x, ˆy, α) = Comp(x,ˆy,α)
+Comp(x,ˆy,1)
+(5)
+where
+ˆy = arg maxy p(y|x).
+Note
+that
+NullDiﬀ(x, ˆy) = 1 −Suﬀ(x, ˆy, 0) = Comp(x, ˆy, 1).
+We clip NormSuﬀand NormComp between 0 and 1.
+Fig. 4a shows the null difference for RoBERTa
+across all datasets by class. Signiﬁcant variation
+exists between classes, especially for WikiAttack,
+FEVER, and E-SNLI, an observation that helps
+contextualize some of the results in Fig. 3, as re-
+ﬂected by the normalized ﬁdelity metrics.
+Fig. 4b shows that normalized sufﬁciency is
+much lower in the no-attack class in WikiAttack,
+meaning that no-attack rationales are barely more
+informative than an empty rationale. This resolves
+the puzzle that the short/empty rationales in the
+no-attack class have high sufﬁciency in Fig. 3b. It
+is also more consistent with the low comprehen-
+siveness measured for these rationales.
+Fig. 4c shows us that the comprehensiveness
+scores even out for FEVER under this normaliza-
+tion, suggesting that the previous result was simply
+a product of model bias. By contrast, the asymmet-
+ric scores for Movie and MultiRC shown in Fig. 3c
+cannot be explained by model bias, indicating that
+the interaction between task semantics and model
+learning may cause rationales to be more compre-
+hensive in the negative class than in the positive
+class for these datasets.
+Another outcome of normalization is to map
+sufﬁciency and comprehensiveness to the same
+scale.
+Comprehensiveness in single-text classi-
+ﬁcation tasks are generally lower than that in
+document/query-style tasks.
+These results suggest that sufﬁciency and
+comprehensiveness metrics are highly model-
+dependent and should not be compared across mod-
+els without care.
+Fidelity and model training. Examining how hu-
+man rationale ﬁdelity changes from epoch to epoch
+as models train (Fig. 5) further demonstrates the
+model-dependence of these measures. Random
+noise causes the models to have nonzero (but low)
+ﬁdelity scores at epoch 0. However, we observe
+that even after accuracy stabilizes, sufﬁciency and
+comprehensiveness may continue to ﬂuctuate sig-
+niﬁcantly, e.g., FEVER sufﬁciency.2 Further, the
+maximum ﬁdelity may not co-occur with the maxi-
+mum accuracy (e.g., MultiRC comprehensiveness).
+While most of the ﬂuctuation isn’t drastic, these
+differences could prove decisive in a head-to-head
+comparison of ﬁdelity scores across different mod-
+els or rationalization techniques. These observa-
+tions suggest that we need to be cautious before
+claiming deﬁnitive ﬁdelity for a given model using
+these automatic metrics.
+5
+Characterizing Human Rationales
+beyond Sufﬁciency/Comprehensiveness
+Sufﬁciency and comprehensiveness offer a limited
+perspective on the qualities of rationales. For exam-
+ple, does the 0.77 E-SNLI sufﬁciency reported in
+Fig. 2b correspond with a similar drop in accuracy,
+or do the rationales render the model less conﬁdent
+but equally accurate? And how can we distinguish
+between a highly concise rationale and one bloated
+with unnecessary information? We propose exten-
+sions of the basic ﬁdelity framework to address
+these more nuanced questions.
+5.1
+Accuracy Evaluation with Rationales
+Existing ﬁdelity metrics measure differences in
+output probability rather than model performance,
+prompting the question of what is the practical ef-
+fect of rationale ﬁdelity. Moreover, they generally
+involve a model trained on complete texts but then
+evaluated on reduced texts based on rationales, ren-
+2We observe similar issues with logistic regression, ran-
+dom forest, and LSTM. See the appendix.
+
+================================================================================
+PAGE 7
+================================================================================
+
+(a) Accuracy
+(b) Normalized sufﬁciency
+(c) Normalized comprehensiveness
+Figure 5: Accuracy, normalized sufﬁciency, and normalized comprehensiveness vs. #epochs in RoBERTa. While
+accuracy stabilizes after 1 epoch, sufﬁciency and comprehensiveness demonstrate signiﬁcant ﬂuctuation.
+Figure 6: RoBERTa accuracy depending on whether
+we adapt models to rationale-only data. Human ratio-
+nales are effective in improving accuracy in Movie and
+E-SNLI, but not in WikiAttack and SST.
+Training
+Testing
+No-rationale
+No
+No
+Eval-rationale
+No
+Yes
+Train-eval-rationale
+Yes
+Yes
+Table 3: Use of rationales in different accuracy evalua-
+tions. The full-text model uses no rationale in training.
+dering it unclear what outcome differences we can
+attribute to the missing information, and what to
+domain transfer between full and reduced text.
+To answer these questions, we compare the accu-
+racy of three variant training/evaluation regimes: 1)
+trained and evaluated on full text (No rationale); 2)
+trained on full text and evaluated on rationale-only
+text (Eval rationale); and 3) trained and evaluated
+on rationale-only text (Train-eval rationale).
+The ﬁrst variant is standard RoBERTa model
+training and evaluation. The second variant is the
+typical rationale evaluation setting: trained on full
+data and evaluated on reduced data. The third vari-
+ant seeks to assess what performance gains can
+arise from model adaptation to the reduced data
+distribution. Table 3 summarizes the variants.3
+Comparing the performance of these three mod-
+els pits the beneﬁts of data completeness (training
+on full information) against those of in-domain
+training (training on the same distribution as the
+evaluation data). If the former proves more valu-
+able we would expect Eval rationale to outperform
+3We only have human rationales on 1,049 instances in
+WikiAttack, so we use a different train/dev/test split from §3.
+Train-eval rationale, and vice versa. In either case,
+we expect No rationale to have the best perfor-
+mance as it beneﬁts from both qualities.
+Fig. 6 shows some surprising divergences from
+these expectations. In four out of six cases, either
+Train-eval rationale accuracy or Eval rationale ac-
+curacy outperforms No rationale accuracy.
+The effect of rationales in evaluation gives yet
+another perspective on the basic ﬁdelity results pre-
+sented in Fig. 2b. While the 0.77 sufﬁciency for
+E-SNLI corresponds with a signiﬁcant accuracy
+drop between No rationale and Eval rationale, the
+0.85 sufﬁciency for MultiRC corresponds with an
+increase in accuracy across these variants. The al-
+most identical sufﬁciency of SST corresponds with
+a drop. “Insufﬁcient” explanations can improve
+model performance, which suggests caution in us-
+ing ﬁdelity based on output probability as the sole
+arbiter of explanation quality.
+The effect of model adaptation has interesting
+implications as well. We observe an improvement
+in performance from Eval rationale to Train-eval
+rationale in 4 out of 6 datasets, signiﬁcant in the
+case of E-SNLI. In 3 out of 4 of these cases, the
+performance of Train-eval rationale also exceeds
+that of the No rationale setting.
+This result is a hopeful sign for the topic area
+of learning-from-explanation, which seeks to use
+explanations as additional training supervision for
+models (Hancock et al., 2018; Zaidan and Eisner,
+2008). It tells us that for a majority of our datasets,
+a perfectly human-mimicking rationale layer could
+boost the accuracy of a model’s predictions. It is
+even possible that a version of this analysis could be
+used as a preliminary assessment of the usefulness
+of a rationale dataset as accuracy-boosting signal,
+though we leave this for future work.
+In summary, from a model accuracy perspec-
+tive, the quality of human rationales is strong for
+FEVER, MultiRC, and Movie, mixed for E-SNLI,
+and poor for SST and WikiAttack. This provides a
+somewhat different view from Fig. 4b. For exam-
+
+================================================================================
+PAGE 8
+================================================================================
+
+Sufﬁciency
+Comprehensiveness
+brevity
+fast drop
+fast drop
+redundancy
+slow drop
+fast drop
+irrelevance
+slow drop
+slow drop
+dependency
+fast drop
+slow drop
+Table 4: Implications of irrelevance and redundancy on
+sufﬁciency and comprehensiveness.
+ple, human rationales in MultiRC has lower (nor-
+malized) sufﬁciency based on output probability
+than SST but provide better accuracy sufﬁciency.
+5.2
+Fidelity Curves
+Sufﬁciency and comprehensiveness struggle to con-
+vey more ﬁne-grained qualities of human rationales.
+One problem that is not revealed by these measures
+is irrelevance. A rationale can be crammed with
+tokens that are not pertinent to prediction and still
+have high sufﬁciency and comprehensiveness, the
+most extreme example being a rationale that com-
+prises the entire text.
+We propose to assess rationale irrelevancy by
+looking at how sufﬁciency and comprehensiveness
+degrade as tokens are removed from the rationale.
+A rationale bloated with many irrelevant tokens
+should demonstrate a slow dropoff in sufﬁciency
+as tokens are removed, since many of these tokens
+will not be contributory. A rationale with more
+informational brevity should show a faster drop,
+as tokens are removed which were needed for pre-
+diction. We assess this by creating a “sufﬁciency
+curve” which traces this degradation at higher and
+higher occlusion rates.
+In general, we suggest that a slow drop in sufﬁ-
+ciency can be attributed to irrelevant or redundant
+tokens, while a fast drop in sufﬁciency can be due
+to dropping tokens that are either individually pre-
+dictive or pieces of dependencies where multiple
+tokens are required to make a prediction. We can
+tell the difference by looking at the comprehensive-
+ness curve — if individually predictive tokens are
+leaked into the rationale complement, the compre-
+hensiveness should fall quickly, while if pieces of
+dependencies are, it should fall slowly. Table 4
+summarizes our expectations.
+We construct these ﬁdelity curves as follows: For
+a given rationale α and each of a series of replace-
+ment rates R = 0, 0.05, 0.1, ..., 1.0, we generate a
+reduced mask αr by randomly setting r fraction of
+tokens to 0 from the rationale. By calculating the
+mean normalized sufﬁciency and comprehensive-
+ness over several trials for each replacement rate,
+we can draw a “sufﬁciency curve” (Fig. 7a) and a
+“comprehensiveness curve” (Fig. 7b).
+Movie, WikiAttack, and SST exhibit slow drops
+in their sufﬁciency curves, showing that rationales
+in these datasets contain relatively many irrelevant
+or redundant tokens, and therefore remain sufﬁcient
+even as some of their tokens are removed. Their
+comprehensiveness curves complete the story. The
+curves for all three datasets show relatively fast
+drops, implying redundancy rather than irrelevancy.
+In comparison, E-SNLI, FEVER, and MultiRC
+all display relatively fast drops in sufﬁciency, im-
+plying fewer irrelevant or redundant tokens. They
+demonstrate generally higher comprehensiveness
+but somewhat different shapes (E-SNLI and Mul-
+tiRC mostly show a slow drop, indicating depen-
+dence, while FEVER shows a fast drop, indicating
+irrelevance). The difference here between FEVER
+and MultiRC is interesting as they are similar in
+task, text, and rationale properties (Table 2). A pos-
+sible explanation is that rationales in MultiRC are
+designed to consist of multiple mutually-dependent
+sentences whereas those of FEVER are single con-
+tiguous snippets of the text. This greater level of
+dependency is thus reﬂected in the slow-dropping
+comprehensiveness curve of MultiRC.
+Hence, we ﬁnd that human rationales for the
+three classiﬁcation tasks are characterized by re-
+dundancy in human rationales, particularly Movie.
+The three document/query-style datasets, by con-
+trast, are characterized by a relatively high degree
+of token dependency, explaining their relatively
+high comprehensiveness in Fig. 4c. While this ob-
+servation is intuitive given the semantics of these
+tasks, it demonstrates the effectiveness of the pro-
+posed ﬁdelity curves.
+6
+Related Work
+We summarize additional related work in the fol-
+lowing three areas.
+Feature attribution. Feature attribution seeks to
+explain model behavior by attributing model predic-
+tions to speciﬁc inputs. Popular techniques include
+LIME (Ribeiro et al., 2016), integrated gradients
+(Sundararajan et al., 2017), SHAP (Lundberg and
+Lee, 2017), and attention mechanisms (Lei et al.,
+2016; Paranjape et al., 2020).
+Human rationales. Many recent datasets in NLP
+have been released with rationales accompanying
+the document-level labels. ERASER (DeYoung
+et al., 2019) includes three additional datasets: CoS-
+
+================================================================================
+PAGE 9
+================================================================================
+
+(a) Sufﬁciency
+(b) Comprehensiveness
+Sufﬁciency
+Comprehensiveness
+WikiAttack
+slow drop
+fast drop
+SST
+slow drop
+fast drop
+Movie
+slow drop
+fast drop
+MultiRC
+fast drop
+fast→slow drop
+FEVER
+fast drop
+fast drop
+E-SNLI
+fast drop
+slow drop
+(c) Summary by dataset.
+Figure 7: Fidelity curves for all datasets (normalized sufﬁciency and comprehensiveness). Human rationales tend
+to be redundant in the single-text classiﬁcation datasets, and dependent in the document/query-style datasets.
+E (Rajani et al., 2019), BoolQ (Clark et al., 2019),
+and Evidence Inference (Lehman et al., 2019).
+Other rationale datasets include that of Kaushik
+et al. (2019) and Sen et al. (2020).
+Attribution evaluation.
+A growing amount of
+work seeks to evaluate the quality of feature at-
+tribution. Beyond collecting human rationales as a
+gold-standard, a common human-based method is
+to test the utility of attribution masks in task-based
+human subject experiments (Carton et al., 2020;
+Lai and Tan, 2019; Poursabzi-Sangdeh et al., 2018;
+Lage et al., 2018; Lai et al., 2020).
+Automatic model-based metrics beyond sufﬁ-
+ciency and comprehensiveness include local model
+ﬁdelity (Ribeiro et al., 2016), switching point
+(Nguyen, 2018), and area-over-the-perturbation-
+curve (Samek et al., 2017).
+7
+Concluding Discussion
+Human explanations contain a lot of promise. The
+explainable AI community hopes to use them as a
+guide for evaluating model explanations and, pos-
+sibly, for teaching models to make robust and well-
+reasoned decisions. In this work, we contribute to
+that effort by analyzing human rationales through
+the lens of automatic rationale evaluation methods,
+namely, sufﬁciency and comprehensiveness. We
+ﬁnd that human rationales do not necessarily have
+high sufﬁciency or comprehensiveness.
+Interpreting ﬁdelity variance.
+Furthermore,
+there exists signiﬁcant variance across datasets and
+classes. In §5.2, we speculate that some of these
+differences (e.g., dependency) can be explained by
+the semantic differences between classiﬁcation and
+document/query-style tasks.
+However, with such a small sample size of
+datasets (n = 6), it is difﬁcult to determine whether
+these differences are due solely to task type or to
+other factors such as annotation instructions or indi-
+vidual dataset semantics. WikiAttack and E-SNLI,
+for example, display class asymmetry in their ratio-
+nales, which likely contribute to their outlier status
+in Fig. 4 and 6 respectively. As we note in Fig. 2,
+modeling outcomes also have a heavy impact on
+explanation ﬁdelity. While E-SNLI comprises an
+even class balance, our model learns a strong bias
+in favor of the neutral class, which contributes to a
+class imbalance in ﬁdelity for that dataset (Fig. 4).
+As more human-rationale datasets are released,
+it will become increasingly possible to categorize
+them by rationale properties. Our goal is to high-
+light the variance in these properties and call for
+more widespread empirical evaluations thereof.
+Actionable implications. When human rationales
+are found to be unfaithful, this can mean that ei-
+ther they fail to capture relevant signal, or that the
+model improperly utilizes that signal, perhaps as a
+result of learning spurious associations. In either
+case, analysis can expose inconsistencies between
+human and model understanding of the task.
+We propose three ways to extend ﬁdelity met-
+rics: normalization, model adaptation, and random
+ablation. Each addresses one shortcoming of the
+basic metric: normalization addresses the differ-
+ences in class biases across models, adaptation the
+problem of domain inconsistency between full and
+rationale-only data, and ablation the inability of ex-
+isting metrics to capture qualities like redundancy.
+While not all of these issues are salient for every
+application involving rationale ﬁdelity, we offer
+them as potential solutions where necessary.
+Overall, our results suggest that the idea of one-
+size-ﬁts-all ﬁdelity benchmarks might be problem-
+atic: human rationales may not be simply treated
+as gold standard. We need to design careful pro-
+cedures to collect human rationales, understand
+properties of the resulting human rationales, and
+cautiously interpret the evaluation metrics.
+Acknowledgments. We thank helpful comments
+from anonymous reviewers. This work was sup-
+ported in part by research awards from Amazon
+and Salesforce, and NSF IIS-1927322, 1941973.
+
+================================================================================
+PAGE 10
+================================================================================
+
+References
+Oana-Maria Camburu,
+Tim Rockt¨aschel,
+Thomas
+Lukasiewicz, and Phil Blunsom. 2018. e-snli: Nat-
+ural language inference with natural language expla-
+nations. In Advances in Neural Information Process-
+ing Systems, pages 9539–9549.
+Samuel Carton, Qiaozhu Mei, and Paul Resnick. 2018.
+Extractive Adversarial Networks: High-Recall Ex-
+planations for Identifying Personal Attacks in So-
+cial Media Posts. In Proceedings of the Conference
+on Empirical Methods in Natural Language Process-
+ing.
+Samuel Carton, Qiaozhu Mei, and Paul Resnick. 2020.
+Attention-Based Explanations Don’t Help Humans
+Detect Misclassiﬁcations of Online Toxicity. In Pro-
+ceedings of the International Conference on Web
+and Social Media.
+Christopher Clark, Kenton Lee, Ming-Wei Chang,
+Tom Kwiatkowski, Michael Collins, and Kristina
+Toutanova. 2019.
+BoolQ: Exploring the Sur-
+prising Difﬁculty of Natural Yes/No Questions.
+arXiv:1905.10044 [cs]. ArXiv: 1905.10044.
+Jay DeYoung, Sarthak Jain, Nazneen Fatema Rajani,
+Eric Lehman, Caiming Xiong, Richard Socher, and
+Byron C. Wallace. 2019. Eraser: A benchmark to
+evaluate rationalized nlp models. In Proceedings of
+ACL.
+Braden Hancock, Martin Bringmann, Paroma Varma,
+Percy Liang, Stephanie Wang, and Christopher R´e.
+2018. Training classiﬁers with natural language ex-
+planations. In ACL.
+Sepp Hochreiter and J¨urgen Schmidhuber. 1997.
+Long short-term memory.
+Neural computation,
+9(8):1735–1780.
+Sarthak Jain and Byron C. Wallace. 2019. Attention is
+not explanation. In Proceedings of NAACL.
+Divyansh Kaushik, Eduard Hovy, and Zachary C. Lip-
+ton. 2019.
+Learning the Difference that Makes a
+Difference with Counterfactually-Augmented Data.
+arXiv:1909.12434 [cs, stat]. ArXiv: 1909.12434.
+Daniel Khashabi, Snigdha Chaturvedi, Michael Roth,
+Shyam Upadhyay, and Dan Roth. 2018. Looking be-
+yond the surface: A challenge set for reading com-
+prehension over multiple sentences. In Proceedings
+of the 2018 Conference of the North American Chap-
+ter of the Association for Computational Linguistics:
+Human Language Technologies, Volume 1 (Long Pa-
+pers), pages 252–262.
+Isaac
+Lage,
+Emily
+Chen,
+Jeffrey
+He,
+Menaka
+Narayanan, Been Kim, Sam Gershman, and Finale
+Doshi-Velez. 2018. An Evaluation of the Human-
+Interpretability of Explanation. In Proceedings of
+the 32nd Conference on Neural Information Process-
+ing Systems (NIPS 2018).
+Vivian Lai, Han Liu, and Chenhao Tan. 2020. “why
+is ‘chicago’ deceptive?”
+towards building model-
+driven tutorials for humans. In Proceedings of CHI.
+Vivian Lai and Chenhao Tan. 2019. On Human Predic-
+tions with Explanations and Predictions of Machine
+Learning Models: A Case Study on Deception De-
+tection. In Proceedings of the Conference on Fair-
+ness, Accountability, and Transparency, page 17.
+Eric Lehman, Jay DeYoung, Regina Barzilay, and By-
+ron C. Wallace. 2019.
+Inferring Which Medical
+Treatments Work from Reports of Clinical Trials.
+arXiv:1904.01606 [cs]. ArXiv: 1904.01606.
+Tao Lei, Regina Barzilay, and Tommi Jaakkola. 2016.
+Rationalizing neural predictions.
+arXiv preprint
+arXiv:1606.04155.
+Yinhan Liu, Myle Ott, Naman Goyal, Jingfei Du, Man-
+dar Joshi, Danqi Chen, Omer Levy, Mike Lewis,
+Luke Zettlemoyer, and Veselin Stoyanov. 2019.
+RoBERTa: A Robustly Optimized BERT Pretrain-
+ing Approach.
+arXiv:1907.11692 [cs].
+ArXiv:
+1907.11692.
+Scott Lundberg and Su-In Lee. 2017.
+A uniﬁed ap-
+proach to interpreting model predictions.
+Dong Nguyen. 2018. Comparing Automatic and Hu-
+man Evaluation of Local Explanations for Text Clas-
+siﬁcation. page 10.
+Bhargavi Paranjape, Mandar Joshi, John Thickstun,
+Hannaneh Hajishirzi, and Luke Zettlemoyer. 2020.
+An Information Bottleneck Approach for Control-
+ling Conciseness in Rationale Extraction. page 13.
+Adam Paszke, Sam Gross, Soumith Chintala, Gregory
+Chanan, Edward Yang, Zachary DeVito, Zeming
+Lin, Alban Desmaison, Luca Antiga, and Adam
+Lerer. 2017. Automatic differentiation in PyTorch.
+In Proceedings of the 31st Conference on Neural In-
+formation Processing Systems, page 4.
+Fabian Pedregosa, Gael Varoquaux, Alexandre Gram-
+fort, Vincent Michel, Bertrand Thirion, Olivier
+Grisel, Mathieu Blondel, Peter Prettenhofer, Ron
+Weiss, Vincent Dubourg, Jake Vanderplas, Alexan-
+dre Passos, and David Cournapeau. 2011.
+Scikit-
+learn: Machine Learning in Python. Journal of Ma-
+chine Learning Research, 12:2825–2830.
+Forough Poursabzi-Sangdeh,
+Daniel G. Goldstein,
+Jake M. Hofman, Jennifer Wortman Vaughan, and
+Hanna Wallach. 2018.
+Manipulating and Measur-
+ing Model Interpretability. arXiv preprint. ArXiv:
+1802.07810.
+Nazneen Fatema Rajani, Bryan McCann, Caiming
+Xiong, and Richard Socher. 2019.
+Explain Your-
+self!
+Leveraging Language Models for Common-
+sense Reasoning. arXiv:1906.02361 [cs]. ArXiv:
+1906.02361.
+
+================================================================================
+PAGE 11
+================================================================================
+
+Marco Tulio Ribeiro, Sameer Singh, and Carlos
+Guestrin. 2016. ”Why Should I Trust You?”: Ex-
+plaining the Predictions of Any Classiﬁer. In Pro-
+ceedings of the 22nd ACM SIGKDD International
+Conference on Knowledge Discovery and Data Min-
+ing, pages 1135–1144. ACM.
+Wojciech Samek, Alexander Binder, Gr´egoire Mon-
+tavon, Sebastian Lapuschkin, and Klaus-Robert
+M¨uller. 2017. Evaluating the Visualization of What
+a Deep Neural Network Has Learned. IEEE Trans-
+actions on Neural Networks and Learning Systems,
+28(11):2660–2673. Conference Name: IEEE Trans-
+actions on Neural Networks and Learning Systems.
+Cansu Sen, Thomas Hartvigsen, Biao Yin, Xiangnan
+Kong, and Elke Rundensteiner. 2020.
+Human At-
+tention Maps for Text Classiﬁcation: Do Humans
+and Neural Networks Focus on the Same Words?
+page 13.
+Soﬁa Serrano and Noah A. Smith. 2019. Is attention
+interpretable? In Proceedings of ACL.
+Richard Socher, Alex Perelygin, Jean Wu, Jason
+Chuang, Christopher D Manning, Andrew Y Ng,
+and Christopher Potts. 2013. Recursive deep mod-
+els for semantic compositionality over a sentiment
+treebank. In Proceedings of the 2013 conference on
+empirical methods in natural language processing,
+pages 1631–1642.
+Mukund Sundararajan, Ankur Taly, and Qiqi Yan. 2017.
+Axiomatic Attribution for Deep Networks.
+arXiv
+preprint. ArXiv: 1703.01365.
+James
+Thorne,
+Andreas
+Vlachos,
+Christos
+Christodoulopoulos,
+and
+Arpit
+Mittal.
+2018.
+Fever: a large-scale dataset for fact extraction and
+veriﬁcation. arXiv preprint arXiv:1803.05355.
+Sarah Wiegreffe and Yuval Pinter. 2019. Attention is
+not not explanation. In Proceedings of EMNLP.
+Thomas Wolf, Lysandre Debut, Victor Sanh, Julien
+Chaumond, Clement Delangue, Anthony Moi, Pier-
+ric Cistac, Tim Rault, R´emi Louf, Morgan Funtow-
+icz, and Jamie Brew. 2020. HuggingFace’s Trans-
+formers: State-of-the-art Natural Language Process-
+ing. arXiv:1910.03771 [cs]. ArXiv: 1910.03771.
+Ellery Wulczyn, Nithum Thain, and Lucas Dixon. 2017.
+Ex Machina: Personal Attacks Seen at Scale.
+In
+Proceedings of the 26th International Conference on
+World Wide Web, pages 1391–1399.
+Mo Yu, Shiyu Chang, Yang Zhang, and Tommi S.
+Jaakkola. 2019.
+Rethinking Cooperative Rational-
+ization: Introspective Extraction and Complement
+Control. arXiv preprint. ArXiv: 1910.13294.
+Omar Zaidan and Jason Eisner. 2008. Modeling anno-
+tators: A generative approach to learning from an-
+notator rationales. In Proceedings of the 2008 con-
+ference on Empirical methods in natural language
+processing, pages 31–40.
+A
+Derivation of Rationales for SST
+The Stanford Sentiment Treebank (SST) consists
+of 9,620 short movie review snippets formatted
+as syntactic trees with a sentiment label in [-2,2]
+for each node, ranging from the single-token leaf
+nodes to the top-level node corresponding to the
+whole snippet.
+We use a heuristic algorithm for ﬂattening this
+representation into a 1-dimensional rationale for
+each document: beginning with the top node and
+traversing the tree in a breadth-ﬁrst manner, we
+consider a node to be part of the rationale if the
+magnitude of its sentiment is greater than that of
+any of its descendants. That is, if the sentiment of
+a node cannot be explained by any of its syntactic
+constituents, then we consider it to be explanatory
+and include it in the top-level rationale.
+Practically speaking, this results in a rationale
+dataset that is comprehensive by design, including
+all high-sentiment words and phrases that could
+explain the overall sentiment of each snippet. Table
+5 shows a few examples of the resultant rationales.
+B
+Model Implementation Details
+We consider the following models:
+• Logistic regression. We use the scikit-Learn im-
+plementation of logistic regression (Pedregosa
+et al., 2011), scanning across regularization con-
+stant (C = {0.001, 0.01, 0.1, 1, 10, 100, 1000}).
+• Random
+forest.
+We
+use
+the
+scikit-
+Learn
+implementation
+of
+random
+forests,
+scanning
+across
+number
+of
+estimators
+({16, 32, 64, 128, 256, 512}).
+• LSTM (Hochreiter and Schmidhuber, 1997). We
+use the Pytorch (Paszke et al., 2017) implemen-
+tation of a 1-layer BiLSTM, tuning across hid-
+den layer size ({100, 200, 300}) and learning rate
+({5e−4, 1e−3, 2e−3}).
+• RoBERTA (Liu et al., 2019). We use the Hug-
+gingFace (Wolf et al., 2020) pretrained distri-
+bution of this model with roughly 117m pa-
+rameters. We tune the learning rate across val-
+ues {5e−6, 1e−5, 2e−5}, with 50 linear warmup
+steps.
+We train all LSTM models for 10 epochs and
+RoBERTa models for 5 epochs, tuning on devel-
+opment set accuracy. All neural network training
+was done on two 24G Nvidia Titan RTX GPUs.
+Training time varied from dataset to dataset, from
+
+================================================================================
+PAGE 12
+================================================================================
+
+Rationale
+Class
+All the performances are top notch and , once you get through the accents , All or Nothing becomes an emotional ,
+though still positive , wrench of a sit .
+Pos
+While surprisingly sincere , this average little story is adorned with some awesome action photography and surﬁng
+Pos
+A dreary rip-off of Goodfellas that serves as a muddled and offensive cautionary tale for Hispanic Americans
+Neg
+A
+long-winded and stagy
+session
+of
+romantic
+contrivances
+that never
+really
+gels
+like
+the
+shrewd feminist fairy tale it could have been
+Neg
+Table 5: Example SST rationales generated by heuristic ﬂattening procedure.
+minutes for SST to roughly 6 hours per model for
+E-SNLI.
+To apply masking, we simply remove the tokens
+corresponding with 0s in the rationale mask. We al-
+ways keep special tokens such as [CLS] and [SEP].
+Following DeYoung et al. (2019), we ﬂatten the
+three document/query-style datasets to single docu-
+ments by simply appending the query to the docu-
+ment with a “[SEP]” token.
+C
+Eraser Sufﬁciency/Comprehensiveness
+vs. Our Deﬁnitions
+Our deﬁnition of sufﬁciency and comprehensive-
+ness diverge from that of DeYoung et al. (2019)
+in clipping the absolute difference between the
+full and rationalized class probability. This choice
+erases negative probability differences, cases where
+the rationalization makes the predicted class more
+probable than it already was. We do this as a way
+to bound ﬁdelity metrics between 0 and 1. It also
+serves to simplify the mathematics of normaliza-
+tion, but practically speaking we ﬁnd that it makes
+little difference (Fig. 8 and Fig. 9).
+D
+The Effect of Normalization
+We discuss the effect of normalization by class
+in §4.
+Fig. 10 compares the non-normalized
+against the normalized ﬁdelity at the dataset level.
+This view makes clear the comprehensiveness
+gap between the classiﬁcation datasets and the
+document/query-style datasets, and shows a wider
+range of sufﬁciency scores among the six datasets,
+when accounting for model bias.
+Fig. 11 shows the effect of normalization on ﬁ-
+delity scores for all models. We can see that it
+corrects the trend of weaker models showing better
+sufﬁciency that we observe in Fig. 2b, though lo-
+gistic regression shows very high sufﬁciency and
+comprehensiveness for SST. Upon investigation,
+we ﬁnd that this is because this model tends to have
+low conﬁdence, often producing class probabilities
+between 0.5 and 0.7. This situation leads to rela-
+tively small null differences (Fig. 11a), which leads
+to the high observed comprehensiveness. In com-
+parison, the null difference is substantially greater
+in deep models.
+E
+The Effect of Hyperparameters and
+Training
+We largely focus on RoBERTa in this study be-
+cause it is close the current state-of-the-art for NLP.
+However, we do some additional analysis on the
+other three models.
+Fig. 12 shows how accuracy and rationale ﬁdelity
+change with the value of the C regularization hyper-
+parameter for the logistic regression model. Both
+the normalized sufﬁciency and comprehensiveness
+rise with model accuracy. The outlier is MultiRC,
+which is unable to achieve nontrivial accuracy, but
+which nevertheless experiences a rise in rationale
+ﬁdelity.
+The trends are less clear in Fig. 13, which tracks
+accuracy and ﬁdelity over a range of numbers of
+estimators for the model. This may be because the
+accuracy of these models does not improve much
+with the increase in estimators.
+Finally, Fig. 14 shows the change in accuracy
+and ﬁdelity over training epochs for the LSTM
+model. We again see that ﬁdelity metrics have a
+tendency to ﬂuctuate when accuracy has seemingly
+stabilized, such as FEVER.
+F
+Distribution of Fidelity Scores
+Fig. 15 shows box plots of normalized ﬁdelity
+scores for the six datasets. We see a wide range
+of variances. WikiAttack and E-SNLI, the two
+datasets with assymmetric rationales, display the
+highest variance in sufﬁciency, while WikiAttack,
+Movie, and MultiRC who relatively high variance
+in their comprehensiveness scores.
+
+================================================================================
+PAGE 13
+================================================================================
+
+(a) Clipped sufﬁciency
+(b) ERASER sufﬁciency
+Figure 8: Clipped sufﬁciency vs. ERASER sufﬁciency.
+(a) Clipped comprehensiveness
+(b) ERASER comprehensiveness
+Figure 9: Clipped comprehensiveness vs. ERASER comprehensiveness.
+(a) Non-normalized ﬁdelity
+(b) Normalized ﬁdelity
+Figure 10: Non-normalized versus normalized ﬁdelity.
+(a) Null difference
+(b) Normalized sufﬁciency
+(c) Normalized comprehensiveness
+Figure 11: Normalized ﬁdelity for all models.
+(a) Accuracy
+(b) Normalized sufﬁciency
+(c) Normalized comprehensiveness
+Figure 12: Accuracy, sufﬁciency and comprehensiveness of logistic regressions models by regularization term C.
+
+================================================================================
+PAGE 14
+================================================================================
+
+(a) Accuracy
+(b) Normalized sufﬁciency
+(c) Normalized comprehensiveness
+Figure 13: Accuracy, sufﬁciency and comprehensiveness of random forest models by number of estimators.
+(a) Accuracy
+(b) Normalized sufﬁciency
+(c) Normalized comprehensiveness
+Figure 14: Accuracy, sufﬁciency and comprehensiveness of LSTM models by training epoch.
+(a) Normalized sufﬁciency
+(b) Normalized comprehensiveness
+Figure 15: Box plots of normalized ﬁdelity metrics.

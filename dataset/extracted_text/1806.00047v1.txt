@@ -1,0 +1,1352 @@
+PAPER ID: 1806.00047v1
+NUMBER OF PAGES: 11
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Following High-level Navigation Instructions on a
+Simulated Quadcopter with Imitation Learning
+Valts Blukis∗†, Nataly Brukhim‡, Andrew Bennett∗†, Ross A. Knepper∗, Yoav Artzi∗†
+∗Department of Computer Science, Cornell University, Ithaca, New York, USA
+†Cornell Tech, Cornell University, New York, New York, USA
+‡Tel Aviv University, Tel Aviv-Yafo, Israel
+Email: {valts, awbennett, rak, yoav}@cs.cornell.edu, natalybr@mail.tau.ac.il
+Abstract—We introduce a method for following high-level navi-
+gation instructions by mapping directly from images, instructions
+and pose estimates to continuous low-level velocity commands
+for real-time control. The Grounded Semantic Mapping Network
+(GSMN) is a fully-differentiable neural network architecture that
+builds an explicit semantic map in the world reference frame
+by incorporating a pinhole camera projection model within the
+network. The information stored in the map is learned from
+experience, while the local-to-world transformation is computed
+explicitly. We train the model using DAGGERFM, a modiﬁed
+variant of DAGGER that trades tabular convergence guarantees
+for improved training speed and memory use. We test GSMN in
+virtual environments on a realistic quadcopter simulator and
+show that incorporating an explicit mapping and grounding
+modules allows GSMN to outperform strong neural baselines and
+almost reach an expert policy performance. Finally, we analyze
+the learned map representations and show that using an explicit
+map leads to an interpretable instruction-following model.
+I. INTRODUCTION
+Autonomous navigation from high-level instructions re-
+quires solving perception, planning and control challenges.
+Consider the navigation task in Figure 1. To complete the task,
+a quadcopter must reason about the instruction, observations
+of the environment, and the sequence of actions to execute.
+Engineered systems commonly address this challenge using
+modular architectures connected by curated intermediate rep-
+resentations, including, for example, a perceptual module for
+object localization, a grounding module to map localization
+results to the instruction, and a planner to select the trajectory.
+The required engineering effort is challenging to scale to com-
+plex environments. In this paper, we study a learning-based
+approach to directly predict continuous control commands
+given an instruction and visual observations. This approach
+offers multiple beneﬁts, including not requiring explicit de-
+sign of intermediate representations, implementing planning
+procedures, or separately training multiple sub-models. We
+demonstrate the effectiveness of our approach on continuous
+control of a quadcopter for navigation tasks speciﬁed with
+symbolic instructions.
+Mapping instructions to actions on a quadcopter requires
+addressing multiple challenges, including building an envi-
+ronment representation by reasoning about observations, re-
+covering the goal from the instruction, and continuous control
+in a realistic environment. We address these challenges with
+the Grounded Semantic Mapping Network (GSMN) model
+Go to the right side of the rock
+Fig. 1: High-level instruction in our navigation environment,
+and an illustration of the goal position and trajectory that the
+agent must infer and follow given its observations.
+(Figure 2). The model consists of a single neural network
+that explicitly maintains a semantic map by projecting learned
+features from the agent camera frame into the global reference
+frame. The map representation is learned from data and can
+include not only occupancy probabilities, but also high-level
+semantic information, such as object classes and descriptions.
+The alignment between the map and the environment enables
+the agent to accumulate memory of features that disappear
+from the view and avoid the difﬁculty of reasoning directly
+about partially-observed ﬁrst-person observations.
+We train the agent to mimic an expert policy using a variant
+of DAGGER [44]. The ﬂexibility of the model makes learning
+generalizable representations from instructions, observations,
+and expert actions challenging. We use a set of auxiliary
+objectives to help the different parts of the model specialize
+as expected. For example, we classify the objects mentioned
+in the instruction from the intermediate map. The auxiliary
+objectives also solve the credit assignment problem. Any
+failure can be easily attributed to one of the components, but
+the entire model is still trained end-to-end, which allows later
+modules to correct previous mistakes.
+We evaluate our approach in a simulated quadcopter en-
+vironment with language instructions generated from a pre-
+deﬁned set of templates. Our model is continuously queried
+arXiv:1806.00047v1  [cs.AI]  31 May 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+“Go to the left side of coach”
+Perception
+Mapping
+Language
+Grounding
+Planning
+Control
+Location Estimate
+Language 
+Understanding
+Intermediate map 
+representations:
+Fig. 2: A high-level illustration of the GSMN model. Each
+block represents a neural network or a deterministic differ-
+entiable computation. We overlay the different map repre-
+sentations created on an overhead view of the environment
+to illustrate how the different maps interpret the various
+environment elements.
+and updated at a rate of 5Hz. Our experiments demon-
+strate that GSMN signiﬁcantly outperforms standard recur-
+rent architectures that combine convolutional and recurrent
+layers. Our simulator, code, data, and models are available
+at https://github.com/clic-lab/gsmn.
+II. TECHNICAL OVERVIEW
+A. Task
+We model instruction following as a sequential decision-
+making process [7]. Let X be the set of instructions, S the set
+of world states, and A the set of all actions. An instruction
+u is a sequence of n tokens ⟨u1, . . . , un⟩. Given a start state
+s1 ∈S and an instruction u ∈X, the agent executes u by
+generating a sequence of actions, where the last action is the
+special action STOP. The agent behavior in the environment
+is determined by its conﬁguration c, which speciﬁes the
+controller setpoints. Actions deterministically modify the agent
+conﬁguration or indicate task completion. An execution is an
+m-length sequence ⟨(s1, a1), . . . , (sm, am)⟩, where sj ∈S is
+the state observed, aj ∈A is the action updating the agent
+conﬁguration and am = STOP.
+In our navigation task, the agent is a quadcopter ﬂying
+between landmarks in a simulated 3D environment. The state
+s speciﬁes the full conﬁguration of the simulator, including the
+positions of all objects and the quadcopter conﬁguration. The
+quadcopter location in the environment is given by its pose
+P = (p, θ), where p is a position and θ is an orientation. The
+quadcopter has a proportional-integral-derivative (PID) ﬂight
+controller that maintains a ﬁxed altitude, and takes as input the
+conﬁguration c, which consits of two target velocities: linear
+velocity v ∈R and angular yaw-rate ω ∈R. An action a
+is either a tuple (v, ω) of velocities or the completion action
+STOP. Given an action aj = (vj, ωj), we set cj = (vj, ωj). We
+observe the environment and generate actions at a ﬁxed rate of
+5Hz. The environment simulation runs continuously without
+interruption. Between actions, the quadcopter conﬁguration is
+maintained. To correctly complete a task, the agent must take
+the STOP action at the goal position.
+B. Model
+The agent observes the environment via a monocular camera
+sensor, and has access to its location. We distinguish between
+the world state, which includes the locations of all landmarks
+and the agent, and the agent context ˜s. The agent has access
+to the agent context only, including for choosing actions. The
+agent context ˜sj at step j is a tuple (u, Ij, Pj), where u ∈X
+is an instruction, Ij is an RGB image, and Pj is the agent
+pose. Ij and Pj are generated from the current world state
+sj using the functions IMG(sj) and LOC(sj) respectively.
+We model the agent using a neural network that explicitly
+constructs and maintains a semantic map of the environment
+during execution, and uses the instruction to identify goals in
+the map. At each step j, the network takes as input the agent
+context ˜sj, and predicts the next action aj. We formally deﬁne
+the agent and model in Section IV.
+C. Learning
+We assume access to a training set of N
+examples
+{(u(i), s(i)
+1 , Ξ(i))}N
+i=1, where s(i)
+1
+is a start state, u(i) is an
+instruction, and Ξ(i) = ⟨P (i)
+1 , . . . , P (i)
+m ⟩is a sequence of m
+poses that deﬁnes a trajectory generated by a demonstration
+execution of u. The ﬁrst pose P (i)
+1
+is the quadcopter pose
+at state s(i)
+1 . Given Ξ(i), we design an expert oracle policy
+using a simple path-following carrot planner tuned to the
+quadcopter dynamics. During training, for all states, the oracle
+policy generates actions that move the quadcopter towards and
+along the demonstration path. We train the agent to mimic the
+expert policy using a variant of the DAGGER [44] algorithm
+(Section V).
+D. Evaluation
+We evaluate task completion error on a test set of M ex-
+amples {(u(i), s(i)
+1 , p(i)
+g , r(i)
+g )}M
+i=1, where u(i) is an instruction,
+s(i)
+1
+is a start state, p(i)
+g
+is the goal position, and r(i)
+g
+is the suc-
+cessful completion region deﬁned by an area surrounding p(i)
+g .
+We consider a task as completed correctly if the quadcopter
+takes the STOP action inside r(i)
+g
+(Section VII).
+III. RELATED WORK
+Mapping natural language instructions to actions has been
+studied extensively, both using physical robots [7, 16, 25,
+31, 34, 49, 50] and virtual agents [2, 4, 29, 30, 32]. These
+approaches are based on a modular system architecture, with
+separate components for language parsing, grounding, map-
+ping, planning, and control. While decomposing the problem,
+the modular approach requires to explicitly design symbolic
+intermediate representations, a challenging task for large and
+complex environments. In contrast, we study a single model-
+approach using a differentiable model architecture that maps
+visual observations directly to actions, while learning inter-
+mediate representations. This type of approach was studied
+recently for virtual agents with discrete control [1, 5, 17, 33].
+In contrast, we study a continuous control problem using a
+realistic quadcopter simulator. We follow existing work [5, 17]
+and abstract the natural language problem by using synthet-
+ically generated language. This provides a simple way to
+specify high-level goals, while focusing our attention on the
+problem of mapping, planning and task execution.
+
+================================================================================
+PAGE 3
+================================================================================
+
+ResNet13
+Pinhole
+Camera Projection
+Σ
+Dense MLP
+T
+Transform 
+to agent 
+frame R
+“Go to the left side of the bin”
+RNN
+Instruction
+Embedding
+Linear Layer + LeakyReLU
+parameters
+3x3 Conv
+3x3 Conv dil=3
+Goal Filter
+Grounding Filter
+1x1 Conv
+Linear Layer + LeakyReLU
+parameters
+“bin”
+Semantic Map 
+Relevance Map 
+Goal Map Gj
+R
+ResBlock
+ResBlock
+Action:
+Fig. 3: An illustration of our model architecture. The instruction u is encoded with an LSTM network into an instruction
+embedding at the start of an episode. At each timestep, image features are produced with a custom residual network [ResNet;
+14] network and projected on the ground in the global reference frame using a 3D projection based on a pinhole camera model.
+The projected environment representations are accumulated through time using a masked leaky integration into a persistent map
+of the world. This map is then ﬁltered to reason about the relevant objects and the most likely goal location using convolutional
+ﬁlters produced from the instruction embedding. From the resulting goal and relevance maps, a dense perceptron (Dense MLP)
+controller produces a velocity command that drives the robot towards its goal.
+Recently, using a single differentiable model to map from
+inputs to outputs across multiple sub-problems has been ap-
+plied to learning robotic manipulation and control skills [26,
+27] and visual navigation in simulated environments [43].
+Similar to recent single model instruction following meth-
+ods [5, 17, 33], these policies are able to learn to effec-
+tively complete complex tasks, but suffer from a lack of
+interpretability. In contrast, we design our model to provide
+an interpretable view of the agent’s understanding via the
+semantic map. Our goal is orthogonal to providing safety
+guarantees [15, 22, 43].
+Key to our approach is building a semantic map of the
+environment within a neural network model. Building environ-
+ment maps that incorporate information about the semantics of
+the environment has been studied extensively, commonly with
+probabilistic graphical models [9, 38, 41, 42, 50]. In contrast,
+our semantic map is a differentiable 3-axis tensor that is part
+of a larger neural network architecture and stores a feature
+vector for every observed location in the world. This approach
+does not require maintaining a distribution over likely maps.
+Using a differentiable mapper and planner has been studied
+for navigation in discrete environments [11, 12, 23, 37]. We
+work with continuous action and state spaces, and emphasize
+efﬁcient learning from limited data by incorporating explicit
+projection and simple aggregation instead of learned memory
+operations. Including afﬁne transformations and projections
+inside a neural network has been previously studied in vision
+and graphics [21, 51]. We use these techniques for learning
+map-based environment representations.
+We evaluate our approach on a realistic simulated quad-
+copter performing a high-level navigation task. Quadcopters
+have been recently studied with the goal of learning low-level
+continuous control [36, 45] or navigation policies [10, 46],
+where navigation was cast as traversable space prediction
+using supervised learning. In contrast, we focus on mapping
+high-level symbolic instructions directly to control signals.
+For learning, we use imitation learning [3, 6, 47], where
+an agent policy is trained to mimick an expert policy while
+learning how to recover from errors not present in the expert
+demonstrations. We use a variant of DAGGER [44], where
+states and actions are aggregated from an expert policy for
+supervised learning. Hussein et al. [20] provides a general
+overview of imitation learning.
+IV. MODEL ARCHITECTURE
+We model the agent policy π with a neural network. At
+time j, the input to the policy is the agent context ˜sj, and
+the output is an action aj. The action aj modiﬁes the agent
+conﬁguration cj. This process continues until the STOP action
+is predicted and the agent stops. The agent context ˜sj is a
+tuple (u, Ij, Pj), where u is the instruction, Ij = IMG(sj) is
+the current observation, and Pj = LOC(sj) is the pose of the
+agent. Figure 3 illustrates our network architecture.
+Our model design incorporates explicit spatial reasoning
+and memory operations into a differentiable neural network.
+This relieves the neural network from learning to accomplish
+complex coordinate transformations that map between the
+camera and the world reference frame and from learning to
+integrate current and past observations into a coherent world
+model. We incorporate a 3D projection and a coordinate frame
+transformation into our image processing pipeline. Feature rep-
+resentations seamlessly propagate through these operations in
+a differentiable manner, while the transformations themselves
+are not learned. The projected image representation is added
+into a persistent semantic map deﬁned in the global reference
+frame and aligned with the environment, which allows the
+agent to easily retain information accumulated through time.
+This map is similar in principle to the way simultaneous
+localization and mapping (SLAM) systems store low-level
+features, such as LIDAR bounces, depth readings or feature
+descriptors. However, unlike SLAM maps, the features stored
+are representations learned by our differentiable mapper to
+directly optimize the task performance.
+A. Instruction and Image Embedding
+We generate representations for both the input text u and the
+image I. We use a recurrent neural network [RNN; 8] with a
+
+================================================================================
+PAGE 4
+================================================================================
+
+ResBlock Stride=2
+Conv3x3
+ResBlock Stride=1
+ResBlock Stride=2
+ResBlock Stride=1
+ResBlock Stride=2
+ResBlock Stride=1
+InstanceNorm
+256 x 144 x 3
+256 x 144 x 32
+128 x 72 x 32
+64 x 36 x 32
+32 x 18 x 32
+Conv3x3
+InstanceNorm
+LeakyReLU
+Conv3x3 Stride=S
+InstanceNorm
+LeakyReLU
++
++
+Ij
+Fj
+C
+Fig. 4: Illustration of our ResNet architecture. The ResNet
+architecture (left) contains six residual blocks (right). The
+ResNet has 13 convolutional layers: each block has two
+convolutional layers and there is one layer at the ResNet input.
+long short-term memory recurrence [LSTM; 18] to generate a
+sentence embedding of the input instruction text φu by taking
+the last LSTM output.
+Given the observed image Ij, we compute a feature rep-
+resentation F C
+j
+= RESNET(Ij) using a 13-layer residual
+convolutional neural network [14] (Figure 4). For a given
+image Ij of size HxWx3, F C
+j
+is a feature map of size
+(H/fscale)x(W/fscale)xCf, where the factor fscale is a hyper-
+parameter of the RESNET. Each pixel in F C
+j
+is a feature-
+vector of Cf elements (i.e., channels) that encodes proper-
+ties of the corresponding image region receptive ﬁeld. Each
+pixel in F C
+j
+embeds a different image region, which allows
+recovering locations of objects visible in Ij given F C
+j . In our
+implementation, Cf = 32, fscale = 8 and the receptive ﬁeld
+of each feature vector in F C
+j
+is a 61x61 neighborhood in the
+image Ij. The resolution of Ij is 256x144.
+B. Feature Projection
+The image representation F C
+j
+is oriented in the ﬁrst-person
+view corresponding to the camera image plane. We project
+F C
+j
+on the ground in the world reference frame to align with
+the environment and integrate it with previous observations.
+The current location of each element feature vector i in F C
+j
+is represented in homogeneous 2D pixel coordinates as pC
+i =
+[xC
+i , yC
+i , 1]T , where xC
+i and yC
+i are the 2D coordinates of i in
+F C
+j . We use a pinhole camera model to project each element
+i to the ground in the world reference frame:
+pW
+i
+= T W
+C RAYCAST(K−1pC
+i ),
+where K is the camera matrix, T W
+C is a camera-to-world afﬁne
+transformation deterministically computed from the agent pose
+Pj, and RAYCAST is a function that maps a ray to the point
+where the ray intersects the ground plane at elevation 0. Poling
+[40] provides a brief tutorial of camera models. We construct
+the observation representation F W
+j
+in the world reference
+frame by copying each element i in F C
+j to the location pW
+i
+in
+F W
+j . To generate the ﬁnal F W
+j , for each pixel, we interpolate
+the neighboring points by applying bi-linear interpolation [21].
+This creates a discretized tensor representation of F W
+j
+and
+resolve cases where multiple elements are placed in the same
+pixel location.
+C. Semantic Map Accumulation
+We use the transformed feature map F W
+j
+to update a
+persistent semantic map SW
+j , where we accumulate visual
+information through time. The map SW
+j
+is a 3D tensor with
+two spatial dimensions and one feature vector dimension to
+store the different channels generated by the RESNET. Given
+the feature map F W
+j
+computed at step j and the semantic map
+SW
+j−1 from step j −1, we compute the semantic map SW
+j
+at
+step j with a leaky integrator ﬁlter:
+SW
+j
+= (1 −λ)SW
+j−1 + λ(F W
+j
+⊙M W
+j ) +
+λ(SW
+j−1 ⊙(1 −M W
+j )),
+where M W
+j
+is a binary-valued mask indicating which pixels in
+SW
+j
+are within the agent’s ﬁeld of view and ⊙is an element-
+wise multiplication. This update ensures that (a) unobserved
+locations (e.g., behind the robot, outside the view of the
+camera) are not updated, and (b) information is combined with
+what is already in the map so that an erroneous reading does
+not fully overwrite valid prior information. The model is able
+to tolerate moderate amounts of noise in the pose estimate, a
+likely source of noise in physical robots with GPS or SLAM
+based localization. We test noise-tolerance in Section VIII.
+D. Language Grounding and Goal Prediction
+We use the instruction embedding φu to create two maps
+from the semantic map: a relevance map that accounts for
+landmarks mentioned in the instruction and a goal map to
+identify the goal location. To compute the relevance map, we
+use the instruction embedding to create a language-dependent
+1x1 convolutional ﬁlter:
+CONVlabel = Wlabelφu + blabel,
+where φu is the instruction embedding and Wlabel and blabel
+are learned parameters. The relevance map RW aims to
+identify the objects in the semantic map mentioned in u:1
+RW
+j
+= CONVlabel(SW
+j ).
+The goal map GR is computed from the relevance map with
+wider convolutions to capture spatial relationships. While the
+relevance map is computed in the global world reference
+frame, instructions are usually given in the ego-centric agent
+reference frame. Before computing the goal map, we compute
+RR
+j by transforming RW
+j
+to the agent reference frame. We use
+a separate convolution ﬁlter computed from the instruction u:
+CONVspatial = Wspatialφu + bspatial ,
+where
+Wspatial
+and
+bspatial
+are
+learned
+parameters.
+CONVspatial consists of two cascaded 3x3 convolutions.2 The
+goal map is computed as
+GR
+j = CONVspatial(RR
+j ) .
+1The 1x1 convolution operation is equivalent to an afﬁne transformation
+performed on each value (i.e., feature vector) in SW
+j . This allows the output
+map to store semantic information conditioned on the instruction.
+2Both convolutions use a kernel size of 3 and LEAKYRELU activations.
+The second convolution uses a dilated kernel [52] with dilation of 3 to increase
+the receptive ﬁeld of the ﬁlter.
+
+================================================================================
+PAGE 5
+================================================================================
+
+E. Control
+To compute the output action aj, we use a densely-
+connected two-layer perceptron. Densely connected neural
+networks have been shown as more stable and faster to train
+than standard feed-forward models [19]. The input to the
+perceptron is a concatenation of pre-processed relevance and
+goal maps and the instruction embedding:
+φpin = [RESBLOCKR(RR
+j ), RESBLOCKG(GR
+j ), φu] ,
+where RESBLOCK(·) is a residual block (Figure 4) with a
+stride of two to reduce the spatial dimensionality of the maps.
+Formally, the densely-connected perceptron is:
+φp1
+=
+l(Wp1φpin + bp1)
+aj
+=
+Wp2[φpin, φp1] + bp2,
+where l(·) is a LEAKYRELU activation function [28] and aj
+is the output action of the policy π.
+F. Initial Values and Parameters
+At the beginning of execution every element of SW
+0
+is set
+to⃗0. The model parameters Θ include the word embeddings
+used as input for the LSTM, the LSTM, the RESNET,
+RESBLOCKR, RESBLOCKG and the matrices and bias vectors:
+Wlabel, Wspatial, Wp1, Wp2, blabel, bspatial, bp1, bp2. The
+map transformations and observation projections are computed
+deterministically given the agent pose.
+V. LEARNING
+We estimate the parameters of the model Θ using imitation
+learning with DAGGERFM, a variant of DAGGER [44] for
+memory-limited training scenarios.3 While DAGGER provides
+realistic sample complexity and has been shown to work on
+robotic agents [45], it requires maintaining an ever-growing
+dataset to provide stable training. In complex continuous
+visuo-motor control settings, such as ours, the number of
+samples generated is large and each sample requires signiﬁcant
+amount of memory. This quickly results in exhaustion of
+memory resources. DAGGERFM trades the guarantees of
+DAGGER for a ﬁxed memory budget.
+We assume access to a training data of N examples
+{(s(i)
+1 , u(i), Ξ(i))}N
+i=1, where s(i)
+1
+is a start state, u(i) is an
+instruction, and Ξ(i) = ⟨P1, . . . , Pm⟩is a demonstration
+sequence of m poses starting at P (i)
+1
+= LOC(s(i)
+1 ). Given an
+expert policy π∗and a training example (s(i)
+1 , u(i), Ξ(i)), we
+minimize the expected distance between the policy actions
+a = π(˜s) and the expert action a∗= π∗(P, Ξ(i)). The
+expectation is computed over the state distribution dπ induced
+when executing the learned policy π starting from s(i)
+1
+and
+using u(i):
+J(Θ) = Esj∼dπ[Da(a, a∗)].
+(1)
+During learning, we sample states sj from the state distribution
+dˆπ induced by the mixture policy ˆπ, which converges to dπ
+3FM in DAGGERFM stands for ﬁxed memory.
+Algorithm 1 DAggerFM Training Algorithm for imitation
+learning with capped dataset size.
+D∗←collect_dataset(π∗, Ns)
+πθ1 ←train_supervised(D∗)
+Sample initial dataset D ∼D∗of size N
+for i = 1 to K do
+Discard Nd trajectories from D uniformly at random
+Decay β: β ←(β0)i
+Let ˆπi = βπ∗+ (1 −β)πi
+Di ←collect_dataset(ˆπi, Nd) of size Nd
+D ←D ∪Di
+πi+1 ←train_epoch(D, πi)
+return πK
+The distance metric Da is deﬁned as:
+Da(a, a∗) =
+∥v −v∗∥2
+2 + ∥ω −ω∗∥2
+2 +
+[p∗
+stoplog(pstop) + (1 −p∗
+stop)log(1 −pstop)] ,
+where a = (v, ω, pstop) and a∗= (v∗, ω∗, p∗
+stop). The policy
+outputs the STOP action when pstop > 0.5.
+Algorithm 1 shows the training algorithm. Learning begins
+by collecting a dataset D∗of Ns trajectories using the ex-
+pert policy π∗for supervised learning. Following supervised
+training on D∗, we sample the initial dataset D from D∗. We
+then iterate for K iterations. At each iteration, we discard
+Nd trajectories from D, collect new Nd trajectories using a
+mixture policy that interpolates the oracle π∗and the current
+policy πi, update the dataset with the new trajectories, and do
+one epoch of gradient updates with the aggregated dataset.
+DAGGERFM does not provide a convergence guarantee for
+a tabular policy. However, we empirically observe that the
+dataset performs a stabilizing function similar to that of replay
+memory in deep Q-learning [35].
+VI. AUXILIARY OBJECTIVES
+The decomposition of the model architecture according to
+the different types of expected reasoning (i.e., perception,
+grounding, and planning) allows us to easily deﬁne appropriate
+auxiliary objectives. These objectives encourage the different
+parts of the model to assume their intended functions and solve
+the credit assignment problem. We add four additive auxiliary
+objectives to the training objective:
+J(Θ)
+=
+Jact(Θ) + λvJpercept(Θ) +
+λlJlang(Θ) + λgJground(Θ) + λpJplan(Θ) ,
+where Jact(·) is the main objective (Equation 1) and the four
+auxiliary objectives are Jpercept(·), Jlang(·), Jground(·), and
+Jplan(·). Each auxiliary objective is weighted by a coefﬁcient
+hyper-parameter.
+The perception objective Jpercept(·) aims to require the
+perception components of the model to correctly classify
+visible objects. At time j, for every object o visible in Ij, we
+classify the element in the semantic map SW
+j
+corresponding to
+its location in the world. We apply a linear softmax classiﬁer
+
+================================================================================
+PAGE 6
+================================================================================
+
+to every semantic map element that spatially corresponds to
+the center of an object. The classiﬁer loss is:
+Jpercept(Θ) =
+−1
+|OFPV|
+X
+o∈OFPV
+[ˆyolog(yo)] ,
+where ˆyo is the true class label of the object o and yo is the
+predicted probability. The instruction objective Jlang(·) deﬁnes
+a similar objective for the instruction representation. Given an
+instruction, it requires to classify the object mentioned and the
+side of the goal (e.g., right, left). The objective is otherwise
+identical to Jpercept(·).
+The grounding and planning objectives Jground(·) and
+Jplan(·) use binary classiﬁcation on positions in the relevance
+and goal maps. Both objectives use a binary cross-entropy
+loss. The relevance map objective Jground(·) classiﬁes each
+object on the relevance map as to whether it was mentioned
+in the instruction u or not. For each timestep j, we average
+the objective over all objects in the agent’s ﬁeld of view. The
+object mentioned in the instruction is a positive example, and
+all others are negative examples. The objective is:
+Jground(Θ) =
+−1
+|OFPV|
+X
+o∈OFPV
+[ˆyr
+olog(yr
+o)+(1−ˆyr
+o)log(1−yr
+o)],
+where OFPV is the set of objects visible from the agent
+perspective, ˆyr
+o indicates if the object was mentioned in the
+instruction u, and yr
+o is the prediction of a linear classiﬁer.
+The goal map objective Jplan(·) is a similar binary objective,
+and classiﬁes a point on the goal map as being the goal or not.
+Positive examples are taken form the annotated goals. For each
+goal, a negative example is randomly sampled.
+VII. EXPERIMENTAL SETUP
+A. Environment
+We evaluate our approach in randomly generated virtual
+environments in Unreal Engine. Figure 5 shows an example
+environment. Each environment consists of a square-shaped
+green ﬁeld with edge length of 30 meters and |O| landmarks.
+We choose |O| uniformly at random between 6 and 13 inclu-
+sive and draw landmarks from a pool of 63 3D models without
+replacement. Landmarks are placed in random locations but
+no closer than 2.7 meters to the environment edges and at
+least 1.8 meters apart. We ﬁll the remaining area with random
+decorative lakes. The quadcopter starts in one of the four
+corners of the ﬁeld, facing inwards with a full view of the ﬁeld.
+This allows us to validate the model capabilities independently
+of an exploration strategy.
+B. Data
+For each environment, we randomly sample a pair γ =
+(γC, γS), where γC is one of the 63 landmarks and γS is one
+of {left, right, front, back}. Given γ, we generate the instruc-
+tion u, of the form "go to the S side of C", and a goal location
+pg. There are 45 unique noun phrases for the 63 landmarks,
+and some instructions are ambiguous and unsolvable by even a
+perfect model. The goal location pg is placed between 2.25 and
+Go to the back side of wooden house
+Fig. 5: Example environment (left) with 9 objects and an
+instruction. Ground truth trajectory is shown in red. The trajec-
+tory taken by our learned agent policy is in blue. The shaded
+circle is the target landmark region with pC−pm < Dstop, and
+the quadrant highlighted in green is the successful completion
+region. On the right, from the top: the ﬁrst observation I0,
+the last observation I37, and the ﬁnal relevance map RW
+37
+produced by GSMN model. The relevance map RW
+37 shows
+the instruction grounding result with both houses highlighted
+in blue and the wooden house receiving the stronger highlight.
+The agent correctly stops in the completion region even though
+the house is outside its ﬁeld of view in I37.
+3.75 meters from the landmark depending on its size, on the
+side corresponding to γS when viewed from the start position
+p0. We generate the ground-truth demonstration trajectory Ξ
+by simulating a point-mass attracted to pg with landmark
+avoidance constraints. We generate a total of 3500 training,
+750 development and 750 testing environments. The same
+63 landmarks are found in all dataset splits, but in different
+combinations and locations. We additionally report results
+on a pruned test set, where environments with ambiguous
+instructions have been excluded.
+C. Evaluation Metric
+Given the instruction template γ, let pC be the location
+of the target landmark γC in the environment. We deﬁne the
+target landmark region as the circular area where the Euclidean
+distance of the agent’s last position pm is less than a threshold
+Dstop from pC. We subdivide the target landmark region into
+4 quadrants, corresponding to left, right, front and back, with
+respect to the agent’s starting position. We deﬁne the task as
+successfully completed if the agent outputs the action STOP
+within the correct quadrant rg of the target landmark region
+(see Figure 5). We use Dstop = 6 meters.
+We additionally report the mean and median of the distance
+between pm and the ground truth goal position pg, as well as
+the fraction of executions in which the agent stopped in the
+target landmark region, but on any side of the landmark.
+
+================================================================================
+PAGE 7
+================================================================================
+
+Success Rate (%)
+Distance to Goal (m)
+Overall
+Landmark
+Mean
+Median
+GSMN(Ours)
+83.47 (87.21)
+89.33 (93.38)
+2.67 (2.24)
+1.21 (1.12)
+GSMN W/O Jplan
+69.89 (71.03)
+84.76 (89.56)
+3.19 (2.91)
+1.63 (1.65)
+GS-FPV
+24.93 (27.35)
+56.80 (56.03)
+7.23 (7.15)
+5.14 (4.97)
+GS-FPV-MEM
+28.67 (33.82)
+60.13 (65.74)
+6.72 (6.11)
+4.34 (3.95)
+Oracle (Expert)
+87.87 (86.47)
+98.40 (98.10)
+0.74 (0.78)
+0.67 (0.73)
+Avg # Steps Fwd
+3.32 (3.98)
+49.00 (14.12)
+11.96 (13.43)
+12.23 (13.71)
+Random Point
+2.13
+9.59
+15.14
+15.05
+Random Landmark
+17.31
+17.31
+13.26
+13.37
+TABLE I: Test results. The numbers in brackets show performance on a pruned version of the test set containing only the 690
+environments that do not include ambiguous instructions.
+Success Rate (%)
+Dst. to Goal (m)
+Overall
+Landmark
+Mean
+Median
+GSMN(Ours)
+79.20
+86.00
+2.98
+1.21
+GSMN- Jplan
+64.40
+82.00
+3.61
+1.75
+GSMN- Jground
+5.73
+17.73
+10.69
+10.64
+GSMN- Jlang
+41.20
+57.20
+6.62
+3.37
+GSMN- Jpercept
+50.00
+63.73
+5.89
+2.55
+GSMN+ ηpos
+74.40
+85.33
+3.01
+1.41
+TABLE II: Development results. We compare our approach
+against ablations of the different auxiliary objectives and a
+model that observes noisy poses GSMN+ ηpos.
+D. Systems
+We demonstrate the performance of our model GSMN
+against two neural network baselines that use ﬁrst-person
+view: GS-FPV-MEM and GS-FPV. GS-FPV-MEM pro-
+cesses the feature map F C in the ﬁrst-person view using
+the same language-derived ﬁlters CONVlabel and CONVspatial
+and applies the same auxiliary objectives to all intermediate
+representations, resulting in per-timestep relevance and goal
+maps RC and GC in the ﬁrst-person view. The only difference
+is that no 3D projection takes place and consequently no
+environment map is built. Since GSMN uses the semantic map
+as spatial memory, GS-FPV-MEM uses an LSTM memory
+cell for this purpose [5, 17]. We store the current RC and
+GC in the LSTM cell and take the current output of the
+LSTM as an additional input to the DENSEMLP. GS-FPV
+is a baseline with the same architecture as GS-FPV-MEM,
+but without the LSTM memory. We do not use Jplan with
+the baselines because the goal location may not be visible
+in view. The direct comparison should be made against the
+GSMN W/O Jplan ablation, which uses the the same set of
+auxiliary objectives.
+We use GS-FPV and GS-FPV-MEM as baselines to
+clearly quantify the contribution of the semantic mapping
+mechanism. We also compare against three trivial baseline
+models: (a) take the average action for average number of
+steps (30); (b) go to a random point in the ﬁeld; and (c) go
+to the correct side of a random landmark in the ﬁeld. As an
+upper bound, we compare against the expert policy.
+Finally, we study the sensitivity of our model to simple noise
+in the position estimate by adding Guassian noise. We consider
+the pose at time j as a 3D position and 3D Euler angles
+Pj = [px, py, pz, θx, θy, θz]. At each timestep j, we replace the
+pose Pj with ˆPj = Pj + ηj, where ηj = [ηpx, ηpy, ηpz, 0, 0, 0]
+is additive noise. Each noise component ηp(·) is drawn at
+every timestep j independently at random from a Gaussian
+distribution with zero mean and variance of 0.5 meters.
+E. Hyper-parameters and Implementation Details
+We train all neural network models using the same pro-
+cedure. We collect a supervised dataset D∗consisting of
+sequences of observations and actions on all 3500 training
+environments by executing the expert policy. We then train on
+D∗for 30 epochs, and execute DAGGERFM for 100 epochs
+with ND = 520 and M = 20 (Section V). We optimize
+the parameters Θ of the policy π using ADAM [24] with
+α = 0.001, learning rate of 0.001, L2 regularization with
+γ = 10−6, and the gradient
+∂J(π)
+Θ
+. We set λv, λg, λl, and
+λp to 0.1. We execute the trained policies and baselines
+on a simulated quadcopter using the Microsoft AirSim [48]
+plugin for Unreal Engine 4.18, which captures realistic ﬂight
+dynamics. We control the quadcopter by sending velocity
+commands to the ﬂight controller in its local reference frame,
+and limit the linear velocity to 1.6 m/s and the angular velocity
+to 2.44 rad/s.
+VIII. RESULTS
+Table I shows our test results. Our approach signiﬁcantly
+outperforms the baselines. While our full approach includes
+the goal auxiliary objectives, which the baselines do not have
+access to, we observe that GSMN W/O Jplan, which ablates
+this auxiliary objective, also outperforms the RNN baseline
+GS-FPV-MEM. Our full model GSMN performs very closely
+to the expert policy, especially when removing ambiguous
+instructions. In general, the oracle performs imperfectly due
+to the simple model we use. For example, at times, the agent
+reaches the goal position in high speed and ends up stopping
+just outside the correct completion boundary.
+Table II shows development results. We ablate each aux-
+iliary objective. Each objective contributes to the model per-
+formance. We observe that the grounding objective Jground is
+essential and without it the model fails to learn. The planning
+
+================================================================================
+PAGE 8
+================================================================================
+
+Go to the right side of ﬁr tree
+Go to the left side of box
+Fig. 6: Two task failures using our approach. The ground truth and policy trajectories are shown in red and blue respectively.
+On the left, the failure is due to an ambiguous instruction. The Relevance Map RW overlaid on the environment reveals that
+the agent has correctly grounded the instruction to the two ﬁr trees present, while ignoring the other objects. The goal map
+GW shows that the goal location is inferred for both ﬁr trees. The agent correctly reasons about the task, but the ambiguity
+confuses it. On the right, box is incorrectly grounded to multiple objects as seen in RW . Given this wrong grounding, the
+goal location is inferred to the correct side (left) of all grounded objects, as shown in GW . The agent then executes given the
+confused goal map, which causes it to ﬂy through the correct goal and towards one of the wrongly detected goals.
+0
+5
+10
+15
+20
+25
+30
+0
+0.2
+0.4
+0.6
+0.8
+1
+Epoch number
+Accuracy
+Perception
+Grounding
+Planning
+Instruction: Landmark
+Instruction: Side
+0
+5
+10
+15
+20
+25
+30
+0
+0.2
+0.4
+0.6
+0.8
+1
+Epoch number
+Perception
+Grounding
+Instruction: Landmark
+Instruction: Side
+Fig. 7: Accuracy curves for main objective (Jact(·)) and
+the different auxiliary objectives: perception (Jpercept(·)),
+instruction understanding (Jlang(·)), grounding (Jground(·)),
+and planning (Jground(·)). The curves show the progress of
+learning in terms of individual accuracies during supervised
+pre-training measured on the development set. We show the
+curves for GSMN (left) and GS-FPV-MEM (right).
+auxiliary objective Jplan is the least important. This suggests
+that after having successful grounding results, the set of simple
+spatial relations we use is relatively easy to learn. We also
+observe that our model is robust to moderate amount of
+localization noise without a signiﬁcant decline in performance.
+This indicates the model potential for physical robotic systems,
+where position estimates are likely to be noisy.
+Figure 7 shows development accuracy of auxiliary objec-
+tives during training as function of the number of epochs.
+We observe that most auxiliary objectives converge for both
+the GSMN model and the GS-FPV-MEM baseline. The
+instruction landmark accuracy converges to a relatively low
+value due to instruction ambiguity.
+Our model enables us to easily visualize the agent percep-
+tion and interpret the cause of errors. Figure 6 shows the visual
+process we can use to identify if the perception, grounding,
+planning, or control components failed.
+IX. DISCUSSION
+Neural network architectures have achieved remarkable per-
+formance in various high-level tasks, but their applications
+to the robotics domain have largely been limited to single,
+repeated tasks [10, 26, 36] or required substantial amount of
+training data due to high sample-complexity [39].
+We show that a modular neural network architecture that
+(a) assigns explicit roles to its subcomponents in the form
+of auxiliary objectives; and (b) relieves the neural network
+from having to learn spatial transformations or memory op-
+erations that can be computed explicitly, can obtain strong
+performance on a complex visual navigation task that requires
+effective perception, symbol grounding, planning, and control.
+The model is able to learn from limited amount of data,
+and generalize to unseen environments. Key to enabling this
+efﬁcient learning is the combination of auxiliary objectives
+and a modular architecture that results in explicitly solving
+the symbol grounding problem [13] by spatial reasoning on a
+high-level map representation.
+There are several directions for future work that follow up
+on limitations of our model and setup. A key problem that
+is not addressed by our experiments is exploration. The wide
+ﬁeld-of-view provided to the agent abstracts away issues of
+observability, and allows us to to focus on spatial reason-
+ing and task-completion abilities. While the architecture is
+not speciﬁcally designed for fully observable environments,
+it is likely that the learning procedure will not be robust
+to such challenges. A second potential direction for future
+work is removing the auxiliary objectives. These objectives
+require ground truth labels of landmarks in the environment
+and meaning of the instruction. This type of information is
+challenging to obtain in physical environments or when using
+natural language instructions.
+ACKNOWLEDGMENTS
+We would like to thank Dipendra Misra, Ryan Benmalek,
+and Daniel Lee for helpful feedback and discussions. This
+research was supported by the Air Force Ofﬁce of Scientiﬁc
+Research under award number FA9550-17-1-0109 and by
+Schmidt Sciences. We are grateful for this support.
+
+================================================================================
+PAGE 9
+================================================================================
+
+REFERENCES
+[1] Peter Anderson, Qi Wu, Damien Teney, Jake Bruce, Mark
+Johnson, Niko Sünderhauf, Ian Reid, Stephen Gould, and
+Anton van den Hengel. Vision-and-language navigation:
+Interpreting visually-grounded navigation instructions in
+real environments.
+In Proceedings of the IEEE Con-
+ference on Computer Vision and Pattern Recognition
+(CVPR), 2018.
+[2] Yoav Artzi and Luke Zettlemoyer. Weakly supervised
+learning of semantic parsers for mapping instructions to
+actions. Transactions of the Association for Computa-
+tional Linguistics, 1(1):49–62, 2013.
+[3] Paul Bakker and Yasuo Kuniyoshi. Robot see, robot do:
+An overview of robot imitation. In AISB96 Workshop on
+Learning in Robots and Animals, pages 3–11, 1996.
+[4] S. R. K. Branavan, Luke S. Zettlemoyer, and Regina
+Barzilay. Reading between the lines: Learning to map
+high-level instructions to commands.
+In Proceedings
+of the 48th Annual Meeting of the Association for
+Computational Linguistics, ACL ’10, pages 1268–1277,
+Stroudsburg, PA, USA, 2010. Association for Compu-
+tational Linguistics. URL http://dl.acm.org/citation.cfm?
+id=1858681.1858810.
+[5] Devendra Singh Chaplot, Kanthashree Mysore Sathyen-
+dra,
+Rama
+Kumar
+Pasumarthi,
+Dheeraj
+Rajagopal,
+and Ruslan Salakhutdinov.
+Gated-attention architec-
+tures for task-oriented language grounding.
+CoRR,
+abs/1706.07230, 2017.
+[6] Hal Daumé III, John Langford, and Daniel Marcu.
+Search-based structured prediction.
+2009.
+URL http:
+//pub.hal3.name/#daume06searn.
+[7] Felix Duvallet, Thomas Kollar, and Anthony Stentz.
+Imitation learning for natural language direction follow-
+ing through unknown environments.
+In Robotics and
+Automation (ICRA), 2013 IEEE International Conference
+on, pages 1047–1053. IEEE, 2013.
+[8] Jeffrey L. Elman. Finding structure in time. Cognitive
+Science, 14:179–211, 1990.
+[9] Pablo Espinace, Thomas Kollar, Nicholas Roy, and Al-
+varo Soto. Indoor scene recognition by a mobile robot
+through adaptive object detection.
+Robotics and Au-
+tonomous Systems, 61(9):932–947, 2013.
+[10] Alessandro Giusti, Jérôme Guzzi, Dan C Cire¸san, Fang-
+Lin He, Juan P Rodríguez, Flavio Fontana, Matthias
+Faessler, Christian Forster, Jürgen Schmidhuber, Gianni
+Di Caro, et al. A machine learning approach to visual
+perception of forest trails for mobile robots.
+IEEE
+Robotics and Automation Letters, 1(2):661–667, 2016.
+[11] Saurabh Gupta, James Davidson, Sergey Levine, Rahul
+Sukthankar, and Jitendra Malik.
+Cognitive mapping
+and planning for visual navigation. In Proceedings of
+the IEEE Conference on Computer Vision and Pattern
+Recognition, 2017.
+[12] Saurabh Gupta, David Fouhey, Sergey Levine, and Ji-
+tendra Malik.
+Unifying map and landmark based
+representations for visual navigation.
+arXiv preprint
+arXiv:1712.08125, 2017.
+[13] Stevan Harnad. The symbol grounding problem. Physica
+D: Nonlinear Phenomena, 42(1-3):335–346, 1990.
+[14] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian
+Sun. Deep residual learning for image recognition. In
+Proceedings of the IEEE conference on computer vision
+and pattern recognition, pages 770–778, 2016.
+[15] David Held, Zoe McCarthy, Michael Zhang, Fred Shentu,
+and Pieter Abbeel. Probabilistically safe policy transfer.
+In Robotics and Automation (ICRA), 2017 IEEE Inter-
+national Conference on, pages 5798–5805. IEEE, 2017.
+[16] Sachithra Hemachandra, Felix Duvallet, Thomas M
+Howard, Nicholas Roy, Anthony Stentz, and Matthew R
+Walter. Learning models for following natural language
+directions in unknown environments.
+In Robotics and
+Automation (ICRA), 2015 IEEE International Conference
+on, pages 5608–5615. IEEE, 2015.
+[17] Karl Moritz Hermann, Felix Hill, Simon Green, Fumin
+Wang, Ryan Faulkner, Hubert Soyer, David Szepesvari,
+Wojtek Czarnecki, Max Jaderberg, Denis Teplyashin,
+et al.
+Grounded language learning in a simulated 3d
+world. arXiv preprint arXiv:1706.06551, 2017.
+[18] Sepp Hochreiter and Jürgen Schmidhuber. Long short-
+term memory.
+Neural computation, 9(8):1735–1780,
+1997.
+[19] Gao Huang, Zhuang Liu, Laurens van der Maaten, and
+Kilian Q Weinberger. Densely connected convolutional
+networks.
+In Proceedings of the IEEE Conference on
+Computer Vision and Pattern Recognition, 2017.
+[20] Ahmed Hussein, Mohamed Medhat Gaber, Eyad Elyan,
+and Chrisina Jayne. Imitation learning: A survey of learn-
+ing methods.
+ACM Comput. Surv., 50(2):21:1–21:35,
+April 2017.
+ISSN 0360-0300.
+doi: 10.1145/3054912.
+URL http://doi.acm.org/10.1145/3054912.
+[21] Max Jaderberg, Karen Simonyan, Andrew Zisserman,
+et al. Spatial transformer networks. In Advances in neural
+information processing systems, pages 2017–2025, 2015.
+[22] Gregory Kahn, Tianhao Zhang, Sergey Levine, and Pieter
+Abbeel. Plato: Policy learning using adaptive trajectory
+optimization. In Robotics and Automation (ICRA), 2017
+IEEE International Conference on, pages 3342–3349.
+IEEE, 2017.
+[23] Arbaaz Khan, Clark Zhang, Nikolay Atanasov, Kon-
+stantinos Karydis, Vijay Kumar, and Daniel D. Lee.
+Memory augmented control networks. In International
+Conference on Learning Representations, 2018.
+URL
+https://openreview.net/forum?id=HyfHgI6aW.
+[24] Diederik P Kingma and Jimmy Ba. Adam: A method for
+stochastic optimization. The International Conference on
+Learning Representations (ICLR), 2015.
+[25] Ross A Knepper, Stefanie Tellex, Adrian Li, Nicholas
+Roy, and Daniela Rus.
+Recovering from Failure by
+Asking for Help. Autonomous Robots, pages 1–16, 2015.
+[26] Sergey Levine, Chelsea Finn, Trevor Darrell, and Pieter
+Abbeel. End-to-end training of deep visuomotor policies.
+
+================================================================================
+PAGE 10
+================================================================================
+
+The Journal of Machine Learning Research, 17(1):1334–
+1373, 2016.
+[27] Sergey Levine, Peter Pastor, Alex Krizhevsky, and
+Deirdre Quillen.
+Learning hand-eye coordination for
+robotic grasping with large-scale data collection. In In-
+ternational Symposium on Experimental Robotics, pages
+173–184. Springer, 2016.
+[28] Andrew L Maas, Awni Y Hannun, and Andrew Y Ng.
+Rectiﬁer nonlinearities improve neural network acoustic
+models. In Proc. icml, volume 30, page 3, 2013.
+[29] Matt MacMahon, Brian Stankiewicz, and Benjamin
+Kuipers. Walk the talk: Connecting language, knowledge,
+and action in route instructions. Def, 2(6):4, 2006.
+[30] Cynthia Matuszek, Dieter Fox, and Karl Koscher. Fol-
+lowing directions using statistical machine translation. In
+Human-Robot Interaction (HRI), 2010 5th ACM/IEEE In-
+ternational Conference on, pages 251–258. IEEE, 2010.
+[31] Cynthia Matuszek*, Nicholas FitzGerald*, Luke Zettle-
+moyer, Liefeng Bo, and Dieter Fox.
+A Joint Model
+of Language and Perception for Grounded Attribute
+Learning. In Proc. of the 2012 International Conference
+on Machine Learning, Edinburgh, Scotland, June 2012.
+[32] Cynthia Matuszek, Evan Herbst, Luke Zettlemoyer, and
+Dieter Fox.
+Learning to parse natural language com-
+mands to a robot control system.
+In Proc. of the
+13th International Symposium on Experimental Robotics
+(ISER), June 2012.
+[33] Dipendra Misra, John Langford, and Yoav Artzi. Map-
+ping instructions and visual observations to actions with
+reinforcement learning.
+In Proceedings of the 2017
+Conference on Empirical Methods in Natural Language
+Processing, pages 1015–1026. Association for Com-
+putational Linguistics, 2017.
+URL http://aclweb.org/
+anthology/D17-1107.
+[34] Dipendra K Misra, Jaeyong Sung, Kevin Lee, and
+Ashutosh Saxena.
+Tell me dave: Context-sensitive
+grounding of natural language to mobile manipulation
+instructions.
+In Robotics: Science and Systems (RSS),
+2014.
+[35] Volodymyr Mnih, Koray Kavukcuoglu, David Silver,
+Andrei A Rusu, Joel Veness, Marc G Bellemare, Alex
+Graves, Martin Riedmiller, Andreas K Fidjeland, Georg
+Ostrovski, et al.
+Human-level control through deep
+reinforcement learning. Nature, 518(7540):529, 2015.
+[36] Matthias Mueller, Vincent Casser, Neil Smith, and
+Bernard Ghanem. Teaching uavs to race using ue4sim.
+arXiv preprint arXiv:1708.05884, 2017.
+[37] Emilio Parisotto and Ruslan Salakhutdinov.
+Neural
+map: Structured memory for deep reinforcement learn-
+ing.
+In International Conference on Learning Repre-
+sentations, 2018. URL https://openreview.net/forum?id=
+Bk9zbyZCZ.
+[38] Martin Persson, Tom Duckett, Christoffer Valgren, and
+Achim Lilienthal. Probabilistic semantic mapping with
+a virtual sensor for building/nature detection. In Compu-
+tational Intelligence in Robotics and Automation, 2007.
+CIRA 2007. International Symposium on, pages 236–242.
+IEEE, 2007.
+[39] Lerrel Pinto and Abhinav Gupta.
+Supersizing self-
+supervision: Learning to grasp from 50k tries and 700
+robot hours.
+2016 IEEE International Conference on
+Robotics and Automation (ICRA), pages 3406–3413,
+2016.
+[40] Bryan Poling. A tutorial on camera models. University
+of Minnesota, pages 1–10, 2015.
+[41] Andrzej Pronobis. Semantic mapping with mobile robots.
+PhD thesis, KTH Royal Institute of Technology, 2011.
+[42] Andrzej Pronobis and Patric Jensfelt. Large-scale seman-
+tic mapping and reasoning with heterogeneous modali-
+ties.
+In Robotics and Automation (ICRA), 2012 IEEE
+International Conference on, pages 3515–3522. IEEE,
+2012.
+[43] Charles Richter and Nicholas Roy. Safe visual navigation
+via deep learning and novelty detection. In Proc. of the
+Robotics: Science and Systems Conference, 2017.
+[44] Stéphane Ross, Geoffrey Gordon, and Drew Bagnell. A
+reduction of imitation learning and structured prediction
+to no-regret online learning. In Proceedings of the four-
+teenth international conference on artiﬁcial intelligence
+and statistics, pages 627–635, 2011.
+[45] Stéphane Ross, Narek Melik-Barkhudarov, Kumar Shau-
+rya Shankar, Andreas Wendel, Debadeepta Dey, J An-
+drew Bagnell, and Martial Hebert. Learning monocular
+reactive uav control in cluttered natural environments. In
+Robotics and Automation (ICRA), 2013 IEEE Interna-
+tional Conference on, pages 1765–1772. IEEE, 2013.
+[46] Fereshteh Sadeghi and Sergey Levine.
+Cad2rl: Real
+single-image ﬂight without a single real image.
+In
+Robotics: Science and Systems (RSS), 2017.
+[47] Stefan Schaal, Auke Ijspeert, and Aude Billard. Compu-
+tational approaches to motor learning by imitation. Philo-
+sophical Transactions of the Royal Society B: Biological
+Sciences, 358(1431):537–547, 2003.
+[48] Shital Shah, Debadeepta Dey, Chris Lovett, and Ashish
+Kapoor. Airsim: High-ﬁdelity visual and physical sim-
+ulation for autonomous vehicles. In Field and Service
+Robotics, 2017. URL https://arxiv.org/abs/1705.05065.
+[49] Stefanie
+Tellex,
+Thomas
+Kollar,
+Steven
+Dickerson,
+Matthew R Walter, Ashis Gopal Banerjee, Seth Teller,
+and Nicholas Roy. Approaching the Symbol Grounding
+Problem with Probabilistic Graphical Models. AI Maga-
+zine, 32(4):64, 2011.
+[50] Matthew R Walter, Sachithra Hemachandra, Bianca
+Homberg, Stefanie Tellex, and Seth Teller.
+Learning
+Semantic Maps from Natural Language Descriptions. In
+Robotics: Science and Systems, 2013.
+[51] Xinchen Yan, Jimei Yang, Ersin Yumer, Yijie Guo, and
+Honglak Lee.
+Perspective transformer nets: Learning
+single-view 3d object reconstruction without 3d super-
+vision. In Advances in Neural Information Processing
+Systems, pages 1696–1704, 2016.
+[52] Fisher Yu and Vladlen Koltun.
+Multi-scale context
+
+================================================================================
+PAGE 11
+================================================================================
+
+aggregation by dilated convolutions. In ICLR, 2016.

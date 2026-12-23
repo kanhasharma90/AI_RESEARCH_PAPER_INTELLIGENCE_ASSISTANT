@@ -1,0 +1,1048 @@
+PAPER ID: 1807.09388v3
+NUMBER OF PAGES: 17
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+LAPRAN: A Scalable Laplacian Pyramid
+Reconstructive Adversarial Network for Flexible
+Compressive Sensing Reconstruction
+Kai XU1[0000−0001−8122−1419], Zhikang Zhang1[0000−0002−3024−1644], and Fengbo
+Ren1[0000−0002−6509−8753]
+Arizona State University, Tempe AZ 85281, USA
+{kaixu,zzhan362,renfengbo}@asu.edu
+Abstract. This paper addresses the single-image compressive sensing
+(CS) and reconstruction problem. We propose a scalable Laplacian pyra-
+mid reconstructive adversarial network (LAPRAN) that enables high-
+ﬁdelity, ﬂexible and fast CS images reconstruction. LAPRAN progres-
+sively reconstructs an image following the concept of Laplacian pyramid
+through multiple stages of reconstructive adversarial networks (RANs).
+At each pyramid level, CS measurements are fused with a contextual
+latent vector to generate a high-frequency image residual. Consequently,
+LAPRAN can produce hierarchies of reconstructed images and each with
+an incremental resolution and improved quality. The scalable pyramid
+structure of LAPRAN enables high-ﬁdelity CS reconstruction with a
+ﬂexible resolution that is adaptive to a wide range of compression ra-
+tios (CRs), which is infeasible with existing methods. Experimental re-
+sults on multiple public datasets show that LAPRAN oﬀers an average
+7.47dB and 5.98dB PSNR, and an average 57.93% and 33.20 % SSIM im-
+provement compared to model-based and data-driven baselines, respec-
+tively. Code is available at https://github.com/PSCLab-ASU/LAPRAN-
+PyTorch.
+Keywords: Compressive sensing · Reconstruction · Laplacian pyramid
+· Reconstructive adversarial network · Feature fusion.
+1
+Introduction
+Compressive sensing (CS) is a transformative sampling technique that is more
+eﬃcient than Nyquist Sampling. Rather than sampling at the Nyquist rate and
+then compressing the sampled data, CS aims to directly sense signals in a com-
+pressed form while retaining the necessary information for accurate reconstruc-
+tion. The trade-oﬀfor the simplicity of encoding is the intricate reconstruction
+process. Conventional CS reconstruction algorithms are based on either convex
+optimization [2,3,17,26,27] or greedy/iterative methods [5,20,35]. These methods
+suﬀer from three major drawbacks limiting their practical usage. First, the iter-
+ative nature renders these methods computational intensive and not suitable for
+hardware acceleration. Second, the widely adopted sparsity constraint assumes
+arXiv:1807.09388v3  [cs.CV]  3 Nov 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+2
+K. XU et al.
+the given signal is sparse on a known basis. However, natural images do not have
+an exactly sparse representation on any known basis (DCT, wavelet and curvelet)
+[27]. The strong dependency on the sparsity constraint becomes the performance
+limiting factor of conventional methods. Constructing over-complete dictionar-
+ies with deterministic atoms [37,38] can only moderately relax the constraint, as
+the learned linear sparsity models are often shallow thus have limited impacts.
+Third, conventional methods have a rigid structure allowing for reconstruction at
+a ﬁxed resolution only. The recovery quality cannot be guaranteed when the com-
+pression ratio (CR) needs to be compromised due to a limited communication
+bandwidth or storage space. A better solution is to reconstruct at a compro-
+mised resolution while keeping a satisfactory reconstruction signal-to-noise ratio
+(RSNR) rather than dropping the RSNR for a ﬁxed resolution.
+Deep neural networks (DNNs) have been explored recently for learning the
+inverse mapping of CS [15,16,22,23]. The limitations of existing DNN-based ap-
+proaches are twofold. First, the reconstruction results tend to be blurry because
+of the exclusive use of a Euclidean loss. Speciﬁcally, the recovery quality of DNN-
+based methods are usually no better than optimization-based methods when the
+CR is low, e.g., CR <= 10. Second, similar to the optimization-based methods,
+the existing DNN-based methods all have rigid structures allowing for recon-
+struction at a ﬁxed and non-adaptive resolution only. The reconstruction will
+simply fail when the CR is lower than a required threshold.
+In this paper, we propose a scalable Laplacian pyramid reconstructive adver-
+sarial network (LAPRAN) for ﬂexible CS reconstruction that addresses all the
+problems mentioned above. LAPRAN does not require sparsity as prior knowl-
+edge hence can be potentially used in a broader range of applications, especially
+where the exact signal sparsity model is unknown. When applied to image sig-
+nals, LAPRAN progressively reconstruct high-ﬁdelity images following the con-
+cept of Laplacian pyramid through multiple stages of specialized reconstructive
+adversarial networks (RANs). At each pyramid level, CS measurements are fused
+with a low-dimensional contextual latent vector to generate a reconstructed im-
+age with both higher resolution and reconstruction quality. The non-iterative
+and high-concurrency natures of LAPRAN make it suitable for hardware ac-
+celeration. Furthermore, the scalable pyramid structure of LAPRAN enables
+high-ﬁdelity CS reconstruction with a ﬂexible resolution that can be adaptive
+to a wide range of CRs. One can easily add or remove RANs from LAPRAN to
+reconstruct images at a higher or lower resolution when the CR becomes lower
+and higher, respectively. Therefore, a consistently superior recovery quality can
+be guaranteed across a wide range of CRs.
+The contributions of this paper are summarized as follows:
+– We propose a novel architecture of the neural network model (LAPRAN)
+that enables high-ﬁdelity, ﬂexible and fast CS reconstruction.
+– We provide to fuse CS measurements with contextual latent vectors of low-
+resolution images in each pyramid level to enhance the CS recovery quality.
+– We illustrate that the progressive learning and reconstruction strategy can
+mitigate the diﬃculty of the inverse mapping problem in CS. Such a strategy
+
+================================================================================
+PAGE 3
+================================================================================
+
+LAPRAN: A Laplacian Pyramid Reconstructive Adversarial Network
+3
+not only accelerates the training speed by conﬁning the search space but also
+improves the recovery quality by eliminating the accumulation of errors.
+2
+Related Work
+CS reconstruction is inherently an under-determined problem. Prior knowledge,
+i.e., the structure of signals must be exploited to reduce the information loss
+after reconstruction. According to the way of applying prior knowledge, CS
+reconstruction methods can be grouped into three categories: 1) model-based
+methods, 2) data-driven methods, 3) hybrid methods.
+2.1
+Model-based Reconstruction Methods
+Model-based CS reconstruction methods mostly rely on the sparsity prior. For
+example, basis pursuit (BP), least absolute shrinkage and selection operator
+(LASSO), and least angle regression (LARS) are all based on ℓ1 minimization.
+Other methods exploit other types of prior knowledge to improve the recovery
+performance. NLR-CS [17] proposes a non-local low-rank regularization to ex-
+ploit the group sparsity of similar patches. TVAL3 [26] and EdgeCS [36] use
+a total variation (TV) regularizer to reconstruct sharper images by preserving
+edges or boundaries more accurately. D-AMP [27] extends approximate mes-
+sage passing (AMP) to employ denoising algorithms for CS recovery. In general,
+model-based recovery methods suﬀer from limited reconstruction quality, espe-
+cially at high CRs. Because images, though compressible, are not ideally sparse in
+any commonly used transform domains [27]. Additional knowledge of the image
+structure is required to further improve the reconstruction quality. Furthermore,
+when the available number of CS measurements is lower than the theoretical
+lower bound, the model-based methods would simply fail the reconstruction.
+2.2
+Data-driven Reconstruction Methods
+Instead of specifying prior knowledge explicitly, data-driven methods have been
+explored to learn the signal characteristics implicitly. Kuldeep et al. and Ali et
+al. propose “ReconNet” [23] and “DeepInverse” [29], respectively. Both work
+aims to reconstruct image blocks from CS measurements via convolutional neu-
+ral networks (CNNs). Experimental results prove that both models are highly
+robust to noise and able to recover visually better images than the model-based
+approaches. However, the major drawback of these methods is the exclusive
+use of the ℓ2 reconstruction loss for training. As the ℓ2 loss cannot reliably
+generate shape images, additional loss metrics must be introduced to further
+improve the reconstruction quality. In addition, the direct mapping from the
+low-dimensional measurement domain to the high-dimensional image domain
+is highly under-determined. The under-determined mapping problem becomes
+even more notorious as CR increases since the dimension gap between the two
+domains is enlarged accordingly.
+
+================================================================================
+PAGE 4
+================================================================================
+
+4
+K. XU et al.
+2.3
+Hybrid Reconstruction Methods
+Hybrid methods aim to incorporate the beneﬁts of both model-based and data-
+driven methods. Such methods ﬁrst utilize expert knowledge to set up a re-
+covery algorithm and then learn additional knowledge from training data while
+preserving the model interpretability and performance bounds. Inspired by the
+denoising-based approximate message passing (D-AMP) algorithm, Chris etal.
+propose a learned D-AMP (LDAMP) network for image CS reconstruction. The
+iterative D-AMP algorithm is unrolled and combined with a denoising convo-
+lutional neural network (DnCNN) that serves as the denoiser in each iteration.
+The major drawback of this method is its sophisticated and iterative structure
+prohibiting parallel training and eﬃcient hardware acceleration.
+Inspired by the success of generative adversarial network (GAN) for image
+generation, Bora et al. propose to use a pre-trained DCGAN [32] for CS recon-
+struction (CSGM) [6]. This approach ﬁnds a latent vector ˆz that minimizes the
+objective ∥AG(z) −y∥2, where G, A and z is the generator, sensing matrix and
+CS measurements, respectively. The optimal reconstruction result is represented
+as G(ˆz). Diﬀerently, the propose LAPRAN directly synthesize an image from CS
+measurements, which alleviates the exploration of an additional latent space. Al-
+though both approaches are GAN-based, they represent two fundamentally dif-
+ferent CS reconstruction schemes. CSGM is a sparse synthesize model [7,8] that
+approximates an unknown signal as x = G(z), where the sparse coeﬃcient (z) is
+measured concurrently. While LAPRAN is a cosparse analysis model [30,9] that
+directly synthesize an unknown signal x from the corresponding CS measure-
+ments y according to x = G(y). Hence we call the proposed model reconstructive
+adversarial network (RAN) instead of GAN. RAN elegantly approximates the
+nature image distribution from CS measurement samples, bringing the detour in
+the synthesize model unnecessary. LAPRAN ﬁnishes reconstruction in a single
+feedforward propagation. While multiple network propagations are executed to
+obtain the optimal sparse coeﬃcient ˆz in CSGM. Therefore, LAPRAN has a
+lower computational complexity and faster reconstruction speed.
+3
+Methodology
+The overall structure of the proposed CS system is shown in Figure 1. It is com-
+posed of two functional units, a multi-rate random encoder for sampling and a
+LAPRAN for reconstruction. The multi-rate random encoder generates multiple
+CS measurements with diﬀerent CRs from a single image. LAPRAN takes the
+CS measurements as inputs and progressively reconstructs the original image
+in multiple hierarchies with incremental resolutions and recovery quality. In the
+ﬁrst stage, RAN1 reconstructs a low-resolution thumbnail of the original image
+(8 × 8). The following RANs at each stage fuses the low-resolution input gen-
+erated by the previous stage with CS measurements to produce a reconstructed
+image upsampled by a factor of 2. Therefore, the resolution of the reconstructed
+image is progressively improved throughout the cascaded RANs. The proposed
+LAPRAN architecture is highly scalable. One can concatenate more RANs (just
+
+================================================================================
+PAGE 5
+================================================================================
+
+LAPRAN: A Laplacian Pyramid Reconstructive Adversarial Network
+5
+φ2
+φ1
+Dec 1
+Dec 2
+Enc 2
+o1
+c2
+o2
+Multi-rate encoder
+Stage 1
+Stage 2
+RecGen 1
+RecGen 2
+Stage k
+RecDisc2
+RecDisc 1
+φk
+…
+ 
+y2
+yk
+y1
+RecGen k
+RecDisc k
+L1
+L2
+Lk
+…
+ 
+RAN 1
+RAN 2
+RAN k
+y1
+y2
+yk
+Fig. 1: Overall structure of the proposed LAPRAN. The CS measurement
+of a high-dimensional image is performed by a multi-rate random encoder. The
+LAPRAN takes CS measurements as inputs and progressively reconstructs an
+original image in multiple hierarchies with incremental resolutions and recov-
+ery qualities. At each pyramid level, RAN generates an image residual, which is
+subsequently combined with an upscaled output from the previous level to form
+a higher-resolution output of the current level (upsampling and upscaling re-
+spectively refers to increasing the image resolution with and without new details
+added). The detailed structure of RAN is shown in Figure 3.
+like “LEGO” blocks) to gradually increase the resolution of the reconstructed
+image. Each building block of LAPRAN is detailed below. Further details about
+the LAPRAN architecture are provided in the supplementary materials.
+3.1
+Multi-rate CS Encoder
+We propose a multi-rate random encoder for CS sampling. Given an input image,
+the encoder generates multiple CS measurements {y1, · · · , yt} simultaneously,
+each has a diﬀerent dimension. The generated measurements are fed into each
+stage of the RANs as input, i.e., {y1, · · · , yk} is forward to {RAN1, ..., RANk},
+respectively. According to the rate-distortion theory [13], the minimum bit-rate
+is positively related to the reconstruction quality, which indicates that the i-th
+RAN requires more information than all the previous RANs in order to improve
+the image resolution by adding ﬁner details incrementally. The quantitative anal-
+ysis of the number of measurements required for each RAN is as follows. Let A
+be an m×n sensing matrix that satisﬁes the restricted isometry property (RIP)
+of order 2k, and the isometry constant is δ2k ∈(0, 1
+2]. According to the CS
+theory [12], the lower bound of the number of CS measurements required for
+satisfying RIP is deﬁned as: m ≥Ck log( n
+k ), where C = 1
+2 log(
+√
+24 + 1) ≈0.28.
+In the CS image reconstruction problem, let the number of input measurements
+required by two adjacent RANs for accurately reconstructing a N × N image
+and a 2N × 2N image is m1 and m2, respectively, we deﬁne the measurement
+increment ratio as β = m2
+m1. If we assume the sparsity ratio ( k
+n) of the two images
+remains constant across the two adjacent RANs, then β can be calculated as:
+β = 4k × log[(2N × 2N)/4k]
+k × log[(N × N)/k]
+= 4.
+(1)
+
+================================================================================
+PAGE 6
+================================================================================
+
+6
+K. XU et al.
+y2
+y1
+y3
+y4
+m
+2m
+4m
+8m
+N
+Sensing matrix 
+CS measurements
+Φ1
+Φ2
+Φ3
+Φ4
+Fig. 2: Illustration of a sensing matrix for multi-rate CS. The four sens-
+ing matrices Φ1 ∈Rm×N, Φ2 ∈R2m×N, Φ3 ∈R4m×N, Φ4 ∈R8m×N are
+used to generate the four CS measurements {y1, y2, y3, y4} ∈R{m,2m,4m,8m}.
+y1, y2, y3, y4 is fed into RNN1 to RNN4 as the information source, respectively.
+Equation (1) indicates that the number of CS measurements (as well as CR)
+required for a former RAN should be at least 1/4 of a latter one in order to
+guarantee a satisfactory reconstruction performance. One should note that β = 4
+is the upper bound, lower β values can be used to oﬀer better reconstruction
+performance at the cost of collecting more CS measurements in early stages. In
+this work, we adopt β = 2 to set a gradually increasing CR at diﬀerent stages
+instead of using a uniﬁed CR. Since the dimension of a measurement vector
+equals to the number of rows in a sensing matrix, the k sensing matrices in
+Figure 1 have the following dimensions: Φ1 ∈Rm×N, Φ2 ∈R⌊βm⌋×N, · · · , Φk ∈
+R⌊βk−1m⌋×N. An example of the sensing matrix used for the multi-rate encoding
+of a 4-stage LAPRAN is illustrated in Figure 2. The generated measurements
+y1 ∈Rm, y2 ∈R2m, y3 ∈R4m, y4 ∈R8m is used as the input to RAN1, RAN2,
+RAN3 and RAN4, respectively. With respect to a k-stage LAPRAN, we only
+need to generate yt for training. Since yi is always a subset of yi+1, we can feed
+the ﬁrst ⌊βi−1m⌋elements of yt to the i-th stage in a backward fashion.
+The proposed LAPRAN enables CS reconstruction with a ﬂexible resolution,
+which is not feasible with existing methods. When the number of CS measure-
+ments fail to meet the required threshold, the existing methods will fail to re-
+construct with no room for maneuver. Alternatively, the proposed method can
+still reconstruct lower-resolution previews of the image with less detail in the
+case that the CS measurements are insuﬃcient. The output of each RAN con-
+stitutes an image pyramid, providing the user with great ﬂexibility in choosing
+the desired resolution of reconstructed images.
+3.2
+RAN for CS Image Reconstruction
+We propose a RAN at each pyramid level to generate the reconstructed im-
+age with a ﬁxed resolution. A RAN is composed of a reconstructive generator
+
+================================================================================
+PAGE 7
+================================================================================
+
+LAPRAN: A Laplacian Pyramid Reconstructive Adversarial Network
+7
+Feature extraction Feature fusion
+Residual generation
+8
+8
+64
+4
+4
+64
+8
+8
+3
+16
+16
+64
+16
+16
+3
+i2
+u2
+o2
+16
+16
+3
+deconv1
+fc1
+fc2
+resblk1~3
+conv4
+r2
+conv3
+conv1
+conv2
+deconv2
+c1
+C2
+y2
+16
+16
+64
+Fig. 3: The structure of RecGen2. A low-resolution input image i2 is trans-
+formed into a high-frequency image residual r2 by an encoder-decoder network.
+A high-resolution output image is generated by adding the image residual to
+the upscaled input image. The dimension of each feature map is denoted in the
+ﬁgure. An example output of each convolutional layer is also shown.
+denoted as“RecGen”, and a discriminator denoted as “RecDisc.” RecDisc fol-
+lows the structure of DCGAN [32], and the structure of RecGen is specially
+customized for reconstruction. Taking RecGen2 in the 2nd RNN stage as an
+example (see Figure 3), {i2, r2, u2, o2} is the contextual input from the previ-
+ous stage, image residual, upscaled input, and output image, respectively. y2
+is the input measurements generated by the multi-rate CS encoder. RecGen2
+is composed of two branches: 1) the upper branch that generates an upscaled
+input image u2 via a deconvolutional neural network (deconv1); and 2) the lower
+branch that generates an image residual r2 to compensate for the artifacts in-
+troduced by the upper branch. Note that u2 is upscaled from a lower-resolution
+image, thus u2 lacks high-frequency components (see Figure 3) and only pro-
+vides a coarse approximation to the higher-resolution ground-truth image. It is
+the addition of the high-frequency residual r2 that recovers the entire frequency
+range of the image thus substantially improves the reconstruction quality [14].
+The input i2 is treated as a low-resolution context for generating the residual
+image r2. We propose to ﬁrst use an encoder to extract a contextual latent vector
+c1 to represent the low-resolution context i2. The encoder is composed of two
+convolutional layers and a fully-connected layer. To guarantee an equal contri-
+bution to the feature after fusion, the contextual latent vector c1 has the same
+dimension as the CS measurement y2. It should be noted that by increasing the
+dimension of c1, one can expect more image patterns coming from the contextual
+input appear in the ﬁnal reconstruction, and vice versa. c1 is fused with the CS
+measurement y2 through concatenation (referred to as “early fusion” in [34]) in
+a feature space. The fully-connected layer is used to transform the fused vector
+back to a feature map that has the same dimension as the contextual input i2.
+
+================================================================================
+PAGE 8
+================================================================================
+
+8
+K. XU et al.
+A common practice of upscaling is to use an unpooling layer [41] or interpola-
+tion layer (bilinear, bicubic, or nearest neighbor). However, these methods are
+either non-invertible or non-trainable. Instead, we apply a deconvolutional layer
+deconv1 [40] to learn the upsampling of the fused feature map. We set up three
+residual blocks (resblk1∼3) [19] to process the upsampled feature map to gen-
+erate the image residual r2, which is later combined with u2 generated by the
+upper branch (deconv2) to form the ﬁnal output image.
+Learning from context. Instead of reconstructing the original image from CS
+measurements directly, we propose to exploit the low-resolution context (i2 in
+Figure 3) to condition for reconstruction. The proposed conditional reconstruc-
+tion scheme is fundamentally diﬀerent from the conventional methods that solely
+rely on CS measurements. The reason is as follows.
+Learning the inverse reconstructive mapping is a highly under-determined
+problem, hence notoriously tricky to solve. We need to accurately predict each
+pixel value in such an exceptionally high-dimensional space. All the existing data-
+driven methods directly search in such a vast space and try to establish a direct
+mapping from the low-dimensional CS measurements to the high-dimensional
+ground-truth. The intricacy of the problem and the lack of additional constraints
+make the search process ineﬃcient and untrustworthy. Diﬀerently, we delegate
+the low-resolution context to conﬁne the sub-search space, i.e., the candidates
+that are far from the context in the search space will be obviated. Besides, the
+CS measurements supplement the necessary information needed for recovering
+the entire frequency spectrum of the image. The fusion of the context and CS
+measurements hence improve both convergence speed and recovery accuracy.
+Residual learning. In LAPRAN, the RecGen of each RAN is similar to a
+segment of the ResNet in [19]. All the convolutional layers are followed by a spa-
+tial batch normalization (BN) layer [21] and a ReLU except for the output layer.
+The output layer uses a Tanh activation function to ensure the output image has
+pixel values in the range of [0, 255]. The use of BN and normalized weight ini-
+tialization [25] alleviates the problem of vanishing or exploding gradients hence
+improve both convergence accuracy and speed.
+3.3
+Cascaded RANs for Flexible CS Reconstruction
+The existing DNN-based methods all have rigid structures allowing for recon-
+struction with a ﬁxed CR and at a non-adaptive resolution only. A new model
+must be retrained from scratch when a diﬀerent CR is used in the encoding pro-
+cess. Inspired by the self-similarity based super resolution (SR) method [18,10],
+we propose a ﬂexible CS reconstruction approach realized by dynamically cas-
+cading multiple RANs (see Figure 1) at runtime. Upon training, each RAN
+corresponds to a speciﬁc resolution of the reconstructed image as well as an
+upper bound of the CR needed for accurate reconstruction. The thresholds of
+CR at diﬀerent stages should be determined from experiments given a target
+
+================================================================================
+PAGE 9
+================================================================================
+
+LAPRAN: A Laplacian Pyramid Reconstructive Adversarial Network
+9
+Epochs
+0
+5
+10
+15
+MSE
+0
+0.02
+0.04
+0.06
+Epochs
+0
+5
+10
+15
+MSE
+0
+0.02
+0.04
+0.06
+Epochs
+0
+5
+10
+15
+MSE
+0
+0.02
+0.04
+0.06
+Epochs
+0
+5
+10
+15
+MSE
+0
+0.02
+0.04
+0.06
+w/ fusion
+w/o fusion
+w/o fusion
+w/ fusion
+w/o fusion
+w/ fusion
+w/o fusion
+w/ fusion
+(a) stage 1
+(b) stage 2
+(c) stage 3
+(d) stage 4
+Fig. 4: Convergence analysis. We compare the MSE test error using the CI-
+FAR10 dataset at the CR of 10. The results without measurement fusion can
+be regarded as the performance of an SR approach. The MSE loss of the SR
+approach cannot be eﬀectively reduced after stage 1 because of the lack of new
+information.
+accuracy metric. At runtime, depending on the CR of inputs, only the RANs
+with a higher CR threshold will be enabled for reconstruction. As a result, the
+proposed LAPRAN can perform high-ﬁdelity CS reconstruction with a ﬂexible
+resolution that is adaptive to a wide range of CRs. This merit is particularly
+signiﬁcant to the CS application scenarios, where the CR must be adaptive to
+the dynamic requirements of storage space or communication bandwidth. When
+the CR is compromised in such an application scenario, all the existing methods
+will fail the reconstruction, while the proposed LAPRAN can still reconstruct
+an accurate preview of the image at a reduced resolution.
+Another advantage of the proposed LAPRAN is that its hierarchical structure
+reduces the diﬃculty of training. CS reconstruction is a highly under-determined
+problem that has a humongous space for searching. Therefore, it is very challeng-
+ing for a single network to approximate the inverse mapping accurately. Adopting
+a divide-and-conquer strategy, we propose to divide a highly under-determined
+problem into a series of lightly under-determined problems and conquer them
+in multiple hierarchies. As the dimensionality gap between the input and out-
+put in each sub-problem is signiﬁcantly reduced, the diﬃculty for learning each
+mapping is much reduced compared to the original problem. Besides, since the
+hierarchical structure leverage a series of upsampling operations, error accumula-
+tion occurs at each stage. To alleviate such a problem, we deﬁne a loss function
+and perform back-propagation per stage independently. The training error is
+
+================================================================================
+PAGE 10
+================================================================================
+
+10
+K. XU et al.
+eﬀectively reduced after each stage compared to the case that a single back-
+propagation is performed at the ﬁnal output. The injected CS measurements
+at each pyramid level are the key for CS reconstruction, which distinguishes
+the proposed approach from image SR methods. The SR models [15,16,22,24]
+are responsible for inferring the high-frequency components non-existed in the
+input. From the frequency perspective, SR models should be adequately non-
+linear to compensate for the frequency gap, which inevitably results in compli-
+cated structures. Diﬀerently, the proposed approach incorporates new informa-
+tion provided by CS measurements into the reconstruction at each stage. The
+CS measurements supplement necessary information needed for recovering the
+entire frequency spectrum of an image, which is a powerful information source
+for learning visual representations. Consequently, both the resolution and the
+quality of the reconstructed images increase across diﬀerent stages in the pro-
+posed approach. To illustrate this point, we compare LAPRAN with a variant
+that has no fusion mechanism implemented at each stage (an SR counterpart).
+The comparison results are shown in Figure 4. It is obvious that the reconstruc-
+tion accuracy of the proposed LAPRAN is consistently improved stage by stage,
+while the SR counterpart suﬀers from limited performance improvement.
+3.4
+Reconstruction Loss
+We use a pixel-wise ℓ2 reconstruction loss and an adversarial loss for training.
+The ℓ2 loss ﬁnds an overall structure of a reconstructed image. The adversarial
+loss picks up a particular mode from the image distribution and generates a more
+authentic output [31]. The overall loss function is deﬁned as follows:
+z ∼Enc(z|xl),
+xh = G(y|z),
+Ladv(G, D) = Exh[log D(xh|z)] + Ey[log(1 −D(G(y|z)))],
+Leuc = Exh[∥xh −xG∥2],
+Ltotal = λadvLadv + λeucLeuc,
+(2)
+where xl, xh and xG, y is the low-resolution input image, the high-resolution
+output image, the ground-truth image, and the CS measurement, respectively.
+The encoder function (Enc) maps a low-resolution input xl to a distribution over
+a contextual latent vector z.
+3.5
+Training
+The training of each RAN is performed individually and sequentially. We start
+by training the ﬁrst stage and the output is used as the input for the second
+stage. The training of all the subsequent stages is performed in such a sequential
+fashion. Motivated by the fact that the RANs in diﬀerent stages share a similar
+structure but with diﬀerent output dimensionality, we initialize the training of
+each stage with the pre-trained weights of the previous stage to take advantage
+of transfer learning. Such a training scheme is shown in experiments to be more
+
+================================================================================
+PAGE 11
+================================================================================
+
+LAPRAN: A Laplacian Pyramid Reconstructive Adversarial Network
+11
+Table 1: Summary of the major diﬀerences between the proposed and
+the reference methods.
+Name
+Model/Data-driven Iterative? Reconstruction
+Loss
+NLR-CS
+Model
+Yes
+Direct
+Group sparsity, low rank
+TVAL3
+Model
+Yes
+Direct
+ℓ2, TV
+D-AMP
+Model
+Yes
+Direct
+Denoising
+ReconNet
+Data
+No
+Direct
+ℓ2
+LDAMP
+Hybrid
+Yes
+Direct
+Denoising
+CSGM
+Data
+No
+Direct
+ℓ2, Adversarial
+LAPRAN
+Data
+No
+Progressive
+ℓ2, Adversarial
+stable and has faster convergence than those with static initialization (such as
+Gaussian or Xavier). Besides, the weight transfer between adjacent stages helps
+to tackle the notorious mode collapse problem in GAN since the pre-trained
+weights already cover the diversity existed in training images. It is recommended
+to leverage weight transfer to facilitate the training of the remaining RANs.
+4
+Experiments
+In this section, we evaluate the performance of the proposed method. We ﬁrst
+describe the datasets used for training and testing. Then, the parameters used
+for training are provided. Finally, we compare our method with state-of-the-art
+CS reconstruction methods.
+4.1
+Datasets and Training Setup
+We train and evaluate the proposed LAPRAN with three widely used bench-
+marking datasets. The ﬁrst two are MNIST and CIFAR10. The third dataset is
+made following the rule used in prior SR work [22,24,33], which uses 91 images
+from Yang et al. [39] and 200 images from the Berkeley Segmentation Dataset
+(BSD) [1]. The 291 images are augmented (rotation and ﬂip) and cut into 228, 688
+patches as the training data. Set5 [4] and Set14 [42] are pre-processed using the
+same method and used for testing.
+We implemented a 4-stage LAPRAN for CS image reconstruction. We resize
+each training image to 64 × 64 and train the LAPRAN with a batch size of 128
+for 100 epochs with early stopping. We use Adam solver with a learning rate of
+1×10−4. The training takes roughly two days on a single NVidia Titan X GPU.
+4.2
+Comparisons with State-of-the-art
+We compare the proposed LAPRAN with six state-of-the-art CS reconstruction
+methods: NLR-CS [17], TVAL3 [26], BM3D-AMP (D-AMP with BM3D denoiser
+
+================================================================================
+PAGE 12
+================================================================================
+
+12
+K. XU et al.
+[11]), ReconNet [23], CSGM [6], and learned D-AMP[28]. All methods are sum-
+marized in Table 1. Structural similarity (SSIM) and peak signal-to noise ratio
+(PSNR) are used as the performance metrics in the benchmarking.
+The quantitative comparison of reconstruction performance is shown in Ta-
+ble 2. The proposed LAPRAN achieves the best recovery quality on all the
+testing datasets and at all CRs. Especially, the performance degradation of the
+LAPRAN at large CRs ( ≥20) is well bounded. The main reasons are twofold.
+First, our approach adopts a progressive reconstruction strategy that greatly
+mitigates the diﬃculty of approximating the inverse mapping of CS. In contrast,
+CSGM tries to generate high-resolution images in a single step thus has a low
+reconstruction quality due to the diﬃculty in learning. Second, our approach
+utilizes a low-resolution image as input to guide the generation process at each
+stage, which helps to further reduce the search space of the under-determined
+problem by eliminating irrelevant candidates. The visual comparison of recon-
+structed images (at the CRs of 5 and 20) from Set 5 and Set 14 is shown in
+Figure 5a and 5b, respectively. It is illustrated that our method can accurately
+reconstruct high-frequency details, such as the parallel lines, contained in the
+ground-truth image. In contrast, the reference methods produce noticeable arti-
+facts and start to lose details at the CR of 20.
+4.3
+Reconstruction Speed
+We compare the runtime of each reconstruction method for reconstructing 64×64
+image patches to benchmark reconstruction speed. For the optimization-based
+methods, GPU acceleration is ineﬀective due to their iterative nature. Thus,
+we use an Intel Xeon E5-2695 CPU to run the codes provided by the respec-
+tive authors. For the DNN-based methods, we use a Nvidia GTX TitanX GPU
+to accelerate the reconstruction process. The average runtime for each method
+is shown in Table 3. The proposed LAPRAN takes about 6ms to reconstruct
+64 × 64 image patch, which is four orders of magnitude faster than NLR-CS and
+TVAL3, and two orders of magnitude faster than BM3D-AMP, LDAMP and
+CSGM. As illustrated in the section 2.3, both LDAMP and CSGM are hybrid
+methods that require to solve a convex CS recovery problem. In each itera-
+tion, the DNN is propagated to provide a solution for a sub-problem. Therefore,
+multiple propagations are performed to obtain a single reconstruction, which
+explains why both LDAMP and CSGM are two orders of magnitude slower than
+LAPRAN. In comparison with ReconNet, LAPRAN sacriﬁces minor reconstruc-
+tion speed for an apparent improvement in recovery quality (improves about
+3∼10dB PSNR). The proposed LAPRAN is still suﬃciently fast for performing
+real-time CS reconstruction.
+5
+Conclusions
+In this paper, we present a scalable LAPRAN for high-ﬁdelity, ﬂexible, and fast
+CS image reconstruction. The LAPRAN consists of multiple stages of RANs that
+
+================================================================================
+PAGE 13
+================================================================================
+
+LAPRAN: A Laplacian Pyramid Reconstructive Adversarial Network
+13
+Table 2: Quantitative evaluation of state-of-the-art CS reconstruction
+methods.
+Algorithm
+CR
+MNIST
+CIFAR10
+Set5
+Set14
+SSIM PSNR SSIM PSNR SSIM PSNR SSIM PSNR
+NLR-CS
+5
+0.408 24.85 0.868 37.91 0.803 30.42 0.794 29.42
+D-AMP
+0.983 37.78 0.968 41.35 0.852 33.74 0.813 31.17
+TVAL-3
+0.934 36.39 0.847 32.03 0.812 31.54 0.727 29.48
+ReconNet
+0.911 29.03 0.871 32.55 0.824 31.78 0.763 29.70
+CSGM
+0.748 28.94 0.788 30.34 0.619 27.31 0.575 26.18
+LDAMP
+0.797 31.93 0.971 41.54 0.866 32.26 0.781 30.07
+LAPRAN (ours)
+0.993 38.46 0.978 42.39 0.895 34.79 0.834 32.71
+NLR-CS
+10
+0.416 21.98 0.840 33.39 0.764 28.89 0.716 27.47
+D-AMP
+0.963 35.51 0.822 30.78 0.743 27.72 0.649 25.84
+TVAL-3
+0.715 27.18 0.746 29.21 0.702 28.29 0.615 26.65
+ReconNet
+0.868 28.98 0.843 29.78 0.779 29.53 0.704 27.45
+CSGM
+0.589 27.49 0.784 29.83 0.560 25.82 0.514 24.94
+LDAMP
+0.446 22.40 0.899 34.56 0.796 29.46 0.687 27.70
+LAPRAN (ours)
+0.990 38.38 0.943 38.13 0.849 32.53 0.775 30.45
+NLR-CS
+20
+0.497 21.79 0.820 31.27 0.729 26.73 0.621 24.88
+D-AMP
+0.806 28.56 0.402 16.86 0.413 16.72 0.329 15.12
+TVAL-3
+0.494 21.00 0.623 25.77 0.583 25.18 0.513 24.19
+ReconNet
+0.898 27.92 0.806 29.08 0.731 27.07 0.623 25.38
+CSGM
+0.512 27.54 0.751 30.50 0.526 25.04 0.484 24.42
+LDAMP
+0.346 17.01 0.756 28.66 0.689 27.00 0.591 24.48
+LAPRAN (ours)
+0.985 37.02 0.896 34.12 0.801 30.08 0.716 28.39
+NLR-CS
+30
+0.339 17.47 0.703 27.26 0.580 22.93 0.581 22.93
+D-AMP
+0.655 21.47 0.183 10.62 0.230 10.88 0.136
+9.31
+TVAL-3
+0.381 18.17 0.560 24.01 0.536 24.04 0.471 23.20
+ReconNet
+0.892 25.46 0.777 29.32 0.623 25.60 0.598 24.59
+CSGM
+0.661 27.47 0.730 27.73 0.524 24.92 0.464 23.97
+LDAMP
+0.290 15.03 0.632 25.57 0.572 24.75 0.510 22.74
+LAPRAN (ours)
+0.962 31.28 0.840 31.47 0.693 28.61 0.668 27.09
+Table 3: Runtime (seconds) for reconstructing a 64 × 64 image patch.
+Unlike the model-based methods, the runtime of LAPRAN is invariant to CR.
+LAPRAN is slightly slower than ReconNet because of its large model capacity.
+CSGM and LDAMP are relatively slow due to their iterative nature.
+Name
+Device
+CR=5
+CR=10
+CR=20
+CR=30
+NLR-CS
+CPU
+1.869e1
+1.867e1
+1.833e1
+1.822e1
+TVAL3
+CPU
+1.858e1
+1.839e1
+1.801e1
+1.792e1
+BM3D-AMP
+CPU
+4.880e-1
+4.213e-1
+3.018e-1
+2.409e-1
+ReconNet
+GPU
+2.005e-3
+1.703e-3
+1.524e-3
+1.661e-3
+CSGM
+GPU
+1.448e-1
+1.125e-1
+9.089e-2
+8.592e-2
+LDAMP
+GPU
+3.556e-1
+2.600e-1
+1.998e-1
+1.784e-1
+LAPRAN
+GPU
+6.241e-3
+6.384e-3
+6.417e-3
+6.008e-3
+
+================================================================================
+PAGE 14
+================================================================================
+
+14
+K. XU et al.
+Ground-truth
+LAPRAN
+(0.889, 31.79)
+(0.880, 33.19)
+CSGM
+(0.580,24.91 )
+(0.634, 23.52)
+NLR-CS
+(0.661, 24.23)
+(0.778, 25.48)
+TVAL-3
+(0.803, 27.86)
+(0.720, 27.52)
+ReconNet
+(0.852, 30.79)
+(0.859, 31.18)
+LDAMP
+(0.889, 27.84)
+(0.790, 32.91)
+(0.882, 30.33)
+BM3D-AMP
+(0.817,31.70 )
+(SSIM, PSNR)
+(SSIM, PSNR)
+(a) CS reconstruction results at the CR of 5.
+NLR-CS
+TVAL-3
+(0.621, 21.58)
+(0.472, 19.13)
+(0.0.58, 23.19)
+(0.436, 21.07)
+(0.256, 14.23)
+BM3D-AMP
+(0.295, 13.51)
+ReconNet
+(0.565, 20.06)
+(0.541, 22.47)
+LDAMP
+(0.636, 21.38)
+(0.530, 24.39)
+CSGM
+(0.493, 20.41)
+(0.441, 22.69)
+LAPRAN
+(0.708, 25.18)
+(0.654, 26.78)
+Ground-truth
+(SSIM, PSNR)
+(SSIM, PSNR)
+(b) CS reconstruction results at the CR of 20.
+Fig. 5: Visual comparison of butterﬂy (Set 5) and zebra (Set14) at the
+CR of 5 and 20, respectively. LAPRAN preserves ﬁner details.
+progressively reconstruct an image in multiple hierarchies. At each pyramid level,
+CS measurements are fused with a low-dimensional contextual latent vector to
+generate a high-frequency image residual, which is subsequently upsampled via a
+transposed CNN. The generated image residual is then added to a low-frequency
+image upscaled from the output of the previous level to form the ﬁnal output
+of the current level with both higher resolution and reconstruction quality. The
+hierarchical nature of the LAPRAN is the key to enabling high-ﬁdelity CS recon-
+struction with a ﬂexible resolution that can be adaptive to a wide range of CRs.
+Each RAN in the LAPRAN can be trained independently with weight transfer
+to achieve faster convergence and improved accuracy. Leveraging the contextual
+input at each stage and the divide-and-conquer strategy in training are the keys
+to achieving excellent reconstruction performance.
+
+================================================================================
+PAGE 15
+================================================================================
+
+LAPRAN: A Laplacian Pyramid Reconstructive Adversarial Network
+15
+6
+Acknowledgement
+This work is supported by NSF grant IIS/CPS-1652038 and Google Faculty
+Research Award.
+References
+1. Arbelaez, P., Maire, M., Fowlkes, C., Malik, J.: Contour detection and hierarchical
+image segmentation. TPAMI 33(5), 898–916 (2011)
+2. Becker, S., Bobin, J., Cands, E.J.: Nesta: A fast and accurate ﬁrst-order method for
+sparse recovery. SIAM Journal on Imaging Sciences 4(1), 1–39 (2011)
+3. Becker, S.R., Cand`es, E.J., Grant, M.C.: Templates for convex cone problems with
+applications to sparse signal recovery. Mathematical Programming Computation
+3(3), 165–218 (2011)
+4. Bevilacqua, M., Roumy, A., Guillemot, C., Alberi-Morel, M.L.: Low-complexity
+single-image super-resolution based on nonnegative neighbor embedding. In: BMVC,
+pp. 135.1–135.10 (2012)
+5. Blumensath, T., Davies, M.E.: Iterative hard thresholding for compressed sensing.
+Applied and Computational Harmonic Analysis 27(3), 265 – 274 (2009)
+6. Bora, A., Jalal, A., Price, E., Dimakis, A.G.: Compressed sensing using generative
+models. In: ICML, pp. 537–546 (2017)
+7. Candes, E., Romberg, J., Tao, T.: Stable Signal Recovery from Incomplete and In-
+accurate Measurements. Communications on Pure and Applied Mathematics 59(8),
+1207–1223 (2006)
+8. Cand`es, E.J., Romberg, J., Tao, T.: Robust uncertainty principles: exact signal
+reconstruction from highly incomplete frequency information. TIT 52(2), 489–509
+(2006)
+9. Cands, E.J., Eldar, Y.C., Needell, D., Randall, P.: Compressed sensing with coherent
+and redundant dictionaries. Applied and Computational Harmonic Analysis 31(1),
+59 – 73 (2011)
+10. Cui, Z., Chang, H., Shan, S., Zhong, B., Chen, X.: Deep network cascade
+for image super-resolution. In: Fleet, D., Pajdla, T., Schiele, B., Tuytelaars, T.
+(eds.) ECCV 2014. LNCS, vol. 8693, pp. 49–64. Springer, Heidelberg (2014).
+https://doi.org/10.1007/978-3-319-10602-1 4
+11. Dabov, K., Foi, A., Katkovnik, V., Egiazarian, K.: Image denoising by sparse 3-d
+transform-domain collaborative ﬁltering. TIP 16(8), 2080–2095 (2007)
+12. Davenport, M.A.: Random observations on random observations: Sparse signal
+acquisition and processing. Ph.D. thesis, Rice University (2010)
+13. Davisson, L.: Rate distortion theory: A mathematical basis for data compression.
+TCOM 20(6), 1202–1202 (1972)
+14. Denton, E.L., Chintala, S., szlam, a., Fergus, R.: Deep generative image models
+using a laplacian pyramid of adversarial networks. In: NIPS, pp. 1486–1494 (2015)
+15. Dong, C., Loy, C.C., He, K., Tang, X.: Image super-resolution using deep convo-
+lutional networks. TPAMI 38(2), 295–307 (2016)
+16. Dong, C., Loy, C.C., He, K., Tang, X.: Learning a deep convolutional network
+for image super-resolution. In: Fleet, D., Pajdla, T., Schiele, B., Tuytelaars, T.
+(eds.) ECCV 2014. LNCS, vol. 8692, pp. 184–199. Springer, Heidelberg (2014).
+https://doi.org/10.1007/978-3-319-10593-2 13
+
+================================================================================
+PAGE 16
+================================================================================
+
+16
+K. XU et al.
+17. Dong, W., Shi, G., Li, X., Ma, Y., Huang, F.: Compressive sensing via nonlocal
+low-rank regularization. TIP 23(8), 3618–3632 (2014)
+18. Glasner, D., Bagon, S., Irani, M.: Super-resolution from a single image. In: ICCV,
+pp. 349–356 (2009)
+19. He, K., Zhang, X., Ren, S., Sun, J.: Deep residual learning for image recognition.
+In: CVPR, pp. 770–778 (2016)
+20. Huggins, P.S., Zucker, S.W.: Greedy basis pursuit. TSP 55(7), 3760–3772 (2007)
+21. Ioﬀe, S., Szegedy, C.: Batch normalization: Accelerating deep network training by
+reducing internal covariate shift. In: ICML, pp. 448–456 (2015)
+22. Kim, J., Lee, J.K., Lee, K.M.: Accurate image super-resolution using very deep
+convolutional networks. In: CVPR, pp. 1646–1654 (2016)
+23. Kulkarni, K., Lohit, S., Turaga, P., Kerviche, R., Ashok, A.: Reconnet: Non-
+iterative reconstruction of images from compressively sensed measurements. In:
+CVPR, pp. 449–458 (2016)
+24. Lai, W.S., Huang, J.B., Ahuja, N., Yang, M.H.: Deep laplacian pyramid networks
+for fast and accurate super-resolution. In: CVPR, pp. 5835–5843 (2017)
+25. LeCun, Y., Bottou, L., Orr, G.B., M¨uller, K.R.: Eﬃcient backprop. In: Montavon
+G., Orr G.B., Mller KR. (eds.) Neural Networks: Tricks of the Trade. LNCS, vol
+7700, pp. 9–48. Springer, Berlin, Heidelberg (2012). https://doi.org/10.1007/978-3-
+642-35289-8 3
+26. Li, C., Yin, W., , Zhang, Y.: An eﬃcient augmented Lagrangian method with
+applications to total variation minimization. Computational Optimization and Ap-
+plications 56(3), 507–530 (2013)
+27. Metzler, C.A., Maleki, A., Baraniuk, R.G.: From denoising to compressed sensing.
+TIT 62(9), 5117–5144 (2016)
+28. Metzler, C., Mousavi, A., Baraniuk, R.: Learned d-amp: Principled neural network
+based compressive image recovery. In: NIPS, pp. 1772–1783 (2017)
+29. Mousavi, A., Baraniuk, R.G.: Learning to invert: Signal recovery via deep convo-
+lutional networks. In: ICASSP, pp. 2272–2276 (2017)
+30. Nam, S., Davies, M., Elad, M., Gribonval, R.: The cosparse analysis model and
+algorithms. Applied and Computational Harmonic Analysis 34(1), 30–56 (2013)
+31. Pathak, D., Kr¨ahenb¨uhl, P., Donahue, J., Darrell, T., Efros, A.: Context encoders:
+Feature learning by inpainting. In:CVPR, pp. 2536–2544 (2016)
+32. Radford, A., Metz, L., Chintala, S.: Unsupervised representation learning with
+deep convolutional generative adversarial networks. In: ICLR (2015)
+33. Schulter, S., Leistner, C., Bischof, H.: Fast and accurate image upscaling with
+super-resolution forests. In: CVPR, pp. 3791–3799 (2015)
+34. Snoek, C.G.M., Worring, M., Smeulders, A.W.M.: Early versus late fusion in se-
+mantic video analysis. In: MM. pp. 399–402 (2005)
+35. Tropp, J.A., Gilbert, A.C.: Signal recovery from random measurements via orthog-
+onal matching pursuit. TIT 53(12), 4655–4666 (2007)
+36. Weihong Guo, W.Y.: Edgecs: edge guided compressive sensing reconstruction.
+SPIE 7744, 7744–7744 (2010)
+37. Xu, K., Li, Y., Ren, F.: An energy-eﬃcient compressive sensing framework in-
+corporating online dictionary learning for long-term wireless health monitoring. In:
+ICASSP, pp. 804–808 (2016)
+38. Xu, K., Li, Y., Ren, F.: A data-driven compressive sensing framework tailored for
+energy-eﬃcient wearable sensing. In: ICASSP, pp. 861–865 (2017)
+39. Yang, J., Wright, J., Huang, T.S., Ma, Y.: Image super-resolution via sparse rep-
+resentation. TIP 19(11), 2861–2873 (2010)
+
+================================================================================
+PAGE 17
+================================================================================
+
+LAPRAN: A Laplacian Pyramid Reconstructive Adversarial Network
+17
+40. Zeiler, M.D., Taylor, G.W., Fergus, R.: Adaptive deconvolutional networks for mid
+and high level feature learning. In: ICCV, pp. 1550–5499 (2011)
+41. Zeiler, M.D., Fergus, R.: Visualizing and understanding convolutional networks. In:
+Fleet D., Pajdla T., Schiele B., Tuytelaars T. (eds.) ECCV 2014, LNCS, vol 8689,
+pp. 818–833. Springer, Cham (2014). https://doi.org/10.1007/978-3-319-10590-1 53
+42. Zeyde, R., Elad, M., Protter, M.: On single image scale-up using sparse-
+representations. In: Curves and Surfaces, pp. 711–730 (2012)

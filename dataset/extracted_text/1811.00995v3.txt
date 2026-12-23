@@ -1,0 +1,1642 @@
+PAPER ID: 1811.00995v3
+NUMBER OF PAGES: 18
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Invertible Residual Networks
+Jens Behrmann * 1 2 Will Grathwohl * 2 Ricky T. Q. Chen 2 David Duvenaud 2 J¨orn-Henrik Jacobsen * 2
+Abstract
+We show that standard ResNet architectures can
+be made invertible, allowing the same model to
+be used for classiﬁcation, density estimation, and
+generation. Typically, enforcing invertibility re-
+quires partitioning dimensions or restricting net-
+work architectures. In contrast, our approach only
+requires adding a simple normalization step dur-
+ing training, already available in standard frame-
+works. Invertible ResNets deﬁne a generative
+model which can be trained by maximum like-
+lihood on unlabeled data.
+To compute likeli-
+hoods, we introduce a tractable approximation to
+the Jacobian log-determinant of a residual block.
+Our empirical evaluation shows that invertible
+ResNets perform competitively with both state-
+of-the-art image classiﬁers and ﬂow-based gener-
+ative models, something that has not been previ-
+ously achieved with a single architecture.
+1. Introduction
+One of the main appeals of neural network-based models is
+that a single model architecture can often be used to solve
+a variety of related tasks. However, many recent advances
+are based on special-purpose solutions tailored to particu-
+lar domains. State-of-the-art architectures in unsupervised
+learning, for instance, are becoming increasingly domain-
+speciﬁc (Van Den Oord et al., 2016b; Kingma & Dhariwal,
+2018; Parmar et al., 2018; Karras et al., 2018; Van Den Oord
+et al., 2016a). On the other hand, one of the most success-
+ful feed-forward architectures for discriminative learning
+are deep residual networks (He et al., 2016; Zagoruyko &
+Komodakis, 2016), which differ considerably from their
+generative counterparts. This divide makes it complicated
+to choose or design a suitable architecture for a given task.
+It also makes it hard for discriminative tasks to beneﬁt from
+*Equal contribution 1University of Bremen, Center for Indus-
+trial Mathematics 2Vector Institute and University of Toronto. Cor-
+respondence to: Jens Behrmann <jensb@uni-bremen.de>, J¨orn-
+Henrik Jacobsen <j.jacobsen@vectorinstitute.ai>.
+Proceedings of the 36 th International Conference on Machine
+Learning, Long Beach, California, PMLR 97, 2019. Copyright
+2019 by the author(s).
+Output
+Standard ResNet
+Output
+Invertible ResNet
+Input
+Input
+Depth
+Figure 1. Dynamics of a standard residual network (left) and in-
+vertible residual network (right). Both networks map the interval
+[−2, 2] to: 1) noisy x3-function at half depth and 2) noisy iden-
+tity function at full depth. Invertible ResNets describe a bijective
+continuous dynamics while regular ResNets result in crossing
+and collapsing paths (circled in white) which correspond to non-
+bijective continuous dynamics. Due to collapsing paths, standard
+ResNets are not a valid density model.
+unsupervised learning. We bridge this gap with a new class
+of architectures that perform well in both domains.
+To achieve this, we focus on reversible networks which have
+been shown to produce competitive performance on discrim-
+inative (Gomez et al., 2017; Jacobsen et al., 2018) and gen-
+erative (Dinh et al., 2014; 2017; Kingma & Dhariwal, 2018)
+tasks independently, albeit in the same model paradigm.
+They typically rely on ﬁxed dimension splitting heuristics,
+but common splittings interleaved with non-volume con-
+serving elements are constraining and their choice has a
+signiﬁcant impact on performance (Kingma & Dhariwal,
+2018; Dinh et al., 2017). This makes building reversible
+networks a difﬁcult task. In this work we show that these
+exotic designs, necessary for competitive density estimation
+performance, can severely hurt discriminative performance.
+To overcome this problem, we leverage the viewpoint of
+ResNets as an Euler discretization of ODEs (Haber &
+Ruthotto, 2018; Ruthotto & Haber, 2018; Lu et al., 2017;
+Ciccone et al., 2018) and prove that invertible ResNets (i-
+ResNets) can be constructed by simply changing the nor-
+malization scheme of standard ResNets.
+arXiv:1811.00995v3  [cs.LG]  18 May 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+Invertible Residual Networks
+As an intuition, Figure 1 visualizes the differences in the
+dynamics learned by standard and invertible ResNets.
+This approach allows unconstrained architectures for each
+residual block, while only requiring a Lipschitz constant
+smaller than one for each block. We demonstrate that this
+restriction negligibly impacts performance when building
+image classiﬁers - they perform on par with their non-
+invertible counterparts on classifying MNIST, CIFAR10
+and CIFAR100 images.
+We then show how i-ResNets can be trained as maximum
+likelihood generative models on unlabeled data. To com-
+pute likelihoods, we introduce a tractable approximation
+to the Jacobian determinant of a residual block.
+Like
+FFJORD (Grathwohl et al., 2019), i-ResNet ﬂows have
+unconstrained (free-form) Jacobians, allowing them to learn
+more expressive transformations than the triangular map-
+pings used in other reversible models. Our empirical evalua-
+tion shows that i-ResNets perform competitively with both
+state-of-the-art image classiﬁers and ﬂow-based generative
+models, bringing general-purpose architectures one step
+closer to reality.1
+2. Enforcing Invertibility in ResNets
+There is a remarkable similarity between ResNet architec-
+tures and Euler’s method for ODE initial value problems:
+xt+1 ←xt + gθt(xt)
+xt+1 ←xt + hfθt(xt)
+where xt ∈Rd represent activations or states, t represents
+layer indices or time, h > 0 is a step size, and gθt is a
+residual block. This connection has attracted research at the
+intersection of deep learning and dynamical systems (Lu
+et al., 2017; Haber & Ruthotto, 2018; Ruthotto & Haber,
+2018; Chen et al., 2018). However, little attention has been
+paid to the dynamics backwards in time
+xt ←xt+1 −gθt(xt)
+xt ←xt+1 −hfθt(xt)
+which amounts to the implicit backward Euler discretization.
+In particular, solving the dynamics backwards in time would
+implement an inverse of the corresponding ResNet. The
+following theorem states that a simple condition sufﬁces to
+make the dynamics solvable and thus renders the ResNet
+invertible:
+Theorem 1 (Sufﬁcient condition for invertible ResNets).
+Let Fθ : Rd →Rd with Fθ = (F 1
+θ ◦. . . ◦F T
+θ ) denote a
+ResNet with blocks F t
+θ = I + gθt. Then, the ResNet Fθ is
+1Ofﬁcial
+code
+release:
+https://github.com/
+jhjacobsen/invertible-resnet
+Algorithm 1. Inverse of i-ResNet layer via ﬁxed-point iteration.
+Input: output from residual layer y, contractive residual
+block g, number of ﬁxed-point iterations n
+Init: x0 := y
+for i = 0, . . . , n do
+xi+1 := y −g(xi)
+end for
+invertible if
+Lip(gθt) < 1, for all t = 1, . . . , T,
+where Lip(gθt) is the Lipschitz-constant of gθt.
+Note that this condition is not necessary for invertibility.
+Other approaches (Dinh et al., 2014; 2017; Jacobsen et al.,
+2018; Chang et al., 2018; Kingma & Dhariwal, 2018) rely
+on partitioning dimensions or autoregressive structures to
+create analytical inverses.
+While enforcing Lip(g) < 1 makes the ResNet invertible,
+we have no analytic form of this inverse. However, we
+can obtain it through a simple ﬁxed-point iteration, see
+Algorithm 1. Note, that the starting value for the ﬁxed-point
+iteration can be any vector, because the ﬁxed-point is unique.
+However, using the output y = x+g(x) as the initialization
+x0 := y is a good starting point since y was obtained from
+x only via a bounded perturbation of the identity. From the
+Banach ﬁxed-point theorem we have
+∥x −xn∥2 ≤
+Lip(g)n
+1 −Lip(g)∥x1 −x0∥2.
+(1)
+Thus, the convergence rate is exponential in the number of
+iterations n and smaller Lipschitz constants will yield faster
+convergence.
+Additional to invertibility, a contractive residual block also
+renders the residual layer bi-Lipschitz.
+Lemma 2 (Lipschitz constants of Forward and Inverse). Let
+F(x) = x + g(x) with Lip(g) = L < 1 denote the residual
+layer. Then, it holds
+Lip(F) ≤1 + L
+and
+Lip(F −1) ≤
+1
+1 −L.
+Hence by design, invertible ResNets offer stability guar-
+antees for both their forward and inverse mapping. In the
+following section, we discuss approaches to enforce the
+Lipschitz condition.
+2.1. Satisfying the Lipschitz Constraint
+We implement residual blocks as a composition of contrac-
+tive nonlinearities φ (e.g. ReLU, ELU, tanh) and linear
+mappings.
+
+================================================================================
+PAGE 3
+================================================================================
+
+Invertible Residual Networks
+For example,
+in our convolutional networks g
+=
+W3φ(W2φ(W1)), where Wi are convolutional layers.
+Hence,
+Lip(g) < 1,
+if ∥Wi∥2 < 1,
+where ∥· ∥2 denotes the spectral norm. Note, that regular-
+izing the spectral norm of the Jacobian of g (Sokoli et al.,
+2017) only reduces it locally and does not guarantee the
+above condition. Thus, we will enforce ∥Wi∥2 < 1 for each
+layer.
+A power-iteration on the parameter matrix as in Miyato et al.
+(2018) approximates only a bound on ∥Wi∥2 instead of the
+true spectral norm, if the ﬁlter kernel is larger than 1 × 1,
+see Tsuzuku et al. (2018) for details on the bound. Hence,
+unlike Miyato et al. (2018), we directly estimate the spectral
+norm of Wi by performing power-iteration using Wi and
+W T
+i as proposed in Gouk et al. (2018). The power-iteration
+yields an under-estimate ˜σi ≤∥Wi∥2. Using this estimate,
+we normalize via
+˜Wi =
+(
+c Wi/˜σi,
+if c/˜σi < 1
+Wi,
+else
+,
+(2)
+where the hyper-parameter c < 1 is a scaling coefﬁcient.
+Since ˜σi is an under-estimate, ∥Wi∥2 ≤c is not guaran-
+teed. However, after training Sedghi et al. (2019) offer an
+approach to inspect ∥Wi∥2 exactly using the SVD on the
+Fourier transformed parameter matrix, which will allow us
+to show Lip(g) < 1 holds in all cases.
+3. Generative Modelling with i-ResNets
+We can deﬁne a simple generative model for data x ∈Rd
+by ﬁrst sampling z ∼pz(z) where z ∈Rd and then deﬁn-
+ing x = Φ(z) for some function Φ : Rd →Rd. If Φ is
+invertible and we deﬁne F = Φ−1, then we can compute
+the likelihood of any x under this model using the change
+of variables formula
+ln px(x) = ln pz(z) + ln | det JF (x)|,
+(3)
+where JF (x) is the Jacobian of F evaluated at x. Models
+of this form are known as Normalizing Flows (Rezende &
+Mohamed, 2015). They have recently become a popular
+model for high-dimensional data due to the introduction of
+powerful bijective function approximators whose Jacobian
+log-determinant can be efﬁcienty computed (Dinh et al.,
+2014; 2017; Kingma & Dhariwal, 2018; Chen et al., 2018)
+or approximated (Grathwohl et al., 2019).
+Since i-ResNets are guaranteed to be invertible we can use
+them to parameterize F in Equation (3). Samples from this
+model can be drawn by ﬁrst sampling z ∼p(z) and then
+computing x = F −1(z) with Algorithm 1. In Figure 2 we
+Data Samples
+Glow
+i-ResNet
+Figure 2. Visual comparison of i-ResNet ﬂow and Glow. Details
+of this experiment can be found in Appendix C.3.
+show an example of using an i-ResNet to deﬁne a genera-
+tive model on some two-dimensional datasets compared to
+Glow (Kingma & Dhariwal, 2018).
+3.1. Scaling to Higher Dimensions
+While the invertibility of i-ResNets allows us to use
+them to deﬁne a Normalizing Flow, we must compute
+ln | det JF (x)| to evaluate the data-density under the model.
+Computing this quantity has a time cost of O(d3) in gen-
+eral which makes na¨ıvely scaling to high-dimensional data
+impossible.
+To bypass this constraint we present a tractable approxima-
+tion to the log-determinant term in Equation (3), which will
+scale to high dimensions d. Previously, Ramesh & LeCun
+(2018) introduced the application of log-determinant estima-
+tion to non-invertible deep generative models without the
+speciﬁc structure of i-ResNets.
+First, we note that the Lipschitz constrained perturbations
+x + g(x) of the identity yield positive determinants, hence
+| det JF (x)| = det JF (x),
+see Lemma 6 in Appendix A. Combining this result with
+the matrix identity ln det(A) = tr(ln(A)) for non-singular
+A ∈Rd×d (see e.g. Withers & Nadarajah (2010)), we have
+ln | det JF (x)| = tr(ln JF ),
+where tr denotes the matrix trace and ln the matrix loga-
+rithm. Thus for z = F(x) = (I + g)(x), it is
+ln px(x) = ln pz(z) + tr
+ ln
+ I + Jg(x)
+
+.
+The trace of the matrix logarithm can be expressed as a
+
+================================================================================
+PAGE 4
+================================================================================
+
+Invertible Residual Networks
+power series (Hall, 2015)
+tr
+ ln
+ I + Jg(x)
+
+=
+∞
+X
+k=1
+(−1)k+1 tr
+ Jk
+g
+
+k
+,
+(4)
+which converges if ∥Jg∥2 < 1. Hence, due to the Lipschitz
+constraint, we can compute the log-determinant via the
+above power series with guaranteed convergence.
+Before we present a stochastic approximation to the above
+power series, we observe following properties of i-ResNets:
+Due to Lip(gt) < 1 for the residual block of each layer t, we
+can provide a lower and upper bound on its log-determinant
+with
+d
+T
+X
+t=1
+ln(1 −Lip(gt)) ≤ln | det JF (x)|
+d
+T
+X
+t=1
+ln(1 + Lip(gt)) ≥ln | det JF (x)|,
+for all x ∈R, see Lemma 7 in Appendix A. Thus, both the
+number of layers T and the Lipschitz constant affect the
+contraction and expansion bounds of i-ResNets and must be
+taken into account when designing such an architecture.
+3.2. Stochastic Approximation of log-determinant
+Expressing the log-determinant with the power series in
+(4) has three main computational drawbacks: 1) Comput-
+ing tr(Jg) exactly costs O(d2), or approximately needs d
+evaluations of g as each entry of the diagonal of the Jaco-
+bian requires the computation of a separate derivative of g
+(Grathwohl et al., 2019). 2) Matrix powers Jk
+g are needed,
+which requires the knowledge of the full Jacobian. 3) The
+series is inﬁnite.
+Fortunately, drawback 1) and 2) can be alleviated. First,
+vector-Jacobian products vT Jg can be computed at approxi-
+mately the same costs as evaluating g through reverse-mode
+automatic differentiation. Second, a stochastic approxima-
+tion of the matrix trace of A ∈Rd×d
+tr(A) = Ep(v)
+
+vT Av
+
+,
+known as the Hutchinsons trace estimator, can be used
+to estimate tr
+ Jk
+g
+
+. The distribution p(v) needs to fulﬁll
+E[v] = 0 and Cov(v) = I, see (Hutchinson, 1990; Avron &
+Toledo, 2011).
+While this allows for an unbiased estimate of the matrix
+trace, to achieve bounded computational costs, the power
+series (4) will be truncated at index n to address drawback
+3). Algorithm 2 summarizes the basic steps. The truncation
+turns the unbiased estimator into a biased estimator, where
+the bias depends on the truncation error. Fortunately, this
+error can be bounded as we demonstrate below.
+Algorithm 2. Forward pass of an invertible ResNets with Lipschitz
+constraint and log-determinant approximation, SN denotes spectral
+normalization based on (2).
+Input: data point x, network F, residual block g, number
+of power series terms n
+for Each residual block do
+Lip constraint: ˆWj := SN(Wj, x) for linear Layer Wj.
+Draw v from N(0, I)
+wT := vT
+ln det := 0
+for k = 1 to n do
+wT := wT Jg (vector-Jacobian product)
+ln det := ln det +(−1)k+1wT v/k
+end for
+end for
+To improve the stability of optimization when using this es-
+timator we recommend using nonlinearities with continuous
+derivatives such as ELU (Clevert et al., 2015) or softplus
+instead of ReLU (See Appendix C.3).
+3.3. Error of Power Series Truncation
+We estimate ln | det(I + Jg)| with the ﬁnite power series
+PS(Jg, n) :=
+n
+X
+k=1
+(−1)k+1 tr
+ Jk
+g
+
+k
+,
+(5)
+where we have (with some abuse of notation) PS(Jg, ∞) =
+tr(ln(I + Jg)). We are interested in bounding the trunca-
+tion error of the log-determinant as a function of the data
+dimension d, the Lipschitz constant Lip(g) and the number
+of terms in the series n.
+Theorem 3 (Approximation error of Loss). Let g denote
+the residual function and Jg the Jacobian as before. Then,
+the error of a truncated power series at term n is bounded
+as
+|PS(Jg, n) −ln det(I + Jg)|
+≤−d
+ 
+ln(1 −Lip(g)) +
+n
+X
+k=1
+Lip(g)k
+k
+!
+.
+While the result above gives an error bound for evaluation of
+the loss, during training the error in the gradient of the loss
+is of greater interest. Similarly, we can obtain the following
+bound. The proofs are given in Appendix A.
+Theorem 4 (Convergence Rate of Gradient Approximation).
+Let θ ∈Rp denote the parameters of network F, let g, Jg
+be as before. Further, assume bounded inputs and a Lips-
+chitz activation function with Lipschitz derivative. Then, we
+obtain the convergence rate
+∥∇θ
+ ln det
+ I + Jg
+
+) −PS
+ Jg, n
+
+∥∞= O(cn)
+
+================================================================================
+PAGE 5
+================================================================================
+
+Invertible Residual Networks
+where c := Lip(g) and n the number of terms used in the
+power series.
+In practice, only 5-10 terms must be taken to obtain a bias
+less than .001 bits per dimension, which is typically reported
+up to .01 precision (See Appendix E).
+4. Related Work
+4.1. Reversible Architectures
+We put our focus on invertible architectures with efﬁcient
+inverse computation, namely NICE (Dinh et al., 2014), i-
+RevNet (Jacobsen et al., 2018), Real-NVP (Dinh et al.,
+2017), Glow (Kingma & Dhariwal, 2018) and Neural
+ODEs (Chen et al., 2018) and its stochastic density esti-
+mator FFJORD (Grathwohl et al., 2019). A summary of the
+comparison between different reversible networks is given
+in Table 1.
+The dimension-splitting approach used in NICE, i-RevNet,
+Real-NVP and Glow allows for both analytic forward and
+inverse mappings. However, this restriction required the
+introduction of additional steps like invertible 1 × 1 convo-
+lutions in Glow (Kingma & Dhariwal, 2018). These 1 × 1
+convolutions need to be inverted numerically, making Glow
+altogether not analytically invertible. In contrast, i-ResNet
+can be viewed as an intermediate approach, where the for-
+ward mapping is given analytically, while the inverse can be
+computed via a ﬁxed-point iteration.
+Furthermore, an i-ResNet block has a Lipschitz bound both
+for forward and inverse (Lemma 2), while other approaches
+do not have this property by design. Hence, i-ResNets could
+be an interesting avenue for stability-critical applications
+like inverse problems (Ardizzone et al., 2019) or invariance-
+based adversarial vulnerability (Jacobsen et al., 2019).
+Neural ODEs (Chen et al., 2018) allow free-form dynamics
+similar to i-ResNets, meaning that any architecture could be
+used as long as the input and output dimensions are the same.
+To obtain discrete forward and inverse dynamics, Neural
+ODEs rely on adaptive ODE solvers, which allows for an
+accuracy vs. speed trade-off. Yet, scalability to very high
+input dimension such as high-resolution images remains
+unclear.
+4.2. Ordinary Differential Equations
+Due to the similarity of ResNets and Euler discretizations,
+there are many connections between the i-ResNet and ODEs,
+which we review in this section.
+Relationship of i-ResNets to Neural ODEs: The view of
+deep networks as dynamics over time offers two fundamen-
+tal learning approaches: 1) Direct learning of dynamics
+using discrete architectures like ResNets (Haber & Ruthotto,
+2018; Ruthotto & Haber, 2018; Lu et al., 2017; Ciccone
+et al., 2018). 2) Indirect learning of dynamics via parametriz-
+ing an ODE with a neural network as in Chen et al. (2018);
+Grathwohl et al. (2019).
+The dynamics x(t) of a ﬁxed ResNet Fθ are only deﬁned at
+time points ti corresponding to each block gθti . However, a
+linear interpolation in time can be used to generate continu-
+ous dynamics. See Figure 1, where the continuous dynam-
+ics of a linearly interpolated invertible ResNet are shown
+against those of a standard ResNet. Invertible ResNets are
+bijective along the continuous path while regular ResNets
+may result in crossing or merging paths. The indirect ap-
+proach of learning an ODE, on the other hand, adapts the
+discretization based on an ODE-solver, but does not have a
+ﬁxed computational budget compared to an i-ResNet.
+Stability of ODEs: There are two main approaches to study
+the stability of ODEs, 1) behavior for t →∞and 2) Lip-
+schitz stability over ﬁnite time intervals [0, T]. Based on
+time-invariant dynamics f(x(t)), (Ciccone et al., 2018) con-
+structed asymptotically stable ResNets using anti-symmetric
+layers such that Re(λ(Jx)) < 0 (with Re(λ(·)) denoting
+the real-part of eigenvalues, ρ(·) spectral radius and Jxg the
+Jacobian at point x). By projecting weights based on the Ger-
+shgorin circle theorem, they further fulﬁlled ρ(Jxg) < 1,
+yielding asymptotically stable ResNets with shared weights
+over layers. On the other hand, (Haber & Ruthotto, 2018;
+Ruthotto & Haber, 2018) considered time-dependent dy-
+namics f(x(t), θ(t)) corresponding to standard ResNets.
+They induce stability by using anti-symmetric layers and
+projections of the weights. Contrarily, initial value prob-
+lems on [0, T] are well-posed for Lipschitz continuous dy-
+namics (Ascher, 2008). Thus, the invertible ResNet with
+Lip(f) < 1 can be understood as a stabilizer of an ODE
+for step size h = 1 without a restriction to anti-symmetric
+layers as in Ruthotto & Haber (2018); Haber & Ruthotto
+(2018); Ciccone et al. (2018).
+4.3. Spectral Sum Approximations
+The approximation of spectral sums like the log-determinant
+is of broad interest for many machine learning problems
+such as Gaussian Process regression (Dong et al., 2017).
+Among others, Taylor approximation (Boutsidis et al., 2017)
+of the log-determinant similar to our approach or Cheby-
+shev polynomials (Han et al., 2016) are used. In Boutsidis
+et al. (2017), error bounds on the estimation via truncated
+power series and stochastic trace estimation are given for
+symmetric positive deﬁnite matrices. However, I + Jg is
+not symmetric and thus, their analysis does not apply here.
+Recently, unbiased estimates (Adams et al., 2018) and unbi-
+ased gradient estimators (Han et al., 2018) were proposed for
+symmetric positive deﬁnite matrices. Furthermore, Cheby-
+shev polynomials have been used to approximate the log-
+
+================================================================================
+PAGE 6
+================================================================================
+
+Invertible Residual Networks
+Method
+ResNet
+NICE/ i-RevNet
+Real-NVP
+Glow
+FFJORD
+i-ResNet
+Free-form
+
+
+
+
+
+
+Analytic Forward
+
+
+
+
+
+
+Analytic Inverse
+N/A
+
+
+
+
+
+Non-volume Preserving
+N/A
+
+
+
+
+
+Exact Likelihood
+N/A
+
+
+
+
+
+Unbiased Stochastic Log-Det Estimator
+N/A
+N/A
+N/A
+N/A
+
+
+Table 1. Comparing i-ResNet and ResNets to NICE (Dinh et al., 2014), Real-NVP (Dinh et al., 2017), Glow (Kingma & Dhariwal,
+2018) and FFJORD (Grathwohl et al., 2019). Non-volume preserving refers to the ability to allow for contraction and expansions and
+exact likelihood to compute the change of variables (3) exactly. The unbiased estimator refers to a stochastic approximation of the
+log-determinant, see section 3.2.
+determinant of Jacobian of deep neural networks in Ramesh
+& LeCun (2018) for density matching and evaluation of the
+likelihood of GANs.
+5. Experiments
+We complete a thorough experimental survey of invertible
+ResNets. First, we numerically verify the invertibility of
+i-ResNets. Then, we investigate their discriminative abili-
+ties on a number of common image classiﬁcation datasets.
+Furthermore, we compare the discriminative performance
+of i-ResNets to other invertible networks. Finally, we study
+how i-ResNets can be used to deﬁne generative models.
+5.1. Validating Invertibility and Classiﬁcation
+To compare the discriminative performance and invertibility
+of i-ResNets with standard ResNet architectures, we train
+both models on CIFAR10, CIFAR100, and MNIST. The
+CIFAR and MNIST models have models have 54 and 21
+residual blocks, respectively and we use identical settings
+for all other hyperparameters. We replace strided downsam-
+pling with “invertible downsampling” operations (Jacobsen
+et al., 2018) to ensure bijectivity, see Appendix C.2 for
+training and architectural details. We increase the number
+of input channels to 16 by padding with zeros. This is
+analagous to the standard practice of projecting the data
+into a higher-dimensional space using a standard convolu-
+tional layer at the input of a model, but this mapping is
+reversible. To obtain the numerical inverse, we apply 100
+ﬁxed point iterations (Equation (1)) for each block. This
+number is chosen to ensure that the poor reconstructions
+for vanilla ResNets (see Figure 3) are not due to using too
+few iterations. In practice far fewer iterations sufﬁce, as
+the trade-off between reconstruction error and number of
+iterations analyzed in Appendix D shows.
+Classiﬁcation and reconstruction results for a baseline pre-
+activation ResNet-164, a ResNet with architecture like i-
+ResNets without Lipschitz constraint (denoted as vanilla)
+Figure 3. Original images (top) and reconstructions from i-ResNet
+with c = 0.9 (middle) and a standard ResNet with the same
+architecture (bottom), showing that the ﬁxed point iteration does
+not recover the input without the Lipschitz constraint.
+and ﬁve invertible ResNets with different spectral normaliza-
+tion coefﬁcients are shown in Table 2. The results illustrate
+that for larger settings of the layer-wise Lipschitz constant c,
+our proposed invertible ResNets perform competitively with
+the baselines in terms of classiﬁcation performance, while
+being provably invertible. When applying very conservative
+normalization (small c), the classiﬁcation error becomes
+higher on all datasets tested.
+To demonstrate that our normalization scheme is effective
+and that standard ResNets are not generally invertible, we
+reconstruct inputs from the features of each model using
+Algorithm 1. Intriguingly, our analysis also reveals that un-
+constrained ResNets are invertible after training on MNIST
+(see Figure 7 in Appendix B), whereas on CIFAR10/100
+they are not. Further, we ﬁnd ResNets with and without
+BatchNorm are not invertible after training on CIFAR10,
+which can also be seen from the singular value plots in
+Appendix B (Figure 6). The runtime on 4 GeForce GTX
+1080 GPUs with 1 spectral norm iteration was 0.5 sec for
+a forward and backward pass of batch with 128 samples,
+while it took 0.2 sec without spectral normalization. See
+section C.1 (appendix) for details on the runtime.
+The reconstruction error decays quickly and the errors are
+already imperceptible after 5-20 iterations, which is the cost
+of 5-20 times the forward pass and corresponds to 0.15-0.75
+seconds for reconstructing 100 CIFAR10 images.
+
+================================================================================
+PAGE 7
+================================================================================
+
+Invertible Residual Networks
+ResNet-164
+Vanilla
+c = 0.9
+c = 0.8
+c = 0.7
+c = 0.6
+c = 0.5
+Classiﬁcation
+MNIST
+-
+0.38
+0.40
+0.42
+0.40
+0.42
+0.86
+Error %
+CIFAR10
+5.50
+6.69
+6.78
+6.86
+6.93
+7.72
+8.71
+CIFAR100
+24.30
+23.97
+24.58
+24.99
+25.99
+27.30
+29.45
+Guaranteed Inverse
+No
+No
+Yes
+Yes
+Yes
+Yes
+Yes
+Table 2. Comparison of i-ResNet to a ResNet-164 baseline architecture of similar depth and width with varying Lipschitz constraints via
+coefﬁcients c. Vanilla shares the same architecture as i-ResNet, without the Lipschitz constraint.
+Computing the inverse is fast even for the largest normaliza-
+tion coefﬁcient, but becomes faster with stronger normaliza-
+tion. The number of iterations needed for full convergence
+is approximately cut in half when reducing the spectral
+normalization coefﬁcient by 0.2, see Figure 8 (Appendix
+D) for a detailed plot. We also ran an i-RevNet (Jacobsen
+et al., 2018) with comparable hyperparameters as ResNet-
+164 and it performs on par with ResNet-164 with 5.6%.
+Note however, that i-RevNets, like NICE (Dinh et al., 2014),
+are volume-conserving, making them less well-suited to
+generative modeling.
+In summary, we observe that invertibility without additional
+constraints is unlikely, but possible, whereas it is hard to
+predict if networks will have this property. In our proposed
+model, we can guarantee the existence of an inverse without
+signiﬁcantly harming classiﬁcation performance.
+5.2. Comparison with Other Invertible Architectures
+In this section we compare i-ResNet classiﬁers to the state-
+of-the-art invertible ﬂow-based model Glow. We take the
+implementation of Kingma & Dhariwal (2018) and modify
+it to classify CIFAR10 images (with no generative mod-
+eling component). We create an i-ResNet that is as close
+as possible in structure to the default Glow model on CI-
+FAR10 (denoted as i-ResNet Glow-style) and compare it
+to two variants of Glow, one that uses learned (1 × 1 con-
+volutions) and afﬁne block structure, and one with reverse
+permutations (like Real-NVP) and additive block structure.
+Results of this experiment can be found in Table 3. We can
+see that i-ResNets outperform all versions of Glow on this
+Afﬁne Glow
+Additive Glow
+i-ResNet
+i-ResNet
+1 × 1 Conv
+Reverse
+Glow-Style
+164
+12.63
+12.36
+8.03
+6.69
+Table 3. CIFAR10 classiﬁcation results compared to state-of-the-
+art ﬂow Glow as a classiﬁer. We compare two versions of Glow, as
+well as an i-ResNet architecture as similar as possible to Glow in
+its number of layers and channels, termed “i-ResNet, Glow-Style”.
+discriminative task, even when adapting the network depth
+and width to that of Glow. This indicates that i-ResNets
+have a more suitable inductive bias in their block structure
+for discriminative tasks than Glow.
+We also ﬁnd that i-ResNets are considerably easier to train
+than these other models. We are able to train i-ResNets
+using SGD with momentum and a learning rate of 0.1
+whereas all version of Glow we tested needed Adam or
+Adamax (Kingma & Ba, 2014) and much smaller learning
+rates to avoid divergence.
+5.3. Generative Modeling
+We run a number of experiments to verify the utility of i-
+ResNets in building generative models. First, we compare
+i-ResNet Flows with Glow (Kingma & Dhariwal, 2018)
+on simple two-dimensional datasets. Figure 2 qualitatively
+shows the density learned by a Glow model with 100 cou-
+pling layers and 100 invertible linear transformations. We
+compare against an i-ResNet where the coupling layers are
+replaced by invertible residual blocks with the same number
+of parameters and the invertible linear transformations are
+replaced by actnorm (Kingma & Dhariwal, 2018). This
+results in the i-ResNet model having slightly fewer parame-
+ters, while maintaining an equal number of layers. In this
+experiment we train i-ResNets using the brute-force com-
+puted log-determinant since the data is two-dimensional.
+We ﬁnd that i-ResNets are able to more accurately ﬁt these
+simple densities. As stated in Grathwohl et al. (2019), we
+believe this is due to our model’s ability to avoid partitioning
+dimensions.
+Next we evaluate i-ResNets as a generative model for images
+on MNIST and CIFAR10. Our models consist of multiple
+i-ResNet blocks followed by invertible downsampling or di-
+mension “squeezing” to downsample the spatial dimensions.
+We use multi-scale architectures like those of Dinh et al.
+(2017); Kingma & Dhariwal (2018). In these experiments
+we train i-ResNets using the log-determinant approxima-
+tion, see Algorithm 2. Full architecture, experimental, and
+evaluation details can be found in Appendix C.3. Samples
+from our CIFAR10 model are shown in Figure 5 and sam-
+ples from our MNIST model can be found in Appendix F.
+
+================================================================================
+PAGE 8
+================================================================================
+
+Invertible Residual Networks
+Method
+MNIST
+CIFAR10
+NICE (Dinh et al., 2014)
+4.36
+4.48†
+MADE (Germain et al., 2015)
+2.04
+5.67
+MAF (Papamakarios et al., 2017)
+1.89
+4.31
+Real NVP (Dinh et al., 2017)
+1.06
+3.49
+Glow (Kingma & Dhariwal, 2018)
+1.05
+3.35
+FFJORD (Grathwohl et al., 2019)
+0.99
+3.40
+i-ResNet
+1.06
+3.45
+Table 4. MNIST and CIFAR10 bits/dim results. † Uses ZCA pre-
+processing making results not directly comparable.
+Compared to the classiﬁcation model, the log-determinant
+approximation with 5 series terms roughly increased the
+computation times by a factor of 4. The bias and variance
+of our log-determinant estimator is shown in Figure 4.
+Results and comparisons to other generative models can be
+found in Table 4. While our models did not perform as well
+as Glow and FFJORD, we ﬁnd it intriguing that ResNets,
+with very little modiﬁcation, can create a generative model
+competitive with these highly engineered models. We be-
+lieve the gap in performance is mainly due to our use of
+a biased log-determinant estimator and that the use of an
+unbiased method (Han et al., 2018) can help close this gap.
+6. Other Applications
+In many applications, a secondary unsupervised learning or
+generative modeling objective is formulated in combination
+with a primary discriminative task. i-ResNets are appealing
+here, as they manage to achieve competitive performance
+on both discriminative and generative tasks. We summarize
+some application areas to highlight that there is a wide
+variety of tasks for which i-ResNets would be promising to
+consider:
+• Hybrid density and discriminative models for joint clas-
+siﬁcation and detection or fairness applications (Nalis-
+Figure 4. Bias and standard deviation of our log-determinant esti-
+mator as the number of power series terms increases. Variance is
+due to the stochastic trace estimator.
+Figure 5. CIFAR10 samples from our i-ResNet ﬂow. More samples
+can be found in Appendix F.
+nick et al., 2018; Louizos et al., 2016)
+• Unsupervised learning for downstream tasks (Hjelm
+et al., 2019; Van Den Oord et al., 2018)
+• Semi-supervised learning from few labeled examples
+(Oliver et al., 2018; Kingma et al., 2014)
+• Solving inverse problems with hybrid regression and
+generative losses (Ardizzone et al., 2019)
+• Adversarial robustness with likelihood-based genera-
+tive models (Schott et al., 2019; Jacobsen et al., 2019)
+Finally, it is plausible that the Lipschitz bounds on the layers
+of the i-ResNet could aid with the stability of gradients for
+optimization, as well as adversarial robustness.
+7. Conclusions
+We introduced a new architecture, i-ResNets, which allow
+free-form layer architectures while still providing tractable
+density estimates. The unrestricted form of the Jacobian
+allows expansion and contraction via the residual blocks,
+while partitioning-based models (Dinh et al., 2014; 2017;
+Kingma & Dhariwal, 2018) must include afﬁne blocks and
+scaling layers to be non-volume preserving.
+Several challenges remain to be addressed in future work.
+First, our estimator of the log-determinant is biased. How-
+ever, there have been recent advances in building unbiased
+estimators for the log-determinant (Han et al., 2018), which
+we believe could improve the performance of our generative
+model. Second, learning and designing networks with a
+Lipschitz constraint is challenging. For example, we need
+to constrain each linear layer in the block instead of being
+able to directly control the Lipschitz constant of a block, see
+Anil et al. (2018) for a promising approach for addressing
+this problem.
+Acknowledgments
+We thank Rich Zemel for very helpful comments on an
+earlier version of the manuscript. We thank Yulia Rubanova
+
+================================================================================
+PAGE 9
+================================================================================
+
+Invertible Residual Networks
+for spotting a mistake in one of the proofs. We also thank
+everyone else at Vector for helpful discussions and feedback.
+We gratefully acknowledge the ﬁnancial support from the
+German Science Foundation for RTG 2224 ”π3: Parameter
+Identiﬁcation - Analysis, Algorithms, Applications”
+References
+Adams, R. P., Pennington, J., Johnson, M. J., Smith, J.,
+Ovadia, Y., Patton, B., and Saunderson, J. Estimating the
+spectral density of large implicit matrices. arXiv preprint
+arXiv:1802.03451, 2018.
+Anil, C., Lucas, J., and Grosse, R. Sorting out lipschitz func-
+tion approximation. arXiv preprint arXiv:1811.05381,
+2018.
+Ardizzone, L., Kruse, J., Rother, C., and K¨othe, U. Analyz-
+ing inverse problems with invertible neural networks. In
+International Conference on Learning Representations,
+2019.
+Ascher, U. Numerical methods for evolutionary differen-
+tial equations. Computational science and engineering.
+Society for Industrial and Applied Mathematics, 2008.
+Avron, H. and Toledo, S. Randomized algorithms for esti-
+mating the trace of an implicit symmetric positive semi-
+deﬁnite matrix. J. ACM, 58(2):8:1–8:34, 2011.
+Boutsidis, C., Drineas, P., Kambadur, P., Kontopoulou, E.-
+M., and Zouzias, A. A randomized algorithm for ap-
+proximating the log determinant of a symmetric positive
+deﬁnite matrix. Linear Algebra and its Applications, 533:
+95 – 117, 2017.
+Chang, B., Meng, L., Haber, E., Ruthotto, L., Begert, D.,
+and Holtham, E. Reversible architectures for arbitrar-
+ily deep residual neural networks. Thirty-Second AAAI
+Conference on Artiﬁcial Intelligence, 2018.
+Chen, T. Q., Rubanova, Y., Bettencourt, J., and Duvenaud,
+D. Neural ordinary differential equations. Advances in
+Neural Information Processing Systems, 2018.
+Ciccone, M., Gallieri, M., Masci, J., Osendorfer, C., and
+Gomez, F. Nais-net: Stable deep networks from non-
+autonomous differential equations. In Advances in Neu-
+ral Information Processing Systems 31, pp. 3029–3039.
+2018.
+Clevert, D., Unterthiner, T., and Hochreiter, S. Fast and ac-
+curate deep network learning by exponential linear units
+(elus). arXiv preprint arXiv:1511.07289, 2015.
+Dinh, L., Krueger, D., and Bengio, Y. Nice: Non-linear
+independent components estimation.
+arXiv preprint
+arXiv:1410.8516, 2014.
+Dinh, L., Sohl-Dickstein, J., and Bengio, S. Density es-
+timation using real nvp. International Conference on
+Learning Representations, 2017.
+Dong, K., Eriksson, D., Nickisch, H., Bindel, D., and Wil-
+son, A. G. Scalable log determinants for gaussian process
+kernel learning. In Advances in Neural Information Pro-
+cessing Systems 30, pp. 6327–6337. 2017.
+Drucker, H. and Lecun, Y. Improving generalization perfor-
+mance using double backpropagation. IEEE transactions
+on neural networks, 3:991–7, 02 1992.
+Germain, M., Gregor, K., Murray, I., and Larochelle, H.
+MADE: Masked autoencoder for distribution estimation.
+In ICML, volume 37 of JMLR Workshop and Conference
+Proceedings, pp. 881–889. JMLR.org, 2015.
+Gomez, A. N., Ren, M., Urtasun, R., and Grosse, R. B.
+The reversible residual network: Backpropagation with-
+out storing activations. Advances in Neural Information
+Processing Systems, 2017.
+Gouk, H., Frank, E., Pfahringer, B., and Cree, M. Regulari-
+sation of neural networks by enforcing lipschitz continu-
+ity. arXiv preprint arXiv:1804.04368, 2018.
+Grathwohl, W., Chen, R. T. Q., Bettencourt, J., and Duve-
+naud, D. Ffjord: Scalable reversible generative models
+with free-form continuous dynamics. In International
+Conference on Learning Representations, 2019.
+Haber, E. and Ruthotto, L. Stable architectures for deep
+neural networks. Inverse Problems, 34(1):014004, 2018.
+Hall, B. C. Lie groups, lie algebras, and representations: An
+elementary introduction. Graduate Texts in Mathematics,
+222 (2nd ed.), Springer, 2015.
+Han, I., Malioutov, D., Avron, H., and Shin, J. Approxi-
+mating the spectral sums of large-scale matrices using
+chebyshev approximations. SIAM Journal on Scientiﬁc
+Computing, 39, 06 2016.
+Han, I., Avron, H., and Shin, J. Stochastic chebyshev gradi-
+ent descent for spectral optimization. In Advances in Neu-
+ral Information Processing Systems 31, pp. 7397–7407.
+2018.
+He, K., Zhang, X., Ren, S., and Sun, J. Deep residual learn-
+ing for image recognition. In Proceedings of the IEEE
+conference on computer vision and pattern recognition,
+pp. 770–778, 2016.
+Hjelm, R. D., Fedorov, A., Lavoie-Marchildon, S., Grewal,
+K., Bachman, P., Trischler, A., and Bengio, Y. Learning
+deep representations by mutual information estimation
+and maximization. In International Conference on Learn-
+ing Representations, 2019.
+
+================================================================================
+PAGE 10
+================================================================================
+
+Invertible Residual Networks
+Hutchinson, M. A stochastic estimator of the trace of the
+inﬂuence matrix for laplacian smoothing splines. Com-
+munications in Statistics - Simulation and Computation,
+19(2):433–450, 1990.
+Jacobsen, J.-H., Smeulders, A. W., and Oyallon, E. i-revnet:
+Deep invertible networks. In International Conference
+on Learning Representations, 2018.
+Jacobsen, J.-H., Behrmann, J., Zemel, R., and Bethge, M.
+Excessive invariance causes adversarial vulnerability. In
+International Conference on Learning Representations,
+2019.
+Karras, T., Laine, S., and Aila, T. A style-based generator
+architecture for generative adversarial networks. arXiv
+preprint arXiv:1812.04948, 2018.
+Kingma, D. P. and Ba, J. Adam: A method for stochastic
+optimization. arXiv preprint arXiv:1412.6980, 2014.
+Kingma, D. P. and Dhariwal, P. Glow: Generative ﬂow
+with invertible 1x1 convolutions. Advances in Neural
+Information Processing Systems, 2018.
+Kingma, D. P., Mohamed, S., Rezende, D. J., and Welling,
+M. Semi-supervised learning with deep generative mod-
+els. In Advances in neural information processing sys-
+tems, pp. 3581–3589, 2014.
+Louizos, C., Swersky, K., Li, Y., Welling, M., and Zemel,
+R. The variational fair autoencoder. International Con-
+ference on Learning Representations, 2016.
+Lu, Y., Zhong, A., Li, Q., and Dong, B.
+Beyond ﬁ-
+nite layer neural networks: Bridging deep architectures
+and numerical differential equations.
+arXiv preprint
+arXiv:1710.10121, 2017.
+Miyato, T., Kataoka, T., Koyama, M., and Yoshida, Y. Spec-
+tral normalization for generative adversarial networks. In
+International Conference on Learning Representations,
+2018.
+Nalisnick, E., Matsukawa, A., Teh, Y. W., Gorur, D., and
+Lakshminarayanan, B. Hybrid models with deep and
+invertible features. NeurIPS workshop on Bayesian deep
+learning, 2018.
+Oliver, A., Odena, A., Raffel, C. A., Cubuk, E. D., and Good-
+fellow, I. Realistic evaluation of deep semi-supervised
+learning algorithms. In Advances in Neural Information
+Processing Systems 31. 2018.
+Papamakarios, G., Murray, I., and Pavlakou, T. Masked
+autoregressive ﬂow for density estimation. In Advances
+in Neural Information Processing Systems, 2017.
+Parmar, N., Vaswani, A., Uszkoreit, J., Kaiser, L., Shazeer,
+N., Ku, A., and Tran, D. Image transformer. In ICML, vol-
+ume 80 of JMLR Workshop and Conference Proceedings,
+pp. 4052–4061. JMLR.org, 2018.
+Ramesh, A. and LeCun, Y. Backpropagation for implicit
+spectral densities.
+arXiv preprint arXiv:1806.00499,
+2018.
+Rezende, D. J. and Mohamed, S. Variational inference
+with normalizing ﬂows.
+Proceedings of the 32nd In-
+ternational Conference on International Conference on
+Machine Learning, 2015.
+Ruthotto, L. and Haber, E. Deep neural networks moti-
+vated by partial differential equations. arXiv preprint
+arXiv:1804.04272, 2018.
+Schott, L., Rauber, J., Bethge, M., and Brendel, W. To-
+wards the ﬁrst adversarially robust neural network model
+on MNIST. In International Conference on Learning
+Representations, 2019.
+Sedghi, H., Gupta, V., and Long, P. M. The singular values
+of convolutional layers. In International Conference on
+Learning Representations, 2019.
+Sokoli, J., Giryes, R., Sapiro, G., and Rodrigues, M. R. D.
+Robust large margin deep neural networks. IEEE Trans-
+actions on Signal Processing, 65(16):4265–4280, 2017.
+Tsuzuku, Y., Sato, I., and Sugiyama, M. Lipschitz-margin
+training: Scalable certiﬁcation of perturbation invariance
+for deep neural networks. Advances in Neural Informa-
+tion Processing Systems, 2018.
+Van Den Oord, A., Dieleman, S., Zen, H., Simonyan, K.,
+Vinyals, O., Graves, A., Kalchbrenner, N., Senior, A., and
+Kavukcuoglu, K. Wavenet: A generative model for raw
+audio. arXiv preprint arXiv:1609.03499, 2016a.
+Van Den Oord, A., Kalchbrenner, N., and Kavukcuoglu, K.
+Pixel recurrent neural networks. In Proceedings of the
+33rd International Conference on International Confer-
+ence on Machine Learning - Volume 48, pp. 1747–1756,
+2016b.
+Van Den Oord, A., Li, Y., and Vinyals, O. Representa-
+tion learning with contrastive predictive coding. arXiv
+preprint arXiv:1807.03748, 2018.
+Withers, C. S. and Nadarajah, S. log det a = tr log a. Inter-
+national Journal of Mathematical Education in Science
+and Technology, 41(8):1121–1124, 2010.
+Zagoruyko, S. and Komodakis, N. Wide residual networks.
+arXiv preprint arXiv:1605.07146, 2016.
+
+================================================================================
+PAGE 11
+================================================================================
+
+Invertible Residual Networks
+Zhao, T., Zhang, D., Sun, Z., and Lee, H. Information
+regularized neural networks, 2019. URL https://
+openreview.net/forum?id=BJgvg30ctX.
+
+================================================================================
+PAGE 12
+================================================================================
+
+Invertible Residual Networks
+A. Additional Lemmas and Proofs
+Proof. (Theorem 1)
+Since ResNet Fθ is a composition of functions, it is invertible if each block F t
+θ is invertible. Let xt+1 ∈Rd be arbitrary and
+consider the backward Euler discretization xt = xt+1 −hfθt(xt) = xt+1 −gθt(xt). Re-writing as a iteration yields
+x0
+t := xt+1 and xk+1
+t
+:= xt+1 −gθt(xk
+t ),
+(6)
+where limk→∞xk
+t = xt is the ﬁxed point if the iteration converges. As gθt : Rd →Rd is an operator on a Banach space,
+the contraction condition Lip(gθt) < 1 guarantees convergence due to the Banach ﬁxed point theorem.
+Remark 5. The condition above was also stated in Zhao et al. (2019) (Appendix D), however, their proof restricts the
+domain of the residual block g to be bounded and applies only to linear operators g, because the inverse was given by a
+convergent Neumann-series.
+Proof. (Lemma 2)
+First note, that Lip(F) ≤1 + L follows directly from the addition of Lipschitz constants. For the inverse, consider
+∥F(x) −F(y)∥2 = ∥x −y + g(x) −g(y)∥2
+= ∥x −y −(−g(x) + g(y))∥2
+≥|∥x −y∥2 −∥−g(x) + g(y)∥2|
+(7)
+≥|∥x −y∥2 −∥(−1) (g(x) −g(y))∥2|
+≥∥x −y∥2 −∥g(x) −g(y)∥2
+≥∥x −y∥2 −L∥x −y∥2,
+where we apply the reverse triangular inequality in (7) and apply the Lipschitz constant of g. Denote x = F −1(z) and
+y = F −1(w) for z, w ∈Rd, which is possible since F −1 is surjective. Inserting above yields
+∥F(F −1(z)) −F(F −1(w))∥2 ≥(1 −L)∥F −1(z) −F −1(w)∥2
+⇐⇒
+1
+1 −L∥z −w∥2 ≥∥F −1(z) −F −1(w)∥2,
+which holds for all z, w.
+Lemma 6 (Positive Determinant of Jacobian of Residual Layer). Let F(x) = (I + g(·))(x) denote a residual layer and
+JF (x) = I + Jg(x) its Jacobian at x ∈Rd. If Lip(g) < 1, then it holds λi of JF (x) are positive for all x and thus
+| det[JF (x)]| = det[JF (x)],
+where λi denotes the eigenvalues.
+Proof. (Lemma 6)
+First, we have λi(JF ) = λi(Jg)+1 and ∥Jg(x)∥2 < 1 for all x due to Lip(g) < 1. Since the spectral radius ρ(Jg) ≤∥Jg∥2,
+it is |λi(Jg)| < 1. Hence, Re(λi(JF )) > 0 and thus det JF = Q
+i(λi(Jg) + 1) > 0.
+Lemma 7 (Lower and Upper Bounds of an invertible ResNet on log-determinant). Let Fθ : Rd →Rd with Fθ =
+(F 1
+θ ◦. . . ◦F T
+θ ) denote an invertible ResNet with blocks F t
+θ = I + gθt. Then, we can obtain the following bounds
+d
+T
+X
+t=1
+ln(1 −Lip(gt)) ≤ln | det JF (x)|
+d
+T
+X
+t=1
+ln(1 + Lip(gt)) ≥ln | det JF (x)|,
+for all x ∈Rd.
+
+================================================================================
+PAGE 13
+================================================================================
+
+Invertible Residual Networks
+Proof. (Lemma 7))
+First, the sum over the layers is due to the function composition, because JF (x) = Q
+t JF t(x) and
+ln | det JF (x)| = ln
+ T
+Y
+t=1
+det JF t(x)
+!
+=
+T
+X
+t=1
+ln det JF t(x),
+where we use the positivity of the determinant, see Lemma 6. Furthermore, note that
+σd(A)d ≤
+Y
+i
+σi(A) = | det A| ≤σ1(A)d
+for a matrix A and largest singular values σ1 and smallest σd. Furthermore, we have σi(JF t) ≤(1 + Lip(gt)) and
+σd(JF t) ≤(1 −Lip(gt)), which follows from Theorem 2. Inserting this and applying the logarithm rules ﬁnally yields the
+claimed bounds.
+Proof. (Theorem 3)
+We begin by noting that
+|PS(Jg, n) −tr ln(Jg)| =
+
+∞
+X
+k=n+1
+(−1)k+1 tr
+ Jk
+g
+
+k
+
+≤
+∞
+X
+k=n+1
+(−1)k+1 tr
+ Jk
+g
+
+k
+
+≤
+∞
+X
+k=n+1
+
+tr
+ Jk
+g
+
+k
+
+≤d
+∞
+X
+k=n+1
+Lip(g)k
+k
+,
+(8)
+where inequality (8) follows from
+| tr
+ Jk
+| ≤
+
+d
+X
+i=d
+λi(Jk)
+ ≤
+d
+X
+i=d
+|λi(Jk)| ≤dρ(Jk)
+≤d∥Jk∥2 ≤d∥J∥k
+2 ≤d Lip(g)k.
+(9)
+We note that the full series P∞
+k=1
+Lip(g)k
+k
+= −ln(1 −Lip(g)) thus we can bound the approximation error by
+|PS(Jg, n) −tr ln(Jg)| ≤−d
+ 
+ln(1 −Lip(g)) +
+n
+X
+k=1
+Lip(g)k
+k
+!
+Proof. (Theorem 4)
+First, we derive the by differentiating the power series and using the linearity of the trace operator. We obtain
+∂
+∂θi
+ln det
+ I + Jg(x, θ)
+
+= ∂
+∂θi
+ ∞
+X
+k=1
+(−1)k+1 tr
+ Jk
+g (x, θ)
+
+k
+!
+= tr
+ ∞
+X
+k=1
+k(−1)k+1
+k
+Jk−1
+g
+(x, θ)∂(Jg(x, θ))
+∂θi
+!
+= tr
+ ∞
+X
+k=0
+(−1)kJk
+g (x, θ)∂(Jg(x, θ))
+∂θi
+!
+.
+
+================================================================================
+PAGE 14
+================================================================================
+
+Invertible Residual Networks
+By deﬁnition of ∥· ∥∞,
+∥∇θPS
+ Jg(θ), ∞
+
+−∇θPS
+ Jg(θ), n
+
+∥∞= max
+i=1,...,p
+
+∂
+∂θi
+PS
+ Jg(θ), ∞
+
+−∂
+∂θi
+PS
+ Jg(θ), n
+ ,
+which is why, we consider an arbitrary i from now on. It is
+
+∂
+∂θi
+PS
+ Jg(θ), ∞
+
+−∂
+∂θi
+PS
+ Jg(θ), n
+ =
+∞
+X
+k=n+1
+(−1)k tr
+
+Jk
+g (x, θ)∂(Jg(x, θ))
+∂θi
+
+≤d
+∞
+X
+k=n+1
+Lip(g)K
+
+∂Jg(x, θ)
+∂θi
+
+2
+,
+(10)
+where we used the same arguments as in estimation (9).
+In order to bound
+ ∂Jg(x,θ)
+∂θi
+
+2, we need to look into the design of the residual block. We assume contractive and element-
+wise activation functions (hence φ′(·) < 1) and N linear layers Wi in a residual block. Then, we can write the Jacobian as a
+matrix product
+Jg(x, θ) = W T
+NDN · · · W T
+1 D1,
+where Di = diag(φ′(zi−1)) with pre-activations zi−1 ∈Rd.
+Since we need to bound the derivative of the Jacobian with respect to weights θi, double backpropagation (Drucker & Lecun,
+1992) is necessary. In general, the terms ∥W T
+i ∥2, ∥Di∥2, ∥D∗
+i ∥2 := ∥diag(φ′′(zi−1))∥2,
+
+
+∂Wi
+∂θi
+
+2 and ∥x∥2 appear in
+the bound of the derivative. Hence, in order to bound
+ ∂Jg(x,θ)
+∂θi
+
+2, we bound the previous terms as follows
+∥W T
+i ∥2 ≤Lip(g)
+(11)
+∥Di∥2 ≤const,
+(12)
+∥D∗
+i ∥2 ≤const
+(13)
+∥x∥2 ≤const
+(14)
+
+∂Wi
+∂θi
+T 
+2
+≤∥Wi∥F + s.
+(15)
+In particular, (12) is due to the assumption of a Lipschitz activation function and (13) due to assuming a Lipschitz derivative
+of the activation function. Note, that we are using continuously differentiable activations functions (hence, not ReLU), where
+this assumptions holds for common functions like ELU, softplus and tanh. Furthermore, (14) holds by assuming bounded
+inputs and due to the network being Lipschitz. To understand the bound (15), we denote s as the amount of parameter
+sharing of θi. For example, if θi is a entry from a convolution kernel, s = w ∗h with w spatial width and h spatial height.
+Then
+
+∂Wi
+∂θi
+T 
+2
+≤∥Wi∥F + s,
+since
+∂Wlm(x, θ)
+∂θi
+=
+(
+1,
+if Wlm = θi
+0,
+else
+.
+Hence, as each term appearing in the second derivative
+ ∂Jg(x,θ)
+∂θi
+
+2 is bounded, we can introduce the constant a(g, θ, x) < ∞
+which depends on the parameters, the implementation of g and the inputs x. Note, that we do not give an exact bound on
+ ∂Jg(x,θ)
+∂θi
+
+2, since we are only interesting in the existence of such a bound in order to proof the convergence in the claim.
+
+================================================================================
+PAGE 15
+================================================================================
+
+Invertible Residual Networks
+Inserting above in (10) and denoting c := Lip(g), yields
+
+∂
+∂θi
+PS
+ Jg(θ), ∞
+
+−∂
+∂θi
+PS
+ Jg(θ), n
+ ≤d a(g, θ, x)
+∞
+X
+k=n+1
+cK = ˜a(d, g, θ, x)
+
+1
+1 −c −
+1 −cn
+1 −c + cn
+
+.
+Letting f(n) := ˜a(d, g, θ, x)
+
+1
+1−c −
+
+1−cn
+1−c + cn
+and g(n) = cn, then
+lim
+n→∞
+
+f(n)
+g(n)
+ = const < ∞,
+which proves the claimed convergence rate.
+B. Veriﬁcation of Invertibility
+Inveritibility of Learned Mappings
+In this experiment we train standard ResNets and i-ResNets with various layer-wise
+Lipschitz coefﬁcients (c ∈{.3, .5, .7, .9}). After training, we inspect the learned transformations at each layer by computing
+the largest singular value of each linear mapping based on the approach in Sedghi et al. (2019). It can be seen clearly (Figure
+6 left) that the standard and BatchNorm models have many singular values above 1, making their residual connections
+non-invertible. Conversely, in the i-ResNet models (Figure 6 right), all singular values are below 1 (and roughly equal to c)
+indicating their residual connections are invertible.
+Figure 6. Maximal singular value of each layers convolutional operator for various trained ResNets on Cifar10. Left: Vanilla and
+Batchnorm ResNet singular values. It is likely that the baseline ResNets are not invertible as roughly two thirds of their layers have
+singular values fairly above one, making the blocks non-contractive. Right: Singular values for our 4 spectrally normalized ResNets. The
+regularization is effective and in every case the single ResNet block remains a contraction.
+Computing Inverses with Fixed-Point Iteration
+Here we numerically compute inverses in our trained models using the
+ﬁxed-point iteration, see Algorithm 1. We invert each residual connection using 100 iterations (to ensure convergence). We
+see that i-ResNets can be inverted using this method whereas with standard ResNets this is not guaranteed (Figure 7 top).
+Interestingly, on MNIST we ﬁnd that standard ResNets are indeed invertible after training on MNIST (Figure 7 bottom).
+
+================================================================================
+PAGE 16
+================================================================================
+
+Invertible Residual Networks
+CIFAR Data:
+i-ResNet Reconstructions
+with c = 0.9:
+Vanilla ResNet
+Reconstructions
+MNIST Data:
+i-ResNet Reconstructions
+with c = 0.9:
+Vanilla ResNet
+Reconstructions:
+Figure 7. Original images (top), i-ResNets with c = 0.9 (middle) and reconstructions from vanilla (bottom). Surprisingly, MNIST
+reconstructions are close to exact for both models, even without explicitly enforcing the Lipschitz constant. On CIFAR10 however,
+reconstructions completely fail for the vanilla ResNet, but are qualitatively and quantitatively exact for our proposed network.
+C. Experimental Details
+C.1. Runtime Comparison
+Glow
+i-ResNet
+i-ResNet SN
+i-ResNet SN LogDet
+0.72 sec
+0.31 sec
+0.57 sec
+1.88 sec
+Table 5. Timings for a forward and backward pass. Glow is the dimension-splitting baseline, it has the same number of layers and channels
+as all i-ResNets and batch size is identical. We compare Glow to: 1) plain, 2) spectral norm, 3) spectral norm and log determinant
+estimated i-ResNets. Discriminative i-ResNets are around 1.2 - 2.1 times faster, while generative i-ResNets are around 2.6 times slower
+than the dimension splitting baseline. Thus, overall wall-clock times do not differ by much more than a factor of two in all cases.
+C.2. Classiﬁcation
+Architecture
+We use pre-activation ResNets with 39 convolutional bottleneck blocks with 3 convolution layers each and
+kernel sizes of 3x3, 1x1, 3x3 respectively. All models use the ELU nonlinearity (Clevert et al., 2015). In the BatchNorm
+version, we apply batch normalization before every nonlinearity and in the invertible models we use ActNorm (Kingma
+& Dhariwal, 2018) before each residual block. The network has 2 down-sampling stages after 13 and 26 blocks where a
+dimension squeezing operation is used to decrease the spatial resolution. This reduces the spatial dimension by a factor
+of two in each direction, while increasing the number of channels by a factor of four. All models transform the data to a
+8x8x256 tensor to which we apply BatchNorm, a nonlinearity, and average pooling to a 256-dimensional vector. A linear
+classiﬁer is used on top of this representation.
+Injective Padding
+Since our invertible models are not able to increase the dimension of their latent representation, we
+use injective padding (Jacobsen et al., 2018) which concatenates channels of 0’s to the input, increasing the size of the
+transformed tensor. This is analagous to the standard practice of projecting the data into a higher-dimensional space using a
+non-ResNet convolution at the input of a model, but this mapping is reversible. We add 13 channels of 0’s to all models
+tested, thus the input to our ﬁrst residual block is a tensor of size 32x32x16. We experimented with removing this step but
+found it led to approximately a 2% decrease in accuracy for our CIFAR10 models.
+Training
+We train for 200 epochs with momentum SGD and a weight decay of 5e-4. The learning rate is set to 0.1 and
+decayed by a factor of 0.2 after 60, 120 and 160 epochs. For data-augmentation, we apply random shifts of upt to two pixels
+for MNIST and shifts/ random horizontal ﬂips for CIFAR(10/100) during training. The inputs for MNIST are normalized to
+[-0.5,0.5] and for CIFAR(10/100) normalize by subtracting the mean and dividing by the standard deviation of the training
+set.
+
+================================================================================
+PAGE 17
+================================================================================
+
+Invertible Residual Networks
+C.3. Generative Modeling
+Toy Densities
+We used 100 residual blocks, where each residual connection is a multilayer perceptron with state sizes
+of 2-64-64-64-2 and ELU nonlinearities (Clevert et al., 2015). We used ActNorm (Kingma & Dhariwal, 2018) after each
+residual block. The change in log density was computed exactly by constructing the full Jacobian during training and
+visualization.
+MNIST and CIFAR
+The structure of our generative models closely resembles that of Glow. The model consists of
+“scale-blocks” which are groups of i-ResNet blocks that operate at different spatial resolutions. After each scale-block, apart
+from the last, we perform a squeeze operation which decreases the spatial resolution by 2 in each dimension and multiplies
+the number of channels by 4 (invertible downsampling).
+Our MNIST and CIFAR10 models have three scale-blocks. Each scale-block has 32 i-ResNet blocks. Each i-ResNet block
+consists of three convolutions of 3 × 3, 1 × 1, 3 × 3 ﬁlters with ELU (Clevert et al., 2015) nonlinearities in between. Each
+convolutional layer has 32 ﬁlters in the MNIST model and 512 ﬁlters in the CIFAR10 model.
+We train for 200 epochs using the Adamax (Kingma & Ba, 2014) optimizer with a learning rate of .003. Throughout training
+we estimate the log-determinant in Equation (3) using the power-series approximation (Equation (4)) with ten terms for the
+MNIST model and 5 terms for the CIFAR10 model.
+Evaluation
+During evaluation we use the bound presented in Section 3.3 to determine the number of terms needed to give
+an estimate with bias less than .0001 bit/dim. We then average over enough samples from Hutchinson’s estimator such that
+the standard error is less than .0001 bit/dim, thus we can safely report our model’s bit/dim accurate up to a tolerance of
+.0002.
+Choice of Nonlinearity
+Differentiating our log-determinant estimator requires us to compute second derivatives of our
+neural network’s output. If we were to use a nonlinearity with discontinuous derivatives (i.e. ReLU), then these values are
+not deﬁned in certain regions. This can lead to unstable optimization. To guarantee the quantities required for optimization
+always exist, we recommend using nonlinearities which have continuous derivatives such as ELU (Clevert et al., 2015) or
+softplus. In all of our experiments we use ELU.
+D. Fixed Point Iteration Analysis
+0
+20
+40
+60
+80
+100
+Fixed-point Iterations
+10
+7
+10
+5
+10
+3
+10
+1
+Normalized L2 Rec. Error
+c = 0.9
+c = 0.7
+c = 0.5
+c = 0.3
+Figure 8. Trade-off between number of ﬁxed point iterations and reconstruction error (log scale) for computing the inverse for different
+normalization coefﬁcients of trained invertible ResNets (on CIFAR10). The reconstruction error decays quickly. 5-20 iterations are
+sufﬁcient respectively to obtain visually perfect reconstructions. Note that one iteration corresponds to the time for one forward pass, thus
+inversion is approximately 5-20 times slower than inference. This corresponds to a reconstruction time of 0.15-0.75 seconds for a batch of
+100 CIFAR10 images with 5-20 iterations and 4.3 seconds with 100 iterations.
+
+================================================================================
+PAGE 18
+================================================================================
+
+Invertible Residual Networks
+E. Evaluating the Bias of Our Log-determinant Estimator
+Here we numerically evaluate the bias of the log-determinant estimator used to train our generative models (Equation (4)).
+We compare the true value (computed via brute-force) with the estimator’s mean and standard deviation as the number of
+terms in the power series is increased. After 10 terms, the estimator’s bias is negligible and after 20 terms it is numerically 0.
+This is averaged over 1000 test examples.
+# Terms
+Bits/Dim
+Figure 9. Convergence of approximation error of log-determinant estimator when varying the number of terms used in the power series.
+The variance is due to the stochastic trace estimator.
+F. Additional Samples of i-ResNet ﬂow
+CIFAR10 samples.
+MNIST samples.

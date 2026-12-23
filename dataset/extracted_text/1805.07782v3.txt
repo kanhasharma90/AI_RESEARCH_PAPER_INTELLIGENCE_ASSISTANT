@@ -1,0 +1,1150 @@
+PAPER ID: 1805.07782v3
+NUMBER OF PAGES: 21
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Model Aggregation via Good-Enough Model Spaces
+Neel Guha
+CMU
+nguha@cmu.edu
+Virginia Smith
+CMU
+smithv@cmu.edu
+June 6, 2019
+Abstract
+In many applications, the training data for a machine learning task is partitioned across
+multiple nodes, and aggregating this data may be infeasible due to communication, privacy, or
+storage constraints. Existing distributed optimization methods for learning global models in
+these settings typically aggregate local updates from each node in an iterative fashion. However,
+these approaches require many rounds of communication between nodes, and assume that
+updates can be synchronously shared across a connected network. In this work, we present
+Good-Enough Model Spaces (GEMS)1, a novel framework for learning a global model by carefully
+intersecting the sets of "good-enough" models across each node. Our approach utilizes minimal
+communication and does not require sharing of data between nodes. We present methods for
+learning both convex models and neural networks within this framework and discuss how small
+samples of held-out data can be used for post-learning ﬁne-tuning. In experiments on image and
+medical datasets, our approach on average improves upon other baseline aggregation techniques
+such as ensembling or model averaging by as much as 15 points (accuracy).
+1
+Introduction
+There has been signiﬁcant work in designing distributed optimization methods in response to
+challenges arising from a wide range of large-scale learning applications. These methods typically
+aim to train a global model by performing numerous communication rounds between distributed
+nodes. However, most approaches treat communication reduction as an objective, not a constraint,
+and seek to minimize the number of communication rounds while maintaining model performance.
+Less explored is the inverse setting—where the communication budget is ﬁxed and we aim to
+maximize accuracy while restricting communication to only a few rounds. These few-shot model
+aggregation methods can be beneﬁcial when any of the following conditions hold:
+• Limited network infrastructure: Distributed optimization methods typically require a con-
+nected network to support the synchronized collection of numerous learning updates (i.e. gradients).
+Such a network can be diﬃcult to set up and maintain, especially in settings where nodes may
+represent diﬀerent organizational entities (e.g., a network of diﬀerent hospitals) [3].
+1Code available at https://github.com/neelguha/gems
+1
+arXiv:1805.07782v3  [cs.LG]  4 Jun 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+• Privacy and data ephemerality: Privacy policies or regulations like GDPR may require nodes
+to periodically delete the raw local data [10]. Few-shot methods enable learning an aggregate
+model in ephemeral settings, where a node may lose access to its raw data. Additionally, as fewer
+messages are sent between nodes, these methods have the potential to oﬀer increased privacy
+beneﬁts.
+• Extreme asynchrony: Even in settings where privacy is not a concern, messages from distributed
+nodes may be unevenly spaced and sporadically communicated over days, weeks, or even months
+(e.g., in the case of remote sensor networks). Few-shot methods drastically limit communication
+and thus reduce the wall-clock time required to learn an aggregate model.
+Throughout this paper, we reference a simple motivating example. Consider two hospitals, A
+and B, which each maintain private (unshareable) patient data pertinent to some disease. As A
+and B are geographically distant, the patients they serve sometimes exhibit diﬀerent symptoms.
+Without sharing the raw training data, A and B would like to jointly learn a single model capable of
+generalizing to a wide range of patients. The prevalent learning paradigm in this setting—distributed
+or federated optimization—dictates that A and B share iterative model updates (e.g., gradient
+information) over a network. This scenario can face many of the challenges described above, as
+hospitals operate under strict privacy practices, and may face legal, administrative, or ethical
+constraints prohibiting a shared connected network for training [3, 16, 23, 28].
+As a promising alternative, we present Good-Enough Model Spaces (GEMS), a framework for learning
+an aggregate model over distributed nodes within a small number of communication rounds. Our
+framework draws inspiration from work in version space learning, an approach for characterizing
+the set of logical hypotheses consistent with available data [19]. Intuitively, the key idea in GEMS
+is to leverage the fact that many possible hypotheses may yield ‘good enough’ performance for
+a node’s learning task on local data, and that considering the intersection between these sets of
+hypotheses (across nodes) can allow us to compute a global model quickly and easily. Despite the
+simplicity of the proposed approach, we ﬁnd that it can signiﬁcantly outperform other baselines
+such as ensembling or model averaging.
+We make the following contributions in this work. First, we present a general formulation of the
+GEMS framework. The framework itself is highly ﬂexible, applying generally to black-box models and
+heterogeneous partitions of data. Second, we oﬀer methods for calculating the ‘good-enough’ model
+space on each node. Our methods are simple and interpretable in that each node only communicates
+its locally optimal model and a small amount of metadata corresponding to local performance. In the
+context of the above example, GEMS serves to reduce the coordination costs for A and B, enabling
+them to easily learn an aggregate model in a regime that does not require communicating incremental
+gradient updates. Finally, we empirically validate GEMS on both standard image benchmarks (MNIST
+and CIFAR-10) as well as a domain-speciﬁc health dataset. We consider learning convex classiﬁers
+and neural networks in standard distributed settings, as well as scenarios in which some small global
+held-out data may be used for ﬁne-tuning. On average, we ﬁnd that GEMS increases the accuracy of
+local baselines by 11 points and performs 43% as well as a non-distributed model. With additional
+ﬁne-tuning, GEMS increases the accuracy of local baselines by 43 points and performs 88% as well the
+non-distributed model. Our approach consistently outperforms other model aggregation baselines
+such as model averaging, and can either match or exceed the performance of ensemble methods with
+many fewer parameters.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+2
+Related Work
+Distributed Learning. Current distributed and federated learning approaches typically rely on
+iterative optimization techniques to learn a global model, continually communicating updates between
+nodes until convergence is reached. To improve the overall runtime, a key goal in most distributed
+learning methods is to minimize communication for some ﬁxed model performance. To this end,
+numerous methods have been proposed for communication-eﬃcient and asynchronous distributed
+optimization [e.g., 6, 7, 15, 18, 21, 22, 25]. In this work, our goal is instead to maximize performance
+for a ﬁxed communication budget (e.g., only one or possibly a few rounds of communication).
+One-shot/Few-shot Methods. While simple one-shot distributed communication schemes, such
+as model averaging, have been explored in convex settings [1, 17, 22, 30, 31], guarantees typically rely
+on data being partitioned in an IID manner and over a small number of nodes relative to the total
+number of samples. Averaging can also perform arbitrarily poorly in non-convex settings, particularly
+when the local models converge to diﬀering local optima [18, 27]. Other one-shot schemes leverage
+ensemble methods, where an ensemble is constructed from models trained on distinct partitions of
+the data [4, 17, 27]. While these ensembles can often yield good performance in terms of accuracy, a
+concern is that the resulting ensemble size can become quite large. In Section 4, we compare against
+these one-shot baselines empirically, and ﬁnd that GEMS can outperform both simple averaging and
+ensembles methods while requiring signiﬁcantly fewer parameters.
+Meta-learning, multi-task learning and transfer learning. The goals of meta-learning, multi-
+task learning, and transfer learning are seemingly related, as these works aim to share knowledge
+from one learning process onto others. However, in the case of transfer learning, methods are
+typically concerned with one-way transfer—i.e., optimizing the performance of a single target model,
+not jointly aggregating knowledge between multiple models [20]. In meta-learning and multi-task
+learning, such joint optimization is performed, but similar to traditional distributed optimization
+methods, it is assumed that these models can be updated in an iterative fashion, with potentially
+numerous rounds of communication performed throughout the training process [8, 9].
+Version Spaces. In developing GEMS, we draw inspiration from work in version space learning, an
+approach for characterizing the set of logical hypotheses consistent with available data [19]. Similar
+to [2], we observe that if each node communicates its version space to the central server, the server
+can return a consistent hypothesis in the intersection of all node version spaces. However, [2, 19]
+assume that the hypotheses of interest are consistent with the observed data, i.e., they perfectly
+predict the correct outcomes. Our approach signiﬁcantly generalizes this notion to explore imperfect,
+noisy hypotheses spaces as more commonly observed in practice.
+3
+Good-Enough Model Spaces (GEMS)
+As in traditional distributed learning, we assume a training set S = {(xi, yi)}m
+i=1 drawn from DX×Y
+is divided amongst K nodes2 in a potentially non-IID fashion. We deﬁne Sk := {(xk
+1, yk
+1), ...} as the
+subset of training examples belonging to node k, such that PK
+k=1 |Sk| = m, and assume that a single
+node (e.g., a central server) can aggregate updates communicated in the network. Fixing a function
+2We use ‘node’ to refer abstractly to distributed entities such as devices, machines, organizations, etc.
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+Figure 1: Depiction of GEMS
+class H, our goal is to learn an aggregate model hG ∈H that approximates the performance of the
+optimal model h∗∈H over S while limiting communication to one (or possibly a few) rounds of
+communication.
+In developing a method for model aggregation, our intuition is that the aggregate model should be
+at least good-enough over each node’s local data, i.e., it should achieve some minimum performance
+for the task at hand. Thus, we can compute hG by having each node compute and communicate a
+set of locally good-enough models to a central server, which learns hG from the intersection of these
+sets.
+Formally, let Q : (H, {(xi, yi)}d) →{−1, 1} denote a model evaluation function, which determines
+whether a given model h is good-enough over a sample of d data points {(xi, yi)}d ⊆S. In this
+work, deﬁne "good-enough" in terms of the accuracy of the model h and a threshold ϵ:
+Q(h, {(xi, yi)}d) =
+
+
+
+1
+1
+d
+Pd
+i=1 I{h(xi) = yi} ≥ϵ
+−1
+else
+(1)
+Using these model evaluation functions, we formalize the proposed approach for model aggre-
+gation, GEMS, in Algorithm 1.
+In GEMS, each node k = 1, ..., K computes the set of models
+Hk = {h1, ..., hn|hi ∈H, Qk(hi, Sk) = 1} and sends this set to the central node. After collecting
+H1, ...HK, the central node selects hG from the intersection of the sets, ∩kHk. When granted access
+to a small sample of public data, the server can additionally use this auxiliary data further ﬁne-tune
+the selected h ∈∩kHk, an approach we discuss in Section 3.3.
+Figure 1 visualizes this approach for a model class with only two weights (w1 and w2) and two
+nodes ("red" and "blue"). The ‘good-enough’ model space, Hk, for each node is a set of regions
+over the weight space (the blue regions correspond to one node and the red regions correspond to
+second node). The ﬁnal aggregate model, hG, is selected from the area in which the spaces intersect.
+Section 4.6 empirically analyzes when intersections may not exist. In practice, ﬁnding an intersection
+depends on (1) how ϵ is set for each node, and (2) the complexity of the task with respect to the
+model.
+For a ﬁxed hypothesis class H, applying Algorithm 1 requires two components: (i) a mechanism for
+computing Hk over every node, and (ii) a mechanism for identifying the aggregate model, hG ∈∩kHk.
+In this work, we present such methods for two types of models: convex models (Section 3.1) and
+neural networks (Section 3.2). For convex models, we ﬁnd that Hk can be approximated as Rd-ball
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+in the parameter space, requiring only a single round of communication between nodes to learn hG.
+For neural networks, we apply Algorithm 1 to each layer in a step-wise fashion, and compute Hk as
+a set of independent Rd-balls corresponding to every neuron in the layer. This requires one round of
+communication per layer (a few rounds for the entire network).
+Algorithm 1 GEMS Meta-Algorithm
+1: Input: S = {(xi, yi)}m
+i=1
+2: for k = 1, · · · , m in parallel do
+3:
+Node k computes good-enough model space, Hk, according to (1)
+4: end for
+5: Return intersection hG ∈∩kHk
+3.1
+Convex Classiﬁers
+Consider a convex classiﬁer fw(·) parameterized by a weight vector w ∈Rd. Below, we describe the
+two key steps of GEMS (Algorithm 1) for such classiﬁers, including construction of the good-enough
+models, Hk, and computation of the intersection, hG.
+For each node k, we can compute the set of good-enough models, Hk, as an Rd-ball in the parameter
+space, represented as a tuple (ck ∈Rd, rk ∈R) corresponding to the center and radius. Formally,
+Hk = {w ∈Rd|||ck −w||2 ≤rk}. While this is a simple notion of a model space, we ﬁnd that it
+works well in practice (Section 4), and has the added beneﬁt of reducing communication costs, as
+each node only needs to share its center ck and radius rk. Fixing ϵ as our minimum acceptable
+performance, we want to compute Hk according to (1) such that ∀w ∈Hk, Q(w, Sk) = 1. In other
+words, every model contained within the d-ball should have an accuracy greater than or equal to
+ϵ.
+Construction. Algorithm 2 presents the Hk construction algorithm for node k and data Sk,
+where
+w∗
+k = arg min
+w
+1
+|Sk|
+|Sk|
+X
+i=1
+ℓ(fw(xi), yi) ,
+ϵ is ﬁxed a hyperparameter, and Q(·) is a minimum accuracy threshold deﬁned according to (1). In
+Algorithm 2, Rmax and ∆deﬁne the scope and stopping criteria for the binary search. Intuitively,
+Algorithm 2 approximates the maximum radius for an Rd ball centered at w∗
+k such that all points
+contained within the ball correspond to ’good-enough’ models (deﬁned by Q(·)).
+Intersection. After constructing the sets of good-enough models, Hk, GEMS computes an aggregate
+model in the intersection hG ∈∩kHk. Given K nodes with individual model spaces Hk = (ck, rk),
+we can pick a point in this intersection by solving:
+hG = arg min
+w
+K
+X
+k=1
+max(0, ||ck −w||2 −rk)
+(2)
+which takes a minimum value of 0 when w ∈∩kHk. In practice, we solve 2 via gradient descent.
+As we discuss in Section 3.3, this w can be improved by ﬁne-tuning on a limited sample of publicly
+available data. In practice, we observe that this simple Rd ball construction can also be extended to
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+ellipsoids by letting the radius vary across diﬀerent dimensions. The minor modiﬁcations required
+for this are discussed in Appendix A.
+Algorithm 2 ConstructBall
+1: Input: k, fw(·), Q(·),w∗
+k Sk = {(xk
+1, yk
+1), ..}, Rmax, ∆
+2: Sets ck to w∗
+k.
+3: Initialize Rlower = 0, Rupper = Rmax
+4: while Rupper −Rlower > ∆do
+5:
+Set R = Avg(Rupper, Rlower)
+6:
+Sample w1, ..., wp from surface of BR(ck)
+7:
+if Q(fw′, Sk) = 1, ∀w′ = w1, ..., w′
+p then
+8:
+Set Rlower = R
+9:
+else
+10:
+Set Rupper = R
+11:
+end if
+12: end while
+13: Return Hk
+3.2
+Neural Networks
+We additionally consider GEMS with a simple class of neural networks, multi-layer perceptrons (MLPs).
+First, we observe that the ﬁnal layer of an MLP is a linear model. Hence, we can apply the method
+above with no modiﬁcation. However, the input to this ﬁnal layer is a set of stacked, non-linear
+transformations which extract feature from the data. For these layers, the approach presented above
+faces two challenges:
+1. Node speciﬁc features: When the distribution of data is non-IID across nodes, diﬀerent nodes
+may learn diﬀerent feature extractors in lower layers.
+2. Model isomorphisms: It is well-known that MLPs are highly sensitive to weight initializa-
+tion [11]. Two models trained on the same set of samples (with diﬀerent initializations) may
+have equivalent behavior despite learning diﬀerent weights. In particular, reordering a model’s
+hidden neurons (within the same layer) may not alter the model’s predictions, but corresponds
+to a diﬀerent weight vector w.
+In order to construct Hk for hidden layers, we modify the approach presented in Section 3.1, applying
+it to individual hidden neurons. Formally, let the ordered set [f j
+w1(·), ..., [f j
+wL(·)] correspond to the
+set of L hidden neurons in layer j. Here, f j
+wl(·) = g(wT
+l zj−1) denotes the function computed by
+the l-th neuron over the output from the previous layer zj−1, with g(·) corresponding to some
+non-linearity (e.g. ReLU). Fixing an indexed ordering over d data points, let zj
+l = [(zj
+l )1, ..., (zj
+l )d]
+denote the vector of activations produced by f j
+wl(·). Similar to the model evaluation function, Q
+in (1), we can deﬁne an alternative Q over a neuron in terms of zj−1 and zj
+l (the neuron’s input
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+Figure 2: In GEMS, the aggregate hidden layer is composed of intersections between diﬀerent neurons
+from node local models.
+and output):
+Qneuron(w′, {((zj−1)i, (zj
+l )i)}d) =
+
+
+
+1
+1
+d
+qPd
+i=1
+ f j
+w′(zj−1)i) −(zj
+l )i
+2 ≤ϵj
+−1
+else
+(3)
+Broadly, Qneuron returns 1 if the output of fw′ over zj−1 is within ϵ of zj
+l , and −1 otherwise.
+Using this neuron-speciﬁc evaluation function, we can now apply Algorithm 2 to each neuron.
+Formally:
+1. Each node k learns a locally optimal model mk, with optimal neuron weights wj
+l
+∗, over all j, l.
+2. Fix hidden layer j = 1. Apply Algorithm 2 to each hidden neuron [f j
+w1(·), ..., [f j
+wL(·)], with Q(·)
+according to (3) with hyperparameter ϵj. Denote the Rd ball constructed for neuron l as Hk
+j,l.
+3. Each node communicates its set Hk
+j,· = [Hk
+j,1, ..., Hk
+j,L] to the central server which constructs the
+aggregate hidden layer fGj,· such ∀i, k, ∃i′ : fGj,i′ ∈Hk
+j,i. This is achieved by greedily applying (2)
+to tuples in the cartesian product H1
+j,· × ... × HK
+j,·. Neurons for which no intersection exists are
+included in fGj,·, thus trivially ensuring the condition above.
+4. The server sends hGj,· to each node, which insert hGj,· at layer j in their local models and retrain
+the layers above j.
+Steps (1)-(4) can be repeated until no hidden layers remain. We note that step (3) can be expensive
+when there are a large number of hidden neurons L and nodes K, as |H1
+j,· × ... × HK
+j,·| increases
+exponentially. A simplifying assumption is that if Hk
+j,i and Hk
+j,l are ‘far’, then the likelihood of
+intersection is low. Using this intuition, we can make the method more scalable by performing
+k-means clustering over all neurons. In step (3), we now only look for intersections between tuples
+of neurons in the same cluster. Neurons for which no intersection exists are included in fGj,·. We
+explore this procedure empirically in Section 4. For notational clarity, we denote the number of
+clusters with which k-means is run as mϵ, in order to distinguish it from node index k. Figure
+2 displays this intersection procedure. Neurons with intersecting Hk
+j are denoted by the same
+color.
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+3.3
+Fine-tuning
+In many contexts, a small sample of public data, Spublic, may be available to the central server.
+For example, this may correspond to a public research dataset, or to nodes that have waived
+their privacy right for some data. In these scenarios, the coordinating server can ﬁne-tune HG on
+Spublic by updating the weights for a small number of epochs. In Section 4.2 and 4.3, we ﬁnd that
+ﬁne-tuning is particularly useful for improving the quality of the GEMS model, hG, compared to other
+baselines.
+4
+Evaluation
+We now present the empirical results to validate the eﬀectiveness of GEMS. In Section 4.1, we brieﬂy
+describe our experimental setup. In Section 4.2 we apply GEMS to logistic regression models, and
+in Section 4.3 we apply GEMS to two layer neural networks. In Section 4.4, we demonstrate that
+ﬁne-tuning is particularly beneﬁcial for the GEMS model compared to other baselines. Finally, we
+discuss the eﬀect of ϵ on model size in Sections 4.5.
+4.1
+Experimental Setup
+Datasets. We explore results on three datasets: MNIST [14], CIFAR-10 [13], and HAM10000 [29],
+a medical imaging dataset. HAM10000 (HAM) consists of images of skin lesions, and our model
+is tasked with distinguishing between 7 types of lesions. Full details on all datasets can be found
+in Appendix B.1. We split all three datasets into disjoint train, test, and validation splits. Train
+and validation sets were then further partitioned across diﬀerent nodes. All results are reported on
+the test set. To demonstrate the eﬀectiveness of our approach in diﬃcult heterogeneous settings,
+we partitioned data by label, such that all train/validation images corresponding to a particular
+label would be assigned to the same node. Full details on partitioning can be found in Appendix
+B.2.
+Baselines. In Section 4.2 and 4.3, we evaluate against the following single-model baselines:
+• Global: A model trained on data aggregated across all nodes. This is an unachievable ideal, as it
+requires nodes to share data.
+• Local: A model trained locally on a node, with only data belonging to that node. When reporting
+the global performance, we average the performance of each node’s local model.
+• Naive Average: A model produced by averaging the parameters of each local model.
+In Section 4.5, we evaluate against an ensemble baseline. We create a majority-vote ensemble from
+node local models, with random selection for ties. We ﬁnd that GEMS is more parameter eﬃcient,
+delivering better performance with few parameters.
+For GEMS, we present two results. First, we report the accuracy of a model learned applying either
+the convex or non-convex variant of Algorithm 2. Next, we also report the accuracy after ﬁne-tuning
+this model on a small sample of public data (described in more detail below). Each node computes
+Hk over the local node validation split. We report the average accuracy (and standard deviation) of
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+all results over 5 trials. Randomness across trials stems from weight initialization—i.e., each node’s
+local model is initialized with diﬀerent weights in each trial.
+4.2
+Convex Classiﬁers
+We evaluate the convex variant of GEMS on logistic regression classiﬁers. The results for all three
+datasets for over 5 nodes are presented in Table 1. Fine-tuning consists of updating the weights of
+the GEMS model for 5 epochs over a random sample of 1000 images from the aggregated validation
+data. Training details are provided in Appendix B.3.
+Results in Table 1 correspond to the ellipsoidal variant of GEMS, where the relative ratios of radii
+axes are computed in proportion to each parameter’s Fisher information (Appendix A). GEMS
+comprehensively outperforms both local models and naive averaging. Fine-tuned GEMS signiﬁcantly
+outperforms all baselines, and comes relatively close to the global model. We use ϵ = 0.40 for
+MNIST, ϵ = 0.20 for HAM, and ϵ = 0.20 for CIFAR-10 (over 5 nodes). Complete results over
+additional agent partitions are described in Appendix C.1.
+Table 1: Convex Results (K = 5)
+Dataset
+Global
+Local
+Averaged
+GEMS
+GEMS Tuned
+MNIST
+0.926 (0.001)
+0.198 (0.010)
+0.444 (0.028)
+0.456 (0.020)
+0.877 (0.005)
+CIFAR-10
+0.597 (0.007)
+0.178 (0.010)
+0.154 (0.024)
+0.210 (0.020)
+0.499 (0.016)
+HAM
+0.559 (0.002)
+0.237 (0.050)
+0.185 (0.002)
+0.348 (0.048)
+0.530 (0.009)
+4.3
+Neural Networks
+We evaluate the non-convex variant of GEMS on simple two layer feedforward neural networks (Table
+2). The precise network conﬁguration and training details are outlined in Appendix B.4. Fine-tuning
+consists of updating the last layer’s weights of the GEMS model for 5 epochs over a random sample of
+1000 images from the aggregated validation data. In the majority of cases, the untuned GEMS model
+outperforms the local/average baselines. Fine-tuning has a signiﬁcant impact, and ﬁne-tuned GEMS
+outperforms the local/average baselines. Additional results are provided in Appendix C.2.
+Table 2: NN Results (K = 5)
+Dataset
+Global
+Local
+Averaged
+GEMS
+GEMS Tuned
+MNIST
+0.965 (0.001)
+0.199 (0.010)
+0.259 (0.039)
+0.439 (0.044)
+0.886 (0.007)
+CIFAR-10
+0.651 (0.004)
+0.183 (0.009)
+0.128 (0.023)
+0.223 (0.011)
+0.502 (0.011)
+HAM
+0.606 (0.006)
+0.250 (0.048)
+0.153 (0.018)
+0.190 (0.002)
+0.544 (0.017)
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+Figure 3: Comparative eﬀects of ﬁne-tuning for GEMS vs Baselines (Convex)
+Figure 4: Comparative eﬀects of ﬁne-tuning for GEMS vs Baselines (Neural Network)
+4.4
+Fine-tuning
+The results in Table 1 and 2 suggest that ﬁne-tuning can have a signiﬁcant eﬀect on the GEMS
+model. In this section, we demonstrate that the beneﬁt of ﬁne-tuning is disproportionate: ﬁne-tuned
+GEMS outperforms the ﬁne-tuned baselines. We apply the same ﬁne-tuning technique to each node’s
+local model (ﬁne-tuned local) and the parameter average of all node local models (ﬁne-tuned
+average). In addition, we compare to a model trained solely on the public sample used for ﬁne-tuning
+(raw).
+We can evaluate the eﬀect of ﬁne-tuning as the number of public data samples (the size of the tuning
+set) changes. In convex settings (Figure 3), ﬁne-tuned GEMS performs comparably to the ﬁne-tuned
+average model, and both outperform ﬁne-tuning the other baselines. In non-convex settings (Figure
+4), ﬁne-tuned GEMS consistently outperforms the ﬁne-tuned baselines, regardless of the sample size.
+This suggest that the GEMS model is learning weights that are more amenable to ﬁne-tuning, and
+are perhaps able to capture better representations for the overall task. Though this advantage
+diminishes as the tuning sample size increases, the advantage of GEMS is especially pronounced
+for smaller samples. With just 100 public data samples, GEMS achieves an average improvement
+(accuracy) of 22.6 points over raw training, 15.1 points over the ﬁne-tuned average model, and 26.8
+points over the ﬁne-tuned local models.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+4.5
+Model Size
+In non-convex settings, GEMS provides a modular framework to tradeoﬀbetween the model size and
+performance, via hyperparameters mϵ (the number of clusters created when identifying intersections)
+and ϵj (the maximum output deviation allowed for hidden neurons). Intuitively, both parameters
+control the number of hidden neurons in the aggregate model hG. Table 3 compares adjustments for
+ϵj and mϵ on CIFAR-10 for 5 nodes against an ensemble of local node models. We observe that the
+GEMS performance correlates with the number of hidden neurons, and that GEMS outperforms the
+ensemble method at all settings (despite having fewer parameters). We observe a similar trend for
+HAM and MNIST, which are presented in more detail in Appendix C.3.
+Table 3: Model Size Results (CIFAR-10, K = 5)
+Method
+Accuracy
+# hidden neurons
+Tuned GEMS (mϵ = 150, ϵj = 0.7)
+0.454 (0.018)
+163.40 (1.20)
+Tuned GEMS (mϵ = 150, ϵj = 0.5)
+0.492 (0.012)
+246.20 (8.93)
+Tuned GEMS (mϵ = 200, ϵj = 0.3)
+0.502 (0.011)
+379.60 (6.68)
+Tuned GEMS (mϵ = 100, ϵj = 0.3)
+0.501 (0.011)
+386.00 (18.76)
+Ensemble
+0.194 (0.005)
+500.00 (0.0)
+4.6
+Intersection Analysis
+A natural question to ask in GEMS is how sensitive the results are to the hyperparameter, ϵ. In certain
+cases, GEMS may not ﬁnd an intersection between diﬀerent nodes when the task is too complex
+for the model, or ϵ is set too high. In practice, we observe that ﬁnding an intersection requires
+being conservative (i.e., low values) when setting ϵ for each node. We explain this by our choice
+to represent Hk as a Rd ball. Although Rd balls are easy to compute and intersect, they may be
+fairly coarse approximations of the actual good-enough model space. This suggests that the current
+results may be improved even further by considering methods for computing/intersecting more
+complex model spaces. To illustrate node behavior at diﬀerent settings of ϵ, we defer the reader to
+experiments performed in Appendix C.4.
+5
+Conclusion
+In summary, we introduce good-enough model spaces (GEMS), an intuitive framework for learning an
+aggregate model across distributed nodes within one round of communication (for convex models)
+or a few rounds of communication (for neural networks). Our method is both simple and eﬀective,
+requiring that nodes only communicate their locally optimal models and corresponding good-enough
+model space. We achieve promising results with relatively simple approximations of the good-enough
+model space and on average achieve 88% of the accuracy of the ideal non-distributed model. In
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+future work, we intend to explore more complex representations of the good-enough model space
+and believe these could signiﬁcantly improve performance.
+6
+Acknowledgements
+We thank Tian Li, Michael Kuchnik, Anit Kumar Sahu, Otilia Stretcu, and Yoram Singer for their
+helpful comments. This work was supported in part by the National Science Foundation grant
+IIS1838017, a Google Faculty Award, a Carnegie Bosch Institute Research Award, and the CONIX
+Research Center. Any opinions, ﬁndings, and conclusions or recommendations expressed in this
+material are those of the author(s) and do not necessarily reﬂect the National Science Foundation or
+any other funding agency.
+References
+[1] Y. Arjevani and O. Shamir. Communication complexity of distributed convex learning and
+optimization. In Neural Information Processing Systems, pages 1756–1764, 2015.
+[2] M. F. Balcan, A. Blum, S. Fine, and Y. Mansour.
+Distributed learning, communication
+complexity and privacy. In Conference on Learning Theory, pages 26–1, 2012.
+[3] K. Chang, N. Balachandar, C. Lam, D. Yi, J. Brown, A. Beers, B. Rosen, D. L. Rubin, and
+J. Kalpathy-Cramer. Distributed deep learning networks among institutions for medical imaging.
+Journal of the American Medical Informatics Association, 25(8):945–954, 2018.
+[4] N. V. Chawla, L. O. Hall, K. W. Bowyer, and W. P. Kegelmeyer. Learning ensembles from bites:
+A scalable and accurate approach. Journal of Machine Learning Research, 5(Apr):421–451,
+2004.
+[5] F. Chollet et al. Keras. https://keras.io, 2015.
+[6] J. Dean, G. Corrado, R. Monga, K. Chen, M. Devin, Q. V. Le, M. Mao, M. Ranzato, A. Senior,
+P. Tucker, K. Yang, and A. Ng. Large scale distributed deep networks. In Neural Information
+Processing Systems, pages 1223–1231, 2012.
+[7] O. Dekel, R. Gilad-Bachrach, O. Shamir, and L. Xiao. Optimal Distributed Online Prediction
+Using Mini-Batches. Journal of Machine Learning Research, 13:165–202, 2012.
+[8] T. Evgeniou and M. Pontil. Regularized multi–task learning. In Proceedings of the Tenth ACM
+SIGKDD International Conference on Knowledge Discovery and Data Mining, pages 109–117.
+ACM, 2004.
+[9] C. Finn, P. Abbeel, and S. Levine. Model-agnostic meta-learning for fast adaptation of deep
+networks. In International Conference on Machine Learning, pages 1126–1135, 2017.
+[10] Gdpr: Right to be forgotten. https://gdpr-info.eu/issues/right-to-be-forgotten/.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+[11] X. Glorot and Y. Bengio. Understanding the diﬃculty of training deep feedforward neural
+networks. In International Conference on Artiﬁcial Intelligence and Statistics, pages 249–256,
+2010.
+[12] J. Kirkpatrick, R. Pascanu, N. Rabinowitz, J. Veness, G. Desjardins, A. A. Rusu, K. Milan,
+J. Quan, T. Ramalho, A. Grabska-Barwinska, et al. Overcoming catastrophic forgetting in
+neural networks. Proceedings of the National Academy of Sciences, 114(13):3521–3526, 2017.
+[13] A. Krizhevsky and G. Hinton. Learning multiple layers of features from tiny images. Technical
+report, Citeseer, 2009.
+[14] Y. LeCun, L. Bottou, Y. Bengio, P. Haﬀner, et al. Gradient-based learning applied to document
+recognition. Proceedings of the IEEE, 86(11):2278–2324, 1998.
+[15] M. Li, D. G. Andersen, A. J. Smola, and K. Yu. Communication eﬃcient distributed machine
+learning with the parameter server. In Neural Information Processing Systems, pages 19–27,
+2014.
+[16] P. McClure, C. Y. Zheng, J. Kaczmarzyk, J. Rogers-Lee, S. Ghosh, D. Nielson, P. A. Bandettini,
+and F. Pereira. Distributed weight consolidation: A brain segmentation case study. In Neural
+Information Processing Systems, pages 4093–4103, 2018.
+[17] R. Mcdonald, M. Mohri, N. Silberman, D. Walker, and G. S. Mann. Eﬃcient large-scale
+distributed training of conditional maximum entropy models. In Neural Information Processing
+Systems, pages 1231–1239, 2009.
+[18] B. McMahan, E. Moore, D. Ramage, S. Hampson, and B. A. y Arcas. Communication-eﬃcient
+learning of deep networks from decentralized data. In International Conference on Artiﬁcial
+Intelligence and Statistics, 2017.
+[19] T. M. Mitchell. Version spaces: an approach to concept learning. Technical report, Stanford
+University, Department of Computer Science, 1978.
+[20] S. J. Pan and Q. Yang. A survey on transfer learning. IEEE Transactions on Knowledge and
+Data Engineering, 22(10):1345–1359, 2009.
+[21] B. Recht, C. Re, S. Wright, and F. Niu. Hogwild: A lock-free approach to parallelizing stochastic
+gradient descent. In Neural Information Processing Systems, pages 693–701, 2011.
+[22] O. Shamir, N. Srebro, and T. Zhang. Communication-eﬃcient distributed optimization using
+an approximate newton-type method. In International Conference on Machine Learning, pages
+1000–1008, 2014.
+[23] M. J. Sheller, G. A. Reina, B. Edwards, J. Martin, and S. Bakas. Multi-institutional deep
+learning modeling without sharing patient data: A feasibility study on brain tumor segmentation.
+In International MICCAI Brainlesion Workshop, pages 92–104. Springer, 2018.
+[24] K. Simonyan and A. Zisserman.
+Very deep convolutional networks for large-scale image
+recognition. arXiv preprint arXiv:1409.1556, 2014.
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+[25] V. Smith, S. Forte, C. Ma, M. Takac, M. I. Jordan, and M. Jaggi. Cocoa: A general framework
+for communication-eﬃcient distributed optimization. Journal of Machine Learning Research,
+18:1–47, 2018.
+[26] N. Srivastava, G. Hinton, A. Krizhevsky, I. Sutskever, and R. Salakhutdinov. Dropout: a
+simple way to prevent neural networks from overﬁtting. Journal of Machine Learning Research,
+15(1):1929–1958, 2014.
+[27] S. Sun, W. Chen, J. Bian, X. Liu, and T.-Y. Liu. Ensemble-compression: A new method for
+parallel training of deep neural networks. In Joint European Conference on Machine Learning
+and Knowledge Discovery in Databases, pages 187–202. Springer, 2017.
+[28] V. Tresp, J. M. Overhage, M. Bundschus, S. Rabizadeh, P. A. Fasching, and S. Yu. Going
+digital: a survey on digitalization and large-scale data analytics in healthcare. Proceedings of
+the IEEE, 104(11):2180–2206, 2016.
+[29] P. Tschandl, C. Rosendahl, and H. Kittler. The HAM10000 dataset: A large collection of
+multi-source dermatoscopic images of common pigmented skin lesions. CoRR, abs/1803.10417,
+2018.
+[30] Y. Zhang, M. Wainwright, and J. Duchi. Communication-eﬃcient algorithms for statistical
+optimization. In Neural Information Processing Systems, pages 1502–1510, 2012.
+[31] M. Zinkevich, M. Weimer, L. Li, and A. J. Smola. Parallelized stochastic gradient descent. In
+Neural Information Processing Systems, pages 2595–2603, 2010.
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+A
+Non-Uniform Rd Balls
+Algorithm 2 approximates the good-enough model space on node k as BR(w∗
+k), where w∗
+k corresponds
+to the locally optimal weights on node k and R is estimated on local validation data. An Rd ball
+is a coarse approximation of the good-enough model space, and assumes that good-enough model
+space is equally sensitive to perturbations over all parameters.
+A reasonable alternative is to model the good-enough model space as an ellipsoid, which is more
+sensitive to perturbations on certain parameters. Fixing axis radii r1, ..., rd, the good-enough model
+space is given by:
+Hk =
+
+w ∈Rd
+
+d
+X
+i=1
+(wi −w∗
+ki)2
+r2
+i
+≤1
+
+(4)
+The larger the radii for a particular parameter, the more variation is allowed (while still remaining
+in Hk). Thus, ri should implicitly capture the eﬀect of wi on the model’s output (i.e. the sensitivity
+of wi). In practice, this can be computed by the inverse Fisher information [12]. For computed
+Fisher information values F1, . . . , Fd over w∗
+k1, . . . w∗
+kd:
+ri = max
+minj Fj
+Fi
+, c
+
+· R
+(5)
+where 0 < c < 1. This forces cR ≤ri ≤R, guaranteeing that the radius for the most sensitive
+parameter (i.e. with the highest Fisher information) scales by a constant factor c with the radius of
+the least sensitive parameter. In practice, Algorithm 2 can now be applied to approximate R, where
+in line (6) models are sampled from the surface of an ellipsoid with radii r1 · R, . . . , rd · R. When all
+parameters wi are equally sensitive, i.e. F1 = F2 = . . . Fd, then Hk generalizes to an Rd ball with
+radius R.
+For the convex results in Section 4.2, we ﬁnd that Fisher information based ellipsoids outperform
+ﬁxed radius Rd balls and report ellipsoidal results.
+B
+Experimental Setup
+B.1
+Preprocessing
+We describe preprocessing/featurization steps for our empirical results.
+MNIST. We used the standard MNIST dataset.
+CIFAR-10. We featurize CIFAR-10 (train, test, and validation sets) using a pretrained ImageNet
+VGG-16 model [24] from Keras. All models are learned on these featurized images.
+HAM10000. The HAM dataset consists of 10015 images of skin lesions. Lesions are classiﬁed
+as one of seven potential types: actinic keratoses and intraepithelial carcinoma (akiec), basal cell
+carcinoma (bcc), benign keratosis (bkl), dermatoﬁbroma (df), melanoma (mel), melanocytic nevi
+(nv), and vascular lesions (vasc). As Figure 5 shows, the original original dataset is highly skewed,
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+with almost 66% of images belonging to one class. In order to balance the dataset, we augment
+each class by performing a series of random transformations (rotations, width shifts, height shifts,
+vertical ﬂips, and horizontal ﬂips) via Keras [5]. We sample 2000 images from each class. We
+initially experimented with extracting ImageNet features (similar to our proceedure for CIFAR-10).
+However, training a model on these extractions resulted in poor performance. We constructed our
+own feature extractor, by training a simple convolutional network on 66% of the data, and trimming
+the ﬁnal 2 dense layers. This network contained 3 convolutional layers (32, 64, 128 ﬁlters with 3 × 3
+kernels) interspersed with 2 × 2 MaxPool layers, and followed by a single hidden layer with 512
+neurons.
+Figure 5: Distribution of classes for HAM
+B.2
+Data Partitioning
+Given K nodes, we partitioned each dataset in order to ensure that all images corresponding to
+the same class belonged to the same node. Table 4 provides an explicit breakdown of the label
+partitions for each of the three datasets, across the diﬀerent values of K we experimented with.
+Where possible, we partition data such that each node receives all images associated with a unique
+subset of the labels. An exception is made for HAM over 5 nodes, where labels 0 −4 are each
+assigned to unique nodes, and labels 5 and 6 are uniformly divided amongst the 5 nodes. Each
+node’s images are always unique - no image is replicated across multiple nodes.
+We divided each dataset into train, validation, and test splits. All training occurs exclusively on the
+train split and all results are reported for performance on the test split. We use the validation split
+to construct each node’s good-enough model space. We use a train/val/test split of 50000/5000/5000
+for MNIST and CIFAR-10. For HAM, we use a 80/10/10 percentage split (since no conventional
+train/test partitioning exists).
+B.3
+Convex Model Training
+Our convex model consists of a simple logistic regression classiﬁer. We train with Adam, a learning
+rate of 0.001, and a batch size of 32. We terminate training when training accuracy converges.
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+Dataset
+Number of nodes (K)
+Label Division
+MNIST
+2
+[{0, 1, 2, 3, 4}, {0, 1, 2, 3, 4}]
+MNIST
+3
+[{0, 1, 2}, {3, 4, 5}, {6, 7, 8, 9}]
+MNIST
+5
+[{0, 1}, {2, 3}, {4, 5}, {6, 7}, {8, 9}]
+CIFAR10
+2
+[{0, 1, 2, 3, 4}, {0, 1, 2, 3, 4}]
+CIFAR10
+3
+[{0, 1, 2}, {3, 4, 5}, {6, 7, 8, 9}]
+CIFAR10
+5
+[{0, 1}, {2, 3}, {4, 5}, {6, 7}, {8, 9}]
+HAM
+2
+[{0, 1, 2, 3}, {4, 5, 6}]
+HAM
+3
+[{0, 1}, {2, 3}, {4, 5, 6}]
+HAM
+5
+[{0, 5, 6}, {1, 5, 6}, {2, 5, 6}, {3, 5, 6}, {4, 5, 6}]
+Table 4: Label Partitions
+B.4
+Non-Convex Model Training
+Our non-convex model consists of a simple two layer feedforward neural network. For MNIST and
+HAM, we ﬁx the hidden layer size to 50 neurons. For CIFAR-10, we ﬁx the hidden layer size to
+100 neurons. We apply dropout [26] with a rate of 0.5 to the hidden layer. We train with Adam,
+a learning rate of 0.001, and a batch size of 32. We terminate training when training accuracy
+converges.
+C
+Additional Results
+C.1
+Convex Results
+Table 5 presents results for convex logistic regression over diﬀerent values of K. We use ϵ = 0.40 for
+MNIST, ϵ = 0.20 for HAM, and ϵ = 0.20 for CIFAR-10 (for K = 5 nodes).
+At each K, we compared the performance of modelling the good-enough model space as an ellipsoid
+or a Rd ball. We report the result corresponding to the best method. We found that using Rd balls
+as the good-enough model space (Hk) resulted in aggregate models almost exactly equivalent to the
+parameter average of all local models. In general, we observe that the performance of GEMS and
+the baseline decreases as K increases. However, the ﬁne-tuned GEMS performance stays relatively
+constant.
+C.2
+Non-Convex Results
+Table 6 presents the non-convex results (two layer neural network) for MNIST. We use ϵ = 0.7 for
+the ﬁnal layer, and let ϵj denote the deviation allowed for hidden neurons (speciﬁed in Eq 3).
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+Table 5: Convex Results
+Dataset
+K
+Global
+Local
+Averaged
+GEMS
+GEMS Tuned
+MNIST
+2
+0.926 (0.001)
+0.481 (0.027)
+0.780 (0.015)
+0.780 (0.015)
+0.889 (0.003)
+MNIST
+3
+0.926 (0.001)
+0.325 (0.042)
+0.705 (0.013)
+0.647 (0.033)
+0.878 (0.004)
+MNIST
+5
+0.926 (0.001)
+0.198 (0.010)
+0.444 (0.028)
+0.456 (0.020)
+0.877 (0.005)
+CIFAR-10
+2
+0.597 (0.006)
+0.385 (0.025)
+0.253 (0.027)
+0.234 (0.017)
+0.494 (0.009)
+CIFAR-10
+3
+0.597 (0.006)
+0.272 (0.064)
+0.203 (0.022)
+0.300 (0.040)
+0.495 (0.011)
+CIFAR-10
+5
+0.597 (0.006)
+0.178 (0.010)
+0.154 (0.024)
+0.210 (0.020)
+0.499 (0.016)
+HAM
+2
+0.559 (0.002)
+0.344 (0.018)
+0.400 (0.020)
+0.353 (0.011)
+0.491 (0.006)
+HAM
+3
+0.559 (0.002)
+0.269 (0.057)
+0.252 (0.043)
+0.359 (0.045)
+0.523 (0.009)
+HAM
+5
+0.559 (0.002)
+0.237 (0.050)
+0.185 (0.002)
+0.348 (0.048)
+0.530 (0.009)
+Table 6: MNIST Results (Neural Network)
+K
+ϵhidden
+mϵ
+Global
+Local
+Averaged
+GEMS
+GEMS Tuned
+2
+0.01
+1
+0.965 (0.001)
+0.492 (0.024)
+0.641 (0.058)
+0.766 (0.083)
+0.888 (0.004)
+3
+1.0
+100
+0.965 (0.001)
+0.329 (0.043)
+0.422 (0.038)
+0.754 (0.024)
+0.926 (0.006)
+5
+1.0
+100
+0.965 (0.001)
+0.199 (0.010)
+0.259 (0.039)
+0.439 (0.044)
+0.886 (0.007)
+Table 7 presents the non-convex results for CIFAR-10. We use ϵ = 0.2 for the ﬁnal layer.
+Table 7: CIFAR-10 Results (Neural Network)
+K
+ϵj
+mϵ
+Global
+Local
+Averaged
+GEMS
+GEMS Tuned
+2
+0.1
+1.0
+0.651 (0.004)
+0.405 (0.019)
+0.192 (0.026)
+0.335 (0.041)
+0.568 (0.007)
+3
+0.3
+150
+0.651 (0.004)
+0.284 (0.061)
+0.163 (0.029)
+0.333 (0.059)
+0.538 (0.009)
+5
+0.3
+200
+0.651 (0.004)
+0.183 (0.009)
+0.128 (0.023)
+0.223 (0.011)
+0.502 (0.011)
+Table 8 presents the non-convex results for CIFAR-10. We use ϵ = 0.25 for the ﬁnal layer.
+In general, we observe that the baselines and GEMS degrade as K increases. Fine-tuning delivers a
+signiﬁcant improvement, but is less consistent as K varies.
+C.3
+Ensemble Results
+We present full results for a comparison between ensemble methods and GEMS. These results illustrate
+the modularity of GEMS: by adjusting ϵj and mϵ, the operator can tradeoﬀperformance and model
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+Table 8: HAM Results (Neural Network)
+K
+ϵj
+mϵ
+Global
+Local
+Averaged
+GEMS
+GEMS Tuned
+2
+0.01
+1.0
+0.606 (0.002)
+0.354 (0.022)
+0.273 (0.032)
+0.399 (0.039)
+0.539 (0.008)
+3
+0.07
+100
+0.606 (0.002)
+0.271 (0.061)
+0.195 (0.042)
+0.269 (0.089)
+0.525 (0.014)
+5
+0.07
+100
+0.606 (0.002)
+0.250 (0.048)
+0.153 (0.018)
+0.190 (0.002)
+0.544 (0.017)
+size. They also demonstrate that GEMS is able to outperform ensembles, despite requiring far fewer
+parameters. For ease of clarity, we describe the model size in terms of the number of hidden neurons.
+For ensembles, we sum the hidden neurons across all ensemble members. All results are averaged
+over 5 trials, with standard deviations reported.
+Table 9: Model Size Results (MNIST, K = 5)
+Method
+Accuracy
+# hidden neurons
+Tuned GEMS (mϵ = 75, ϵj = 0.5)
+0.872 (0.007)
+74.00 (0.00)
+Tuned GEMS (mϵ = 100, ϵj = 1.0)
+0.886 (0.007)
+99.00 (0.00)
+Tuned GEMS (mϵ = 50, ϵj = 1.0)
+0.862 (0.009)
+49.0 (0.00)
+Tuned GEMS (mϵ = 75, ϵj = 1.0)
+0.867 (0.008)
+79.00 (0.00)
+Ensemble
+0.210 (0.006)
+250.00 (0.0)
+Table 10: Model Size Results (CIFAR-10, K = 5)
+Method
+Accuracy
+# hidden neurons
+Tuned GEMS (mϵ = 150, ϵj = 0.7)
+0.454 (0.018)
+163.40 (1.20)
+Tuned GEMS (mϵ = 150, ϵj = 0.5)
+0.492 (0.012)
+246.20 (8.93)
+Tuned GEMS (mϵ = 200, ϵj = 0.3)
+0.502 (0.011)
+379.60 (6.68)
+Tuned GEMS (mϵ = 100, ϵj = 0.3)
+0.501 (0.011)
+386.00 (18.76)
+Ensemble
+0.194 (0.005)
+500.00 (0.0)
+Both mϵ and ϵj loosely control the size of the hidden layer. mϵ eﬀectively lower bounds the number
+of hidden units in the GEMS model, and increase mϵ increases the size of the model3. Similarly, ϵj
+controls the amount of loss tolerated when constructing the good-enough space for each neuron.
+Increasing ϵj increases the likelihood of ﬁnding an intersection, thereby reducing the size of the
+hidden layer.
+3In some cases, k−means produces an empty cluster which contains no neurons
+19
+
+================================================================================
+PAGE 20
+================================================================================
+
+Table 11: Model Size Results (HAM, K = 5)
+Method
+Accuracy
+Num hidden
+Tuned GEMS (mϵ = 75, ϵj = 0.07)
+0.543 (0.015)
+103.80 (8.18)
+Tuned GEMS (mϵ = 100, ϵj = 0.07)
+0.544 (0.017)
+161.60 (7.23)
+Tuned GEMS (mϵ = 50, ϵj = 0.07)
+0.529 (0.013)
+90.50 (3.77)
+Ensemble
+0.245 (0.010)
+250
+C.4
+Intersection Analysis
+We notice that in order for GEMS to ﬁnd an intersection, we have to set ϵ conservatively. We consider
+the convex MNIST case (K = 2) with Rd ball good-enough model spaces, and perform a grid
+search over diﬀerent values of ϵ for each node. We illustrate these results in Figure 6. The X-axis
+corresponds to an ϵ value for node 1, and the Y-axis corresponds to an ϵ value for node 2. Markers
+denoted by a red cross indicate that no intersection was found at the corresponding ϵ settings.
+Markers denoted by a ﬁlled-inn circle indicate that a model in the intersection hG was identiﬁed,
+and the shade of the circle denotes the accuracy of hG on the global test data (with no tuning). We
+identify several trends.
+First, setting epsilon aggressively (i.e. at a higher value) for both nodes results in no intersection.
+This is most likely explained by the coarseness of Rd balls as an approximation to the good-enough
+model space. Because Algorithm 2 approximates the largest Rd ball inscribed in the good-enough
+space, higher values of ϵ will produce smaller Rd balls, reducing the likelihood of an intersection.
+We believe the lack of intersections at higher values of ϵ can be addressed with more sophisticated
+representations of the good-enough model space, which better capture the topology of each node’s
+loss surface.
+Second, setting epsilon aggressively for one node (and conservatively for the other) does result in
+GEMS identifying a model, albeit with poorer performance. In these cases, Algorithm 2 will learn a
+’tight’ ball (i.e. small radius) for the node with the higher ϵ and a ’loose’ ball for the node with the
+smaller ϵ. Thus, the model identiﬁed by GEMS will be much closer to the local model of the node
+with the higher value of ϵ. As a result, the performance of the GEMS model signiﬁcantly degrades,
+and more closely resembles the performance of one of the local models.
+We observe the best performance when each node’s ϵ is approximately equivalent, and set relatively
+conservatively. This ensures that 1) an intersection is identiﬁed, and 2) the model learned via GEMS
+does not strongly favor one node. Interestingly, the performance of the GEMS model can often exceed
+ϵ. This suggests ineﬃciencies in our approximation of the good-enough model space that could
+easily be improved with more sophisticated representations.
+20
+
+================================================================================
+PAGE 21
+================================================================================
+
+Figure 6: The x-axis corresponds to diﬀerent settings of ϵ for the ﬁrst node, and the y-axis corresponds
+to diﬀerent settings of ϵ for the second node. Red crosses denote values where GEMS failed to ﬁnd an
+intersection. The color of the circular markers denotes the accuracy of the intersected model.
+21

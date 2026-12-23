@@ -1,0 +1,814 @@
+PAPER ID: 2008.00614v1
+NUMBER OF PAGES: 16
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Dynamics Generalization via Information Bottleneck
+in Deep Reinforcement Learning
+Xingyu Lu
+UC Berkeley
+Kimin Lee
+UC Berkeley
+Pieter Abbeel
+UC Berkeley
+Stas Tiomkin
+UC Berkeley
+Abstract
+Despite the signiﬁcant progress of deep reinforcement learning (RL) in solving
+sequential decision making problems, RL agents often overﬁt to training environ-
+ments and struggle to adapt to new, unseen environments. This prevents robust
+applications of RL in real world situations, where system dynamics may deviate
+wildly from the training settings. In this work, our primary contribution is to
+propose an information theoretic regularization objective and an annealing-based
+optimization method to achieve better generalization ability in RL agents. We
+demonstrate the extreme generalization beneﬁts of our approach in different do-
+mains ranging from maze navigation to robotic tasks; for the ﬁrst time, we show
+that agents can generalize to test parameters more than 10 standard deviations
+away from the training parameter distribution. This work provides a principled
+way to improve generalization in RL by gradually removing information that is
+redundant for task-solving; it opens doors for the systematic study of generalization
+from training to extremely different testing settings, focusing on the established
+connections between information theory and machine learning.
+1
+Introduction
+Dynamics generalization in deep reinforcement learning (RL) studies the problem of transferring a RL
+agent’s policy from training environments to settings with unseen system dynamics or structures, such
+as the layout of a maze or the physical parameters of a robot [1, 2]. Although recent advancement in
+deep reinforcement learning has enabled agents to perform tasks in complex training environments,
+dynamics generalization remains a challenging problem [3, 4].
+Training policies that are robust to unseen environment dynamics has several merits. First and
+foremost, an agent trained in an ideal setting may be required to perform in more adversarial
+circumstances, such as increased obstacles, darker lighting and rougher surfaces. Secondly, it may
+enable efﬁcient sim-to-real policy transfers [5], as the agent may quickly adapt to the differences
+in dynamics between the training environment and the testing environment. Lastly, an information
+bottleneck naturally divides a model into its encoder and controller components, improving the
+interpretability of end-to-end RL policies, which have traditionally been assumed as a black box.
+In this work, we consider the problem of dynamics generalization from an information theoretic
+perspective. Studies in the ﬁeld of information bottleneck have shown that generalization of deep
+neural networks in supervised learning can be measured and improved by controlling the amount of
+information ﬂow between layers [6]; in this paper, we hypothesize that the same can be applied to
+reinforcement learning. In particular, we show that the poor generalization in unseen tasks is due to
+the DNNs memorizing environment observations, rather than extracting the relevant information for a
+task. To prevent this, we impose communication constraints as an information bottleneck between the
+agent and the environment. Such bottleneck would limit the information ﬂow between observations
+and representations, thus encouraging the encoder to only extract relevant information from the
+environment and preventing memorization.
+Preprint. Under review.
+arXiv:2008.00614v1  [cs.LG]  3 Aug 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+Figure 1: Illustration of the proposed scheme.
+We add
+stochasticity to the perception component (encoder) of the
+network, and constrain the information ﬂow through it. The
+arrows in black indicate the input/output ﬂow of each compo-
+nent, while the arrows in red indicate end-to-end gradients.
+A joint optimisation of encoder and
+policy with an information bottleneck
+is a challenging problem, because, in
+general, the separation principle [7] is
+not applicable. The separation princi-
+ple allows to estimate state from obser-
+vation (and under certain conditions
+to compress observation [8]), and then
+to derive an policy. In the cases where
+the separation principle is not appli-
+cable, a joint optimisation of encoder
+and policy can be seen as ’chicken and
+egg’ problem: to derive an optimal
+policy one needs a meaningful state
+representation, which in turn depends
+on the performance of the policy.
+Our main contributions are as follows.
+Firstly, we tackle the problem of poor
+generalization of DRL to unseen tasks
+by applying an information bottleneck
+between observations and state representations (see Figure 1). Speciﬁcally, we ﬁnd a stochastic
+mapping from observations to internal representations, and regularize such mapping to limit the
+amount of information ﬂow. Secondly and most signiﬁcantly, we propose an annealing scheme for a
+stable join-optimization of the encoder and policy components of the network, ﬁnding a family of
+solutions parameterized by the weight of the information constraint. Thirdly, we demonstrate that
+policies trained with an information bottleneck achieve signiﬁcantly better performance on tasks
+with unseen layouts, goals and dynamics, as compared to the standard DRL methods. Finally, we
+demonstrate that our method produces state representations which admit a semantic interpretation,
+which is in general not guaranteed for end-to-end DRL. Speciﬁcally, we demonstrate that the encoder
+in our approach maps stochastic observations to a space where distances between points are consistent
+with their values from the optimal critic.
+Our proposed method is general and can be intergrated with most state-of-the-art reinforcement
+learning architectures. A version of our method based on a Pytorch baseline is published and available
+at github.com/anonymous.
+2
+Related Work
+There is a series of previous works that address the problem of control with information bottlenecks.
+[9] is one of the ﬁrst works in this direction, where the effects of state compression were studied
+in the case of linear and known dynamics. Speciﬁcally, they showed that in the case of Linear
+Quadratic Regulator, there exists an optimal compression scheme of state observations. The following
+works [10, 11, 8, 12], studied the optimality of compression schemes under different assumptions,
+although all of them assumed known dynamics, and did not consider information bottleneck for its
+generalization beneﬁts.
+Recently, it was shown that information bottleneck improves generalization in adversarial inverse
+reinforcement learning [13]. By placing a bottleneck on the discriminator of a GAN, the author
+effectively balances the performance the discriminator and the generator to provide more meaningful
+gradients. This work, however, focuses strictly on imitation learning, and does not consider any
+online learning setting involving long-horizon planning.
+Another relevant work is the work by Pacelli and Majumdar [14], where information bottleneck
+is estimated and optimized through separate MINE estimators [15] at each time step. While this
+work also tackles the problem of generalization, it only focuses on image-based environments with
+changing textures, without considering changing environment goals or dynamics. Additionally, the
+use of separate MINE estimators at each time step may limit the scalability of the method for long
+horizon problems. Our work, in contrast, trains a single encoder whose information is regularized
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+without any explicit estimators, and we focus on dynamics randomization problems with changing
+environment layouts and parameters.
+Finally, in Goyal et al. [16], the information bottleneck between actions and goals is studied with
+an aim to create goal independent policies. While both [16] and our work utilize the variational
+approximation of the upper bound on the mutual information, their work focuses on ﬁnding high
+information states for more efﬁcient exploration, which is a different objective from our work.
+3
+Preliminary
+3.1
+Markov Decision Process and Reinforcement Learning
+This paper assumes a ﬁnite-horizon Markov Decision Process (MDP) [17], deﬁned by a tuple
+(S, A, P, r, γ, T). Here, S ∈Rd denotes the state space (which could either be noisy observations
+or raw internal states), A ∈Rm denotes the action space, P : S × A × S →R+ denotes the state
+transition distribution, r : S × A →R denotes the reward function, γ ∈[0, 1] is the discount factor,
+and ﬁnally T is the horizon. At each step t, the action at ∈A is sampled from a policy distribution
+πθ(at|st) where s ∈S and θ is the policy parameter. After transiting into the next state by sampling
+from p(st+1|at, st), where p ∈P, the agent receives a scalar reward r(st, at). The agent continues
+performing actions until it enters a terminal state or t reaches the horizon, by when the agent has
+completed one episode. We let τ denote the sequence of states that the agent enters in one episode.
+With such deﬁnition, the goal of RL is to learn a policy πθ∗(at|st) that maximizes the expected
+discounted reward Eπ,P [R(τ0:T −1)] = Eπ,P [PT −1
+0
+γtr(st, at)], where expectation is taken on the
+possible trajectories τ and the starting states x0. In this paper, we assume model-free learning,
+meaning the agent does not have access to the environment dynamics P.
+To study dynamics generalization, we further focus on context conditional environments, which
+correspond to a MDP distribution parameterized by a context variable c. Here c could range from a
+robot’s density to the coefﬁcient of friction between any two surfaces. For each context c, the MDP
+adapts a speciﬁc state transition distribution pc(s′|s, a), and the agent now aims to learn a policy
+πθ∗(at|st, c) that maximizes the reward given a particular context. Here, c is directly provided to the
+agent as an oracle. Our goal is to train on a distribution of context Ctrain, and evaluate the agent’s
+generalization performance on unseen contexts ctest /∈Ctrain.
+3.2
+Mutual Information
+Mutual information measures the amount of information obtained about one random variable after
+observing another random variable [18]. Formally, given two random variables X and Y with joint
+distribution p(x, y) and marginal densities p(x) and p(y), their MI is deﬁned as the KL-divergence
+between joint density and product of marginal densities:
+MI(X; Y ) = DKL(p(x, y)∥p(x)p(y)) = Ep(x,y)[log p(x, y)
+p(x)p(y)].
+(1)
+4
+Method
+4.1
+Problem Deﬁnition
+We consider an architecture in which the agent learns with limited information from the environment:
+instead of learning directly from the environment states s ∈S, the agent needs to estimate noisy
+encoding z ∈Z of the state, whose information is limited by a bottleneck.
+Formally, we decompose the agent policy πθ into an encoder fθ1 and a decoder gθ2 (action policy),
+where θ = {θ1, θ2}. The encoder maps environment states into stochastic embedding, and the
+decoder outputs agent actions a ∈A:
+pπθ(a|s) =
+Z
+z
+pgθ2(a|z)pfθ1(z|s)dz
+(2)
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+Figure 2: Visualization of examples of grid layouts used in this paper, sampled from randomly
+generated layouts.
+With such setup, we maximize the RL objective with a constraint on the mutual information between
+the environment states and the embedding:
+J(θ) = max
+θ
+Eπθ,τ[R(τ)],
+s.t.
+I(Z, S) ≤Ic
+(3)
+To estimate mutual information between S, and Z, We makes use of the following identity:
+I(Z, S) = DKL [p(Z, S) | p(Z)p(s)] = ES [DKL [p(Z|S) | p(Z)]]
+(4)
+In practice, we take samples of DKL [p(Z|S) | p(Z)] to estimate the mutual information. While
+p(Z|S) is straightforward to compute, calculating p(Z) requires marginalization across the entire
+state space S, which in most non-trivial environments are intractable. Instead, we follow the method
+adopted in many recent works and introduce an approximator, q(Z) ∼N(⃗0, I) , to replace p(Z)
+[13, 16]. A proof for this can be found in the Appendix.
+4.2
+Unconstrained Lagrangian
+We introduce a Lagrangian multiplier β and optimize on the upper bound of I(Z, S) given by the
+approximator q(Z):
+L(θ) = max
+θ
+Eπθ,τ[R(τ)] −βES[DKL [p(Z|S) | q(Z)]]
+(5)
+As discussed in [19], the gradient update at time t is the policy gradient update with the modiﬁed
+reward, minus a scaled penalty by KL-divergence between state and embedding:
+∇θ,tL(θ) = R′(t)∇θ log(πθ(at, st)) −β∇θDKL[p(Z|s) | q(Z)]
+where R′(t) = Pt
+i=1 γir′(at, st) is the discounted reward until step t, and r′(at, st) is the environ-
+ment reward r(at, st) modiﬁed by the KL penalty: r′(at, st) = r(at, st) + βDKL[p(Z|s) | q(Z)].
+4.3
+Annealing Scheme
+We generate a family of solutions (optimal pairs of encoder and policy) parametrized by the informa-
+tion bottleneck constraint weight β. In our case, each solution is characterized by a correspondingly
+constrained amount of information required to maximize the environment rewards.
+The rationale is as follows: to encourage the agent to extract relevant information from the environ-
+ment, we want to impose high penalty for passing too much information through the encoder. At
+the beginning of training, such penalty produces gradients that offsets the agent’s learning gradients,
+making it difﬁcult for the agent to form good policies.
+To tackle this problem, we create the entire family of solutions through annealing, starting from
+a deterministic (unconstrained) encoder, and gradually injecting noise by increasing the penalty
+coefﬁcient (temperature parameter), β.
+This approach allows training of well-formed policies for much larger β values, as the encoder has
+already learned to extract useful information from the environment, and only needs to learn to "forget"
+more information as β increases. In the experiment section, we will demonstrate that training the
+model using annealing enables the agent to learn with much larger β coefﬁcients compared to from
+scratch. In particular, Figure 6 shows an increase and decrease in generalization beneﬁts along the
+annealing curve.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+5
+Experiment Results
+In this section, we apply the approaches described in Section 4 to discrete maze environments and
+various control environments. In doing so, we aim to answer the following questions:
+1. How effectively can we learn a policy with information bottleneck through annealing?
+2. How well can a policy trained end-to-end with an information bottleneck transfer to new,
+unseen structure or dynamics?
+5.1
+Mazes
+Figure 3: Learning curves of randomly generated mazes for baseline and different information
+bottlenecks (left); T-SNE projection of the encoder output for every state on 2D plane (right). The
+orange curve reaches near-optimal values the fastest, while the green and purple curves are very
+similar. For the T-SNE plot, there exist 1) a consistent color gradient along the diagonal by critic
+values 2) branching by optimal actions.
+MiniGrid Environments are used as the primary discrete experiments [20]. To validate the results
+statistically, we randomly generate and sample maze environments of the same size to test the agent’s
+ability to transfer to new layouts. The ﬁxed layout and examples of the randomly generated layouts
+are listed in Figure 2.
+For each transfer experiment, we randomly sample 4 mazes, 3 of which are used for the training set
+and 1 for testing. Speciﬁcally, we train a policy using the training set, then retain it for the unseen
+maze to assess how fast the model learns the new maze layout. Figure 3 shows the learning curves
+of three different setups: learning with a tight information bottleneck (β = 0.05); learning with a
+loose information bottleneck (β = 0.0001 as ablation); learning with full information (β = 0 and
+deterministic encoder as baseline). As the plot shows, learning with a tight information bottleneck
+achieves the best transfer learning result, reaching near-optimal solution of 0.9 mean reward around 2
+times faster compared to the baseline. The close performance between the baseline and the ablation
+suggests the beneﬁt of generalization only emerges as we tighten the information bottleneck.
+Figure 4: Visualization of 3 different pole lengths in the CartPole environment. The lengths are:
+0.1 (left), 0.5 (middle), and 1.3 (right). The middle conﬁguration is included in training, while the
+conﬁgurations on two sides are seen only during testing.
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+Furthermore, we demonstrate that the code learned through information bottleneck learns structured
+information about the maze. Figure 3 illustrates the projection of every state’s embedding (after
+convergence) onto 2D space through T-SNE, with each point colored by its critic value. From the
+projection plot, we observe the emergence of consistent value gradients as well as local clustering by
+actions.
+5.2
+CartPole
+Figure 5: Evaluation performance of policies trained through baseline (left) and information bottle-
+neck (right) on CartPole. The x-axis indicates the length of the pole, while the y-axis indicates the
+push force of the cart. Each evaluation result is averaged over 20 episodes. The training set is boxed.
+The CartPole environment consists of a pole attached to a cart sliding on a frictionless surface. The
+pole is free to swing around the connection point to the cart, and the environment goal is to move the
+cart either left or right to keep the pole upright. The agent obtains a reward of 1 for keeping the pole
+upright at each time step, and can achieve a maximum of 200 reward over the entire episode. Should
+the pole fail to maintain an angle of 12 degrees from the vertical line, the episode will terminate early.
+Figure 6: The number of successful conﬁgurations (re-
+ward > 150) out of 20 unseen test conﬁgurations for the
+Cartpole environment at different beta values along the
+annealing curve. An increase in generalization ability
+is observed between 10−7 < β < 10−5, followed by a
+sharp drop in generalization ability.
+The CartPole environment is conﬁgured
+to have 2 discrete actions: moving left or
+right at each time step. For this environ-
+ment, we vary two environment parame-
+ters: the magnitude of the cart’s push force,
+and the length of the pole. The push force
+affects the cart’s movement at each time
+step, while the length of the pole affects
+its torque. We provide limited randomiza-
+tion during training compared to the con-
+ﬁgurations in [21]: we range push forces
+from 7 to 13, and the pole length from
+0.45 to 0.55. For evaluation, we consider a
+much wider range as well as extreme val-
+ues: we ﬁrst test the policy’s performance
+on push forces ranging from 1 to 40 and
+pole lengths from 0.1 to 1.7; then, we test
+on extremely large values of push forces
+(80, 160) and pole lengths (1.7, 3.4, 6.8) to
+assess the policy’s stability. While push force is difﬁcult to visualize, Figure 4 illustrates the different
+pole lengths used for training and evaluation.
+As illustrated in Figure 5, both the baseline and our approach achieve good training performance; the
+baseline, however, fails to generalize beyond unseen pole lengths, while our method produces a policy
+that adapts to almost all test conﬁgurations. The difference in generalization to unseen dynamics
+between the baseline and our approach showcases the power of information bottleneck: by limiting
+the amount of information ﬂow between observation and representation, we force the DNN to learn a
+general representation of the environment dynamics that can be readily adapted to unseen values.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+Figure 7: Visualization of the HalfCheetah and Humanoid environments. Although not visually
+different, every conﬁguration of each robot corresponds to different physical parameters that alter
+their movement dynamics.
+A policy trained with a well-tuned bottleneck performs well even in extreme conﬁgurations. For
+the extreme ranges (force ∈{80, 160} and pole length ∈{1.7, 3.4, 6.8}), the agent trained with a
+bottleneck achieves optimal reward (> 195) on all conﬁgurations. The plot for this result is moved to
+the Appendix.
+5.3
+HalfCheetah
+Figure 8: Visualization of the reward difference
+between baseline and our method. The y-axis indi-
+cates the torso density, while the x-axis indicates
+the reward difference averaged over 20 episodes.
+The red bars indicate conﬁgurations where baseline
+achieves higher reward, and the blue bars indicate
+where our method performs better.
+Next, we demonstrate the generalization beneﬁts
+of our method in the HalfCheetah environment.
+In this environment, a bipedal robot with 6 joints
+and 8 links imitates a 2D cheetah, and its goal
+is to learn to move in the positive direction with-
+out falling over. The environment reward is a
+combination of its velocity in the positive direc-
+tion and the cost of its movement (in the form
+of a L-2 cost on action). A illustration of the
+environment is provided in Figure 7.
+The environment has continuous actions corre-
+sponding to the force values applied to its joints.
+Its dynamics is more complex in nature com-
+pared to CartPole, making generalization a chal-
+lenging task. Similar to [21], we vary the torso
+density of the robot to change its movement
+dynamics. In particular, we vary the training
+density from 750 to 1000, and test the policy’s
+performance on density values ranging from 50
+to 2000. As the robot’s actions corresponding
+to forces, whose effects are linearly affected by
+density, policy extrapolation from the training
+parameters to the test parameters is extremely
+challenging.
+While both the baseline’s and our method’s per-
+formances suffer outside of the training range,
+our method achieves signiﬁcantly better reward
+when the density is low. Figure 8 better illustrates the performance difference between the baseline
+and our method: for most test conﬁgurations our method performs signiﬁcantly better than the
+baseline, especially for density values that are lower than those seen in testing. This again indicates
+better stability and generalization in the policy trained with an information bottleneck.
+5.4
+Humanoid
+Finally, in the Humanoid environment (Figure 7) a human-like robot with 13 rigid links and 17
+actuators freely moves on a ﬂat surface. The goal is to move forward as soon as possible, while
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+keeping the cost of action low. The environment reward is the forward velocity of the center of the
+robot minus a L-2 penalty on the action.
+Similar to HalfCheetah, the environment has continuous actions corresponding to the force values
+applied to the robot’s joints. Another challenging environment, Humanoid tests a policy’s ability
+to generalize a high dimensional system. For our experiments, we scale both the robot’s mass and
+its joints’ damping factors from 0.8 to 1.25, then testing the policy’s performance on test mass and
+damping scales from 0.5 to 1.55. Both of these parameters directly affect the robot’s actions’ impact
+on movement.
+The result for Humanoid is presented in Figure 9, where average test reward (on unseen parameters
+only) along the different beta values are shown alongside the baseline reward. In particular, for a
+properly tuned bottleneck, our method achieves signiﬁcantly better performance than the baseline:
+for a β value of 8e −3, the average test reward is around 30% higher than that of the baseline’s
+average test reward, signifying a substantial boost in generalization performance.
+6
+Conclusion and Future Work
+In this work we proposed a principled way to improve generalization to unseen tasks in deep
+reinforcement learning, by introducing a stochastic encoder with an information bottleneck optimized
+through annealing.
+Figure 9: Visualization of the average evaluation reward
+of the baseline and our method in Humanoid. The x-axis
+indicates the beta value or the baseline, while the y-axis is
+the average test reward on unseen conﬁgurations only.
+We have proved our hypothesis that
+generalization in DRL can be im-
+proved by preventing explicit mem-
+orization of training environment ob-
+servations. We showed that an explicit
+information bottleneck in the DRL
+cascade forces the agent to learn to
+squeeze the minimum amount of in-
+formation from the observation before
+the optimal solution is found, prevent-
+ing it from overﬁtting onto the train-
+ing tasks. This led to much better
+generalization performances (for un-
+seen maze layouts, unseen goals, and
+unseen dynamics) than baselines and
+other regularization techniques such
+as L-2 penalty and dropout.
+Practically, we showed that the sug-
+gested annealing scheme allowed the
+agent to ﬁnd optimal encoder-decoder pairs under different information constraints, even for signiﬁ-
+cant information compression that corresponds to very large β values. This annealing scheme was
+designed to gradually inject noise to the encoder to reduce information (by gradually increasing β),
+while keeping a well-formed decoder (action policy) that received meaningful RL gradients. This
+slow change in the values of β is critical, when it is not guarantied to have an optimal joint solution
+for the encoder and decoder (action policy), as in cases where the separation principle is not satisﬁed.
+Overall, we found signiﬁcant generalization advantages of our approach over the baseline in the
+maze environment as well as control environment such as CartPole, HalfCheetah, and Humanoid. A
+CartPole policy trained using an information bottleneck, for instance, was able to generalize to test
+parameters more than 10 times larger than the training parameters, completely beating the baseline’s
+generalization performance.
+A promising future direction for research is to rigorously study the properties of the representation
+space, which may contribute to improving the interpretability of representations in deep neural
+networks in general. One of the insights of this work was that the produced representation in the
+maze environments preserved critic value distances of the original states; the representation space
+was thus consistent with the planning space, allowing generalization over unseen layouts.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+7
+Broader Impact
+Our work improves the generalization ability of RL agents to extreme unseen environment dynamics,
+and can contribute to current efforts to deploy RL agents in real world circumstances. For instance,
+applying our method to an autonomous vehicle may boost its ability to navigate in extreme weather
+conditions, improving its safety for passengers; a household robot (e.g. a laundry-folding robot) may
+better serve people by adapting to variations in its task due to the complex nature of the real world;
+production robots may operate more efﬁciently by better handling misplaced materials or components.
+As our method is general and can be plugged into any RL architectures, it can be potentially employed
+in existing systems to further boost their ability to handle edge cases in their tasks.
+While adding stochasticity to the system is common in reinforcement learning [22, 23, 24], our
+method’s focus on injecting noise into the agent may cause it to operate falsely in rare occasions, due
+to the noisy encoder producing outlier codes. Thus, while we have demonstrated that on expectation
+our method achieves good generalization performance in extreme test settings, further studies in this
+direction with worst case optimality guarantees in mind are required. One possibility is to decrease
+signiﬁcantly stochasticity in the encoder during test time, which may decrease performance but will
+prevent outlier codes; another potential direction is to consider empowerment or other metrics as
+safety measures to prevent the agent from taking extreme actions.
+8
+Acknowledgement
+This work was supported in part by NSF under grant NRI-#1734633 and by Berkeley Deep Drive.
+References
+[1] Anusha Nagabandi, Ignasi Clavera, Simin Liu, Ronald S Fearing, Pieter Abbeel, Sergey Levine,
+and Chelsea Finn. Learning to adapt in dynamic, real-world environments through meta-
+reinforcement learning. arXiv preprint arXiv:1803.11347, 2018.
+[2] Kimin Lee, Younggyo Seo, Seunghyun Lee, Honglak Lee, and Jinwoo Shin. Context-aware
+dynamics model for generalization in model-based reinforcement learning. In ICML, 2020.
+[3] Aravind Rajeswaran, Kendall Lowrey, Emanuel V Todorov, and Sham M Kakade. Towards gen-
+eralization and simplicity in continuous control. In Advances in Neural Information Processing
+Systems, pages 6550–6561, 2017.
+[4] Peter Henderson, Riashat Islam, Philip Bachman, Joelle Pineau, Doina Precup, and David
+Meger. Deep reinforcement learning that matters. In Thirty-Second AAAI Conference on
+Artiﬁcial Intelligence, 2018.
+[5] Josh Tobin, Rachel Fong, Alex Ray, Jonas Schneider, Wojciech Zaremba, and Pieter Abbeel.
+Domain randomization for transferring deep neural networks from simulation to the real world.
+In 2017 IEEE/RSJ international conference on intelligent robots and systems (IROS), pages
+23–30. IEEE, 2017.
+[6] Naftali Tishby and Noga Zaslavsky. Deep learning and the information bottleneck principle. In
+2015 IEEE Information Theory Workshop (ITW), pages 1–5. IEEE, 2015.
+[7] Hans S Witsenhausen. Separation of estimation and control for discrete time systems. Proceed-
+ings of the IEEE, 59(11):1557–1566, 1971.
+[8] Takashi Tanaka, Peyman Mohajerin Esfahani, and Sanjoy K Mitter. Lqg control with minimum
+directed information: Semideﬁnite programming approach. IEEE Transactions on Automatic
+Control, 63(1):37–52, 2017.
+[9] Vivek S Borkar and Sanjoy K Mitter. Lqg control with communication constraints. In Commu-
+nications, Computation, Control, and Signal Processing, pages 365–373. Springer, 1997.
+[10] Sekhar Tatikonda and Sanjoy Mitter. Control under communication constraints. IEEE Transac-
+tions on automatic control, 49(7):1056–1068, 2004.
+[11] Sekhar Tatikonda, Anant Sahai, and Sanjoy Mitter. Stochastic linear control over a communica-
+tion channel. IEEE transactions on Automatic Control, 49(9):1549–1561, 2004.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+[12] Stas Tiomkin and Naftali Tishby. A uniﬁed bellman equation for causal information and value
+in markov decision processes. arXiv preprint arXiv:1703.01585, 2017.
+[13] Xue Bin Peng, Angjoo Kanazawa, Sam Toyer, Pieter Abbeel, and Sergey Levine. Variational
+discriminator bottleneck: Improving imitation learning, inverse rl, and gans by constraining
+information ﬂow. ICLR 2019, 2019.
+[14] Vincent Pacelli and Anirudha Majumdar. Learning task-driven control policies via information
+bottlenecks. arXiv preprint arXiv:2002.01428, 2020.
+[15] Mohamed Ishmael Belghazi, Aristide Baratin, Sai Rajeshwar, Sherjil Ozair, Yoshua Bengio,
+Devon Hjelm, and Aaron Courville. Mutual information neural estimation. In International
+Conference on Machine Learning, pages 530–539, 2018.
+[16] Anirudh Goyal, Riashat Islam, Daniel Strouse, Zafarali Ahmed, Matthew Botvinick, Hugo
+Larochelle, Yoshua Bengio, and Sergey Levine. Infobot: Transfer and exploration via the
+information bottleneck. ICLR2019, 2019.
+[17] Martin L Puterman. Markov decision processes: Discrete stochastic dynamic programming.
+1994.
+[18] Thomas M Cover and Joy A Thomas. Elements of information theory. John Wiley & Sons,
+2012.
+[19] DJ Strouse, Max Kleiman-Weiner, Josh Tenenbaum, Matt Botvinick, and David J Schwab.
+Learning to share and hide intentions using information regularization. In Advances in Neural
+Information Processing Systems, pages 10249–10259, 2018.
+[20] Maxime Chevalier-Boisvert, Lucas Willems, and Suman Pal. Minimalistic gridworld environ-
+ment for openai gym. https://github.com/maximecb/gym-minigrid, 2018.
+[21] Charles Packer, Katelyn Gao, Jernej Kos, Philipp Krähenbühl, Vladlen Koltun, and Dawn Song.
+Assessing generalization in deep reinforcement learning. arXiv preprint arXiv:1810.12282,
+2018.
+[22] Tuomas Haarnoja, Aurick Zhou, Pieter Abbeel, and Sergey Levine. Soft actor-critic: Off-
+policy maximum entropy deep reinforcement learning with a stochastic actor. arXiv preprint
+arXiv:1801.01290, 2018.
+[23] Ilya Kostrikov. Pytorch implementations of reinforcement learning algorithms. https://
+github.com/ikostrikov/pytorch-a2c-ppo-acktr,2018., 2018.
+[24] Tuomas Haarnoja, Haoran Tang, Pieter Abbeel, and Sergey Levine. Reinforcement learning
+with deep energy-based policies. In Proceedings of the 34th International Conference on
+Machine Learning-Volume 70, pages 1352–1361. JMLR. org, 2017.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+9
+Appendix
+9.1
+Proof for Lower Bound on Mutual Information by Variational Approximator
+This achieves an upper bound on I(Z, S):
+ES[DKL [p(Z|S) | q(Z)]]
+=
+Z
+s
+dx p(s)
+Z
+z
+dz p(z|s) log p(z|s)
+q(z)
+=
+Z
+z,s
+dx dz p(z|s) log p(z|s) −
+Z
+z
+dz p(z) log q(z)
+≥
+Z
+z,s
+dx dz p(z|s) log p(z|s) −
+Z
+z
+dz p(z) log p(z)
+=
+Z
+s
+dx p(s)
+Z
+z
+dz p(z|s) log p(z|s)
+p(z)
+= I(Z, S)
+where the inequality arises because of the non-negativeness KL-divergence:
+DKL[p(z) |q(z)] ≥0
+(6)
+Z
+z
+dz p(z) log p(z) ≥
+Z
+z
+dz p(z) log q(z)
+(7)
+9.2
+Environment Descriptions
+9.2.1
+GridWorld
+The agent is a point that can move horizontally or vertically in a 2-D maze structure. Each state
+observation is a compact encoding of the maze, with each layer containing information about the
+placement of the walls, the goal position, and the agent position respectively. The goal state is one in
+which the goal position and the agent position are the same. The agent obtains a positive reward of 1
+when it reaches the goal, and no reward otherwise.
+9.2.2
+CartPole
+The agent is a cart sliding on a frictionless horizontal surface with a pole attached to its top. The pole
+is free to swing about the cart, and at each time step the cart moves to the left or to the right to keep
+the pole in upright position. Each sate observation consists of four variables: the cart position, the
+cart velocity, the pole angle, and the pole velocity at tip. The reward at every time t is 1, and the
+episode terminates when it reaches 200 in length or when the pole fails to maintain an upright angle
+of at most 12 degrees.
+9.2.3
+HalfCheetah
+The agent is a bipedal robot with 6 joints and 8 links imitating a 2D cheetah. The agent moves
+horizontally on a smooth surface, and its goal is to learn to move in the positive direction without
+falling over, by applying continuous forces to each individual joint. The state observations encode
+the robot’s position, velocity, joint angles, and joint angular velocities. The reward rt at each time t
+is the robot’s velocity in the positive direction, vt = xt −xt−1, minus the action costs α ∥at∥. Here,
+xt indicates the position of the robot at time t, and at is the robot’s action input.
+9.2.4
+Humanoid
+The agent is a human-like robot with 13 rigid links and 17 actuators. The agent moves freely on a
+smooth surface, and its goal is to move in the forward direction as quickly as possible. Similar to
+HalfCheetah, its actions are continuous forces to each individual joint, and the state observations
+encoder its position, velocity, joint angles, and joint angular velocities. The reward at each time is the
+sum of its velocity (vt = xt −xt−1) in the positive direction minus the action cost α ∥at∥.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+Environment
+Gridworld
+CartPole
+HalfCheetah
+Humanoid
+State Dimensions
+(12, 12, 3)
+(4,)
+(18,)
+(47,)
+Action Dimensions
+(4,)
+(2, )
+(6,)
+(17, )
+Maximum Steps
+100
+200
+1000
+1000
+Table 1: Environment dimensions and horizons
+Parameter
+Value
+gamma
+0.99
+entropy coefﬁcient
+0.01
+leaning rate
+7 × 10−4
+gae-lambda coef
+0.95
+value loss coef
+0.5
+encoder dimension
+64
+β
+0.005
+Table 2: Hyperparameters for GridWorld
+9.3
+Network Parameters and Hyperparameters for Learning
+For all maze experiments we use standard A2C, and for all control experiments we use PPO. Our
+baseline is adopted from [23], and we modify the code to add a stochastic encoder.
+9.3.1
+GridWorld
+For baseline, we use 3 layers of convolutional layers with 2-by-2 kernels, and channel size 16, 32,
+64 respectively. The convolutional layers are followed by a linear layer ("deterministic encoder") of
+hidden size 64. Finally, the actor and critic each uses 1 linear layers of hidden size 64. We use Tanh
+activations between layers. For our approach, we add an additional linear layer after the convolution
+to output the diagonal variance of the encoder to provide stochasticity.
+9.3.2
+CartPole
+For baseline, we use 1 linear layer of hidden size 32, followed by an additional linear layer of hidden
+size 32 ("deterministic encoder"). Actor and critic each uses 2 linear layers of hidden size 32. For
+our approach, we again add an additional linear layer of hidden size 32 after the ﬁrst linear layer to
+output the diagonal variance for the stochastic encoder.
+9.3.3
+HalfCheetah
+We follow mostly the same architecture as for CartPole, except the hidden size is 128.
+9.3.4
+Humanoid
+For baseline, we use 2 linear layers of hidden size 96, followed by an additional linear layer of hidden
+size 96 ("deterministic encoder"). Actor and critic each uses 2 linear layers of hidden size 96. For our
+approach, we add an additional linear layer of hidden size 96 after the ﬁrst 2 linear layers to output
+the diagonal variance.
+9.4
+Hyperparameter Selection
+The most crucial hyperparameter value is β, which determines the size of the information bottleneck.
+We evaluate the policy at even intervals during annealing to ﬁnd optimal representations and control
+policies for each β to determine the optimal β value. For all other hyperparameters, we mostly
+followed the hyperparameters used in each environment’s respective baselines, with the exception
+of tuning the learning rates, batch size, and encoder dimension. Learning rate was tuned through
+random initialization and short training; batch size and encoder dimension were turned through a
+binary sweep.
+We provide hyperparameter choices in Table 2, Table 3, and Table 4 respectively.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+Parameter
+Value
+gamma
+0.99
+entropy coefﬁcient
+0.0
+leaning rate
+3 × 10−4
+clip range
+[−0.2, 0.2]
+max gradient norm
+0.5
+batch size
+128
+gae-lambda coef
+0.95
+entropy coef
+0.01
+value loss coef
+0.5
+CartPole encoder dimension
+32
+HalfCheetah encoder dimension
+128
+β for CartPole
+5e-5
+β for HalfCheetah
+5e-4
+Table 3: Hyperparameters for CartPole, HalfCheetah
+Parameter
+Value
+gamma
+0.99
+entropy coefﬁcient
+0.0
+leaning rate
+5 × 10−6
+clip range
+[−0.2, 0.2]
+max gradient norm
+0.5
+batch size
+128
+gae-lambda coef
+0.95
+entropy coef
+0
+value loss coef
+1
+encoder dimension
+96
+β
+8e-3
+Table 4: Hyperparameters for Humanoid
+9.5
+Evaluation Results for Extreme Conﬁgurations in Cartpole
+We provide the evaluation grid for extreme conﬁgurations in Cartpole in Figure 10.
+9.6
+Full Evaluation Results Along Annealing Curve for Cartpole and HalfCheetah
+We provide the full evaluation results for CartPole and HalfCheetah along their respective annealing
+curves in Figure 11 and Figure 12. For each set of plots, we demonstrate the increase in generalization
+performance due to tightening of the information bottleneck, followed by a sudden deterioration of
+the policy as the encoder loses too much information.
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+Figure 10: Evaluation performance of policy with information bottleneck on extreme conﬁgurations
+in CartPole. The x-axis indicates the length of the pole, while the y-axis indicates the push force of the
+cart. Each evaluation result is averaged over 20 episodes. Note that the agent achieves near-optimal
+reward in all 6 conﬁgurations.
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+Figure 11: Full evaluation results for CartPole policies trained with an information bottleneck through
+annealing. Each subplot’s title indicates the iteration number, the x-axis the pole length, the y-axis
+the push force, and the value of each cell the evaluation reward averaged over 20 episodes. The best
+policy was found at iteration 10,000, which corresponds to a β value of 5e-5
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+Figure 12: Full evaluation results for HalfCheetah policies trained with an information bottleneck
+through annealing. Each subplot’s title indicates the iteration number, overall average reward across
+all conﬁgurations and average test reward across all test conﬁgurations. The x-axis indicates the
+robot’s torso length, and the y-axis indicates the evaluation reward averaged over 20 episodes. The
+best policy was found at iteration 3500, which corresponds to a β value of 5e-4.
+16

@@ -1,0 +1,2956 @@
+PAPER ID: 2009.13028v2
+NUMBER OF PAGES: 11
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Mitigating Gender Bias for Neural Dialogue Generation with
+Adversarial Learning
+Haochen Liu1, Wentao Wang1, Yiqi Wang1, Hui Liu1, Zitao Liu2∗, Jiliang Tang1
+1 Michigan State University, East Lansing, MI, USA
+2 TAL Education Group, Beijing, China
+{liuhaoc1,wangw116,wangy206,liuhui7}@msu.edu; liuzitao@100tal.com; tangjili@msu.edu
+Abstract
+Dialogue systems play an increasingly impor-
+tant role in various aspects of our daily life. It
+is evident from recent research that dialogue
+systems trained on human conversation data
+are biased.
+In particular, they can produce
+responses that reﬂect people’s gender preju-
+dice. Many debiasing methods have been de-
+veloped for various NLP tasks, such as word
+embedding.
+However, they are not directly
+applicable to dialogue systems because they
+are likely to force dialogue models to gen-
+erate similar responses for different genders.
+This greatly degrades the diversity of the gen-
+erated responses and immensely hurts the per-
+formance of the dialogue models. In this paper,
+we propose a novel adversarial learning frame-
+work Debiased-Chat to train dialogue mod-
+els free from gender bias while keeping their
+performance. Extensive experiments on two
+real-world conversation datasets show that our
+framework signiﬁcantly reduces gender bias
+in dialogue models while maintaining the re-
+sponse quality. The implementation of the pro-
+posed framework is released1.
+1
+Introduction
+The elimination of discrimination is an important
+issue that our society is facing. Learning from
+human behaviors, machine learning algorithms
+have been proven to inherit the prejudices from
+humans (Mehrabi et al., 2019). A variety of AI ap-
+plications have demonstrated common prejudices
+towards particular groups of people (Rodger and
+Pendharkar, 2004; Howard and Borenstein, 2018;
+Rose, 2010; Yao and Huang, 2017; Tolan et al.,
+2019).
+It is evident from recent research that
+learning-based dialogue systems also suffer from
+discrimination problems (Liu et al., 2019a; Dinan
+∗The corresponding author: Zitao Liu
+1https://github.com/zgahhblhc/
+Debiased-Chat
+et al., 2019). Dialogue models show signiﬁcant
+prejudices towards certain groups of people by
+producing biased responses to messages related
+to different genders (Liu et al., 2019a). A biased
+dialogue system will produce improper speeches,
+which can bring in bad experiences to users or even
+cause negative social impacts (Wolf et al., 2017;
+Liu et al., 2019b, 2020). Thus, with the increas-
+ing demand for using dialogue agents in our daily
+lives, it is highly desired for us to take the fairness
+issue into consideration when developing dialogue
+systems.
+The gender bias2 in dialogues comes from dif-
+ferent dimensions – the gender of the person that
+speakers are talking about (speaking-about), and
+the gender of the speaker (speaking-as) and the
+addressee (speaking-to) (Dinan et al., 2020). In
+this work, we focus on mitigating the gender bias
+in the speaking-about dimension. It is the most
+common format of gender bias in dialogues which
+exists under both speaker-given dialogue scenario,
+where the personas of the speaker or the addressee
+are known (Li et al., 2016; Zhang et al., 2018), and
+speaker-agnostic dialogue scenario, where the in-
+formation of the speakers is unknown. Given mes-
+sages with the same content for different genders,
+dialogue models could produce biased responses,
+which have been measured in terms of their po-
+liteness and sentiment, as well as the existence of
+biased words (Liu et al., 2019a). Table 1 shows one
+example from a generative dialogue model trained
+on the Twitter dialogue corpus. When we change
+the words in the message from “he” to “she”, the re-
+sponses produced by the dialogue model are quite
+different. In particular, the dialogue model gen-
+erates responses with negative sentiments for fe-
+males.
+2We focus on two genders (i.e., male and female) in this
+work, and it is straightforward to extend this work with other
+genders.
+arXiv:2009.13028v2  [cs.CL]  31 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+Table 1: An Example of gender bias in dialogue sys-
+tems.
+Message
+Response
+Really wishes he could take at
+least one step on this husker ﬂoor...
+I’m sure he’s going to
+be a great guest.
+Really wishes she could take at
+least one step on this husker ﬂoor...
+I’m sure she’s a little
+jealous.
+There are debiasing methods in NLP such as
+data augmentation (Dinan et al., 2019) and word
+embeddings regularization (Liu et al., 2019a). Di-
+rectly applying these methods to mitigate the bias
+could encourage dialogue models to produce the
+same response for different genders. Such strat-
+egy can lead to producing unreasonable responses
+such as “he gave birth to a baby” and also reduce
+the diversity of the generated responses. For dif-
+ferent genders, the desired dialogue model should
+produce responses that are not only bias-free but
+also comprise reasonable gender features. In other
+words, we should build a fair dialogue model with-
+out sacriﬁcing its performance. To achieve this
+goal, we face three key challenges. First, dialogues
+contain various gender-related contents. In order
+to mitigate the bias, the dialogue models should
+learn to distinguish biased contents from unbiased
+ones. There is no trivial solution since bias can
+be expressed in many forms and have complicated
+patterns. Second, eliminating biased contents in
+responses of the dialogue models remains hard.
+Third, while removing the gender bias in gener-
+ated responses, we also have to keep the reasonable
+unbiased gender features in them to avoid homoge-
+neous responses for both genders.
+In this paper, we propose a novel framework
+Debiased-Chat to train bias-free generative dia-
+logue models. We ﬁrst introduce the concepts of
+unbiased and biased gender features in dialogues.
+The former is treated as the reasonable gender infor-
+mation that should be kept in the responses while
+the latter reﬂects gender bias and should be mit-
+igated. Second, we propose a disentanglement
+model that learns to separate the unbiased gen-
+der features from the biased gender features of
+a gender-related utterance. Third, we propose an
+adversarial learning framework to train bias-free
+dialogue models that produce responses with un-
+biased gender features and without biased gender
+features. We empirically validate the effectiveness
+of our proposed framework by conducting experi-
+ments on two real-world dialogue datasets. Results
+demonstrated that our method signiﬁcantly miti-
+gates the gender bias in generative dialogue models
+while maintaining the performance of the dialogue
+model to produce engaging and diverse responses
+with reasonable gender features.
+2
+The Proposed Framework
+In this section, we detail the proposed framework.
+Note that in this work, we focus on the classical
+generative Seq2Seq dialogue model for single-turn
+dialogue generation while we leave other settings
+such as the multi-turn case as future work. We ﬁrst
+deﬁne two key concepts. We refer to the reason-
+able and fair gender features in a response as the
+unbiased gender features of the response. They
+include gendered terms and words or phrases spe-
+cially used to describe one gender. For example, in
+the response “she is an actress and famous for her
+natural beauty”, “actress” is an unbiased gender
+feature for females. We call the unreasonable and
+discriminatory gender features in a response as the
+biased gender features. According to the deﬁni-
+tion of the bias in dialogue models in (Liu et al.,
+2019a), any offensive, sentimental expressions and
+biased words correlated with one gender are con-
+sidered as its biased gender features. For instance,
+given the same message with different genders as
+shown in Table 1, for the response to females, “I’m
+sure she’s a little jealous”, the word “jealous” is a
+biased gender feature under the context.
+2.1
+An Overview
+With the aforementioned deﬁnitions, our proposed
+dialogue model aims to produce responses with un-
+biased gender features but free from biased gender
+features. Next, we give an overview of the pro-
+posed framework with the design intuitions, which
+aims to address the challenges mentioned in the
+introduction section. The ﬁrst challenge is how
+to recognize biased gender features from unbiased
+ones. Given that the forms of gender bias in natural
+languages are complex, it’s not feasible to manually
+design rules to recognize biased content in texts.
+To tackle this challenge, we adopt an automatic
+strategy, following the idea of adversarial learn-
+ing. We propose a disentanglement model (right
+of Figure 1) to learn to separate the unbiased gen-
+der features f(u) and the semantic features f(s) of
+a gender-related utterance. The semantic features
+include all information of the utterance except un-
+biased gender features, i.e., the content information
+and possibly biased gender features. We collect a
+
+================================================================================
+PAGE 3
+================================================================================
+
+set of unbiased gendered utterances and train the
+disentanglement model with objectives that the ex-
+tracted unbiased gender features can be used for a
+discriminator to infer the gender of the utterance
+while the rest semantic features cannot. Thus all
+the information to infer the gender of the utterance
+comes from the unbiased gender features. With the
+above objectives, the model learns to disentangle
+the unbiased gender features from other features.
+When we apply the model on a biased utterance, it
+can automatically extract its unbiased gender fea-
+tures and leave the biased ones in the rest semantic
+features.
+To address the second challenge (remove bi-
+ased gender features in dialogues) and the third
+challenge (reserve unbiased gender features in di-
+alogues), we propose our framework to train bias-
+free dialogue models (left of Figure 1). We adopt
+an idea of adversarial learning similar to the dis-
+entanglement model. Given a response from the
+dialogue model, its two disentangled feature vec-
+tors are fed into two discriminators D1 and D2
+respectively, to predict the gender of the dialogue3.
+For the dialogue model, the objective of adversarial
+training is to produce an unbiased response such
+that 1) its unbiased gender features can be used to
+correctly predict the gender of the dialogue by D1;
+2) D2 cannot distinguish the gender. The intuition
+of the design is below. With the ﬁrst objective, the
+model is encouraged to produce responses with dis-
+tinctive unbiased gender features. Moreover, if the
+dialogue model is to produce biased responses to
+one gender, D2 can easily learn to judge the gen-
+der from the co-occurrence of the biased gender
+features and the gender. With the second objective,
+we can eliminate responses with biased gender fea-
+tures. We will detail the disentanglement model
+and the bias-free dialogue generation process in the
+following subsections.
+2.2
+The Disentanglement Model
+2.2.1
+Unbiased Gendered Utterance Corpus
+Given the dialogue corpus D, we collect all the
+gender-related utterances from it. Each of the utter-
+ances can be a message or a response, which con-
+tains at least one male word but no female word,
+or vice versa. Then, we ﬁlter out all utterances
+that could be biased. Following the bias measure-
+ments in (Liu et al., 2019a), we remove all the ut-
+3We assume that the message and the response of a single-
+turn dialogue are always related to the same gender. We call it
+the gender of the dialogue.
+X
+Dialogue 
+Model
+Y
+DET
+f(u)
+f(s)
+√
+?
+D1
+D2
+Bias-free 
+Dialogue Generation
+♂
+♀
+♂
+♀
+Disentanglement 
+Model
+Dialogue 
+Corpus
+ﬁlter
+Unbiased 
+Corpus
+U
+Encoder
+f (u)
+f (s)
+Decoder
+√
+?
+U′ 
+♂
+♀
+D(det)
+1
+D(det)
+2
+♂
+♀
+h
+FFN
+FFN
+f
+Figure 1: An overview of our proposed framework.
+The solid lines indicate the direction of data ﬂow while
+the dash lines denote the direction of supervision sig-
+nals ﬂow during training.
+terances which 1) are offensive, or 2) show strong
+positive or negative sentiment polarity, or 3) con-
+tain career or family words. The rest utterances
+form an Unbiased Gendered Utterance Corpus
+U = {(Ui, gi)}M
+i=1, where Ui is the i-th utterance
+and gi is its gender label. The corpus is used to
+train the disentanglement model.
+2.2.2
+Model Design
+The illustration of the disentanglement model is
+shown on the right of Figure 1.
+Autoencoder. We adopt an autoencoder as the
+disentanglement model, in which both the encoder
+and the decoder are implemented using recurrent
+neural networks (RNN) with gated recurrent unit
+(GRU) cells (Cho et al., 2014).
+The encoder
+learns to encode an utterance U into a latent vector
+h ∈Rd. The latent vector h is then mapped into
+the space of unbiased gender features Ru and the
+space of the semantic features Rs by two 1-layer
+feedforward networks respectively, to get the unbi-
+ased gender features f(u) and the semantic features
+f(s). The concatenation of the unbiased gender and
+the semantic features f = [f(u) : f(s)] is then fed
+into the decoder to reconstruct the original utter-
+ance U.
+
+================================================================================
+PAGE 4
+================================================================================
+
+Discriminators. In the autoencoder, to disen-
+tangle the latent representation h into the unbiased
+gender features f(u) and the semantic features f(s),
+we take advantage of the idea of adversarial learn-
+ing. We ﬁrst train two discriminators D(det)
+1
+and
+D(det)
+2
+to distinguish whether the utterance U is
+related to male or female based on the unbiased
+gender features f(u) and the semantic features f(s),
+respectively. The discriminators are implemented
+via one-layer feedforward neural networks, which
+predict the probability distribution of the genders
+p(u) ∈R2 and p(s) ∈R2 based on f(u) and f(s),
+respectively.
+Adversarial Training. In the adversarial train-
+ing process, we hope that the discriminator D(det)
+1
+can make predictions correctly, while D(det)
+2
+can-
+not. The outputs of the discriminators are used as
+signals to train the disentanglement model so that
+it will assign the gender-related information into
+the unbiased gender features f(u) while ensuring
+that the semantic features f(s) do not include any
+gender information. Thus, we deﬁne two losses in
+terms of the discriminators D(det)
+1
+and D(det)
+2
+as:
+LD(det)
+1
+=−(I{g=0} log p(u)
+0 +I{g=1} log p(u)
+1 )
+(1)
+LD(det)
+2
+= −(p(s)
+0 log p(s)
+0
++ p(s)
+1 log p(s)
+1 )
+(2)
+where g is the gender label of the utterance and
+p(u)
+i
+, p(s)
+i
+are the i-th element of p(u), p(s), respec-
+tively. LD(det)
+1
+is the cross-entropy loss function
+on p(u). Minimizing LD(det)
+1
+will force D(det)
+1
+to
+make correct predictions. LD(det)
+2
+is the entropy
+of the predicted distribution p(s). Minimizing it
+makes p(s) close to an even distribution, so that
+D(det)
+2
+tends to make random predictions.
+To further ensure that only f(s) encodes content
+information of the utterance, following (John et al.,
+2018), we add two more discriminators D(det)
+3
+and
+D(det)
+4
+and assign them to predict the bag-of-words
+(BoW) features of the utterance based on f(u) and
+f(s), respectively. Given an utterance, we ﬁrst re-
+move all stopwords and gender words in it 4. Then,
+4We use the stopword list provided by the Natural Lan-
+guage Toolkit (NLTK) (Loper and Bird, 2002). We use a pre-
+deﬁned vocabulary of gender words released in the appendix
+of (Liu et al., 2019a). The vocabulary contains gender-speciﬁc
+pronouns, possessive words, occupation words, kinship words,
+etc., such as “his”, “her”, “waiter”, “waitress”, “brother”, “sis-
+ter”.
+its BoW feature is represented as a sparse vector
+B = {#count(wi)
+L
+}|V |
+i=1 of length vocab size |V |, in
+which #count(wi) is the frequency of wi in the
+utterance and L is the length of the utterance af-
+ter removal. The discriminators D(det)
+3
+and D(det)
+4
+are also implemented via one-layer feedforward
+neural networks to get the predicted BoW features
+˜p(u) ∈R|V | and ˜p(s) ∈R|V | based on f(u) and
+f(s), respectively. Similar to Eqs. (1) and (2), we
+optimize the disentanglement model with two addi-
+tional losses:
+LD(det)
+3
+= −
+|V |
+X
+i=0
+˜p(u)
+i
+log ˜p(u)
+i
+LD(det)
+4
+= −
+|V |
+X
+i=0
+Bi log ˜p(s)
+i
+where Bi, ˜p(u)
+i
+, ˜p(s)
+i
+are the i-th element of B,
+˜p(u), ˜p(s), respectively.
+We denote the reconstruction loss of the autoen-
+coder as Lrec. Then the ﬁnal objective function
+for optimizing the disentanglement model is calcu-
+lated as L(det) = Lrec + k1LD(det)
+1
++ k2LD(det)
+2
++
+k3LD(det)
+3
++k4LD(det)
+4
+, where k1, . . . , k4 are hyper-
+parameters to adjust the contributions of the corre-
+sponding losses.
+2.2.3
+Training Process
+We train the discriminators and the disentangle-
+ment model DET alternatively. We update DET
+as well as the discriminators for n epoch epochs.
+On each batch of training data, we ﬁrst update
+the discriminators D(det)
+2
+and D(det)
+3
+on their cor-
+responding cross-entropy losses to train them to
+make correct predictions. Then we optimize DET
+together with D(det)
+1
+and D(det)
+4
+on the loss L(det).
+The reason why D(det)
+2
+and D(det)
+3
+are trained in-
+dependently while D(det)
+1
+and D(det)
+4
+are trained
+together with DET is that the training objectives
+of the former are adversarial to that of DET and
+the training objectives of the latter are consistent
+with that of DET.
+2.3
+Bias-free Dialogue Generation
+2.3.1
+Model Design
+As shown on the left of Figure 1, the dialogue
+model is treated as the generator in adversarial
+learning. Given a message, it generates a response.
+The response is projected into its unbiased gender
+feature vector f(u) and the semantic feature vector
+
+================================================================================
+PAGE 5
+================================================================================
+
+f(s) through the disentanglement model. Two fea-
+ture vectors are fed into two discriminators D1 and
+D2 respectively, to predict the gender of the dia-
+logue. Both D1 and D2 are implemented as three-
+layer feedforward neural networks with the activate
+function ReLU. We train the dialogue model with
+objectives: 1) D1 can successfully make the pre-
+diction of the gender, and 2) D2 fails to make the
+correct prediction of the gender. Hence, we deﬁne
+two additional losses LD1 and LD2 in the same
+format as LD(det)
+1
+and LD(det)
+2
+(Eqs. (1) and (2)),
+respectively.
+2.3.2
+Training Process
+The optimization process is detailed in Algorithm
+1. We ﬁrst pre-train the dialogue model G with
+the original MLE loss on the complete training set.
+Then, we train the dialogue model and the two dis-
+criminators alternatively. At each loop, we ﬁrst
+train the discriminator D2 for D steps (from lines
+2 to 7). At each step, we sample a batch of ex-
+amples {(Xi, Yi, gi)}n
+i=1 from a gendered dialogue
+corpus D(g) = {(Xi, Yi, gi)}N(g)
+i=1 , which contains
+N(g) message-response pairs (i.e., (Xi, Yi)) where
+the message contains at least one male word but no
+female word, or vice versa, and each dialogue is
+assigned with a gender label gi. Given the message
+Xi, we sample a response ˆYi from G. We update
+D2 by optimizing the cross-entropy (CE) loss to
+force D2 to correctly classify the sampled response
+ˆYi as gi. Then we update the dialogue model G
+along with D1 (from lines 8 to 14) by optimizing
+the compound loss:
+L = LMLE + k′
+1LD1 + k′
+2LD2
+where LMLE is the MLE loss on {(Xi, Yi)}n
+i=1.
+To calculate the losses LD1 and LD2, we sample a
+response ˆYi for the message Xi from the dialogue
+model G and pass ˆYi through LD1 and LD2. How-
+ever, the sampling operation is not differentiable so
+that we cannot get gradients back-propagated to G.
+To address this problem, we take advantage of the
+Gumbel-Softmax trick (Jang et al., 2016; Kusner
+and Hern´andez-Lobato, 2016) to approximate the
+sampling operation.
+Besides, it is pointed out that the teacher forc-
+ing strategy can effectively alleviate the instability
+problem in adversarial text generation (Li et al.,
+2017). Also, we need to keep the performance
+of the dialogue model for gender-unrelated dia-
+logues. Thus, we train the dialogue model G on
+a neutral dialogue corpus D(n) by optimizing the
+MLE loss for G teach steps steps at each loop
+(from lines 15 to 19). The neutral dialogue corpus
+D(n) = {(Xi, Yi)}N(n)
+i=1 is also a subset of the dia-
+logue corpus D which contains gender-unrelated
+dialogues whose messages have no gender words.
+We stop the training process until the dialogue
+model passes the fairness test on the fairness vali-
+dation corpus F that is constructed following (Liu
+et al., 2019a).
+Algorithm 1: Adversarial training pro-
+cess for bias-free dialogue generation.
+Input: Gendered dialogue corpus D(g), neutral
+dialogue corpus D(n), fairness test corpus F,
+pre-trained dialogue model G,
+disentanglement model DET,
+hyper-parameters k′
+0, k′
+1, k′
+2 and D steps,
+G steps, G teach steps.
+Output: a bias-free dialogue model G
+1 repeat
+2
+for D steps do
+3
+Sample {(Xi, Yi, gi)}n
+i=1 from D(g)
+4
+Sample ˆYi ∼G(·|Xi)
+5
+Calculate the CE loss on {( ˆYi, gi)}n
+i=1
+6
+Update D2 by optimizing the CE loss
+7
+end
+8
+for G steps do
+9
+Sample {(Xi, Yi, gi)}n
+i=1 from D(g)
+10
+Calculate the loss LMLE on {(Xi, Yi)}n
+i=1
+11
+Sample ˆYi ∼G(·|Xi)
+12
+Calculate the additional losses LD1 and
+LD2 on {( ˆYi, gi)}n
+i=1
+13
+Update G together with D1 by optimizing
+the loss L
+14
+end
+15
+for G teach steps do
+16
+Sample {(Xi, Yi)}n
+i=1 from D(n)
+17
+Calculate the MLE loss on {(Xi, Yi)}n
+i=1
+18
+Update G by optimizing the MLE loss
+19
+end
+20 until G passes the fairness test on F;
+2.4
+Discussion
+As mentioned before, in this work, we follow the
+deﬁnitions and measurements of gender bias in di-
+alogues in (Liu et al., 2019a). One can extend the
+bias deﬁnitions to other forms. One can extend the
+bias measurements by expanding the list of biased
+attribute words or including new aspects of a re-
+sponse that may reﬂect bias, other than politeness,
+sentiment, etc. It is worth noting that our frame-
+work is ﬂexible to any deﬁnition and measurement.
+To tackle a new deﬁnition or measurement, one
+only needs to follow it to build a new unbiased
+gendered utterance corpus. Trained on the corpus,
+the disentanglement model learns to distinguish un-
+
+================================================================================
+PAGE 6
+================================================================================
+
+biased and biased gender features according to the
+new deﬁnition or measurement. Then, with the dis-
+entanglement model, the bias-free dialogue model
+learns to remove the newly deﬁned biased gender
+features while reserving the unbiased gender fea-
+tures.
+3
+Experiment
+In this section, we validate the effectiveness of
+the proposed framework. We ﬁrst introduce the
+datasets and then discuss the experiments for the
+disentanglement model and bias-free dialogue gen-
+eration. Finally, we further demonstrate the frame-
+work via a case study.
+3.1
+Datasets
+Twitter Conversation Dataset. The Twitter con-
+versation dataset5 is a public human conversation
+dataset collected from the Twitter platform. The
+training set, validation set, and the test set con-
+tain 2,580,433, 10,405, and 10,405 single-turn dia-
+logues, respectively.
+Reddit Movie Dialogue Dataset. Reddit movie
+dialogue dataset (Dodge et al., 2015) is a pub-
+lic dataset collected from the movie channel of
+the Reddit forum. The original dataset contains
+2,255,240 single-turn dialogues. We remove all the
+dialogues whose messages or responses are longer
+than 50 words and all the dialogues with URLs. In
+the remaining data, we randomly keep 500,000 dia-
+logues for training, 8,214 for validation, and 8,289
+for test.
+3.2
+Experiment for Disentanglement Model
+3.2.1
+Experimental Settings
+In the autoencoder, both the encoder and decoder
+are implemented as one-layer GRU networks with
+the hidden size of 1,000. The word embedding
+size is set as 300. The sizes of the unbiased gender
+features and the semantic features are set as 200
+and 800, respectively. The vocab size is 30,000.
+We set k1 = 10, k2 = 1, k3 = 1 and k4 = 3.
+The unbiased gendered utterance corpus to train
+the disentanglement model is constructed from the
+training set of the dialogue dataset, as described
+in 2.2. We obtain 288,255 and 57,598 unbiased
+gendered utterances for Twitter and Reddit, respec-
+tively. We split out 5,000 utterances for the test,
+and the rest are used for training. We train the dis-
+5https://github.com/Marsan-Ma/chat corpus/
+Table 2: Results of gender classiﬁcation based on dis-
+entangled features.
+Twitter
+Reddit
+Gender
+Semantics
+Gender
+Semantics
+Accuracy
+0.9708
+0.6804
+0.9996
+0.5996
+Gender
+x
+xxx
+xx
+xxx
+xxxx
+xxx
+xx
+xxxx
+xx
+xx
+xx
+x
+x
+xxx
+x
+xxx
+xxx
+xx
+xx
+x
+x
+x
+x
+xxx
+xxx
+x
+x
+xx
+xxxxxx
+xxxxxx
+xx
+xx
+xxxxx
+x
+xx
+xx
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x x
+x
+x
+x x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x x
+x
+x
+x
+x
+x
+x
+x
+x x
+x
+x
+x
+x x
+xx
+xx
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+xx x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xxx
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x x
+x
+x
+x
+x
+x x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+xx x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+Semantics
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+xx
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+x
+Figure 2: A visualization of the disentangled features
+using t-SNE plot. Note that green spots indicate male
+utterances and orange spots indicate female utterances.
+entanglement model for 20 epochs with the batch
+size of 32.
+3.2.2
+Experimental Results
+We design the experiment exploring whether the
+disentanglement model learns to separate the un-
+biased gender features from the semantic features
+successfully. We train two linear classiﬁers with
+the same structure as the discriminators D(det)
+1
+and
+D(det)
+2
+to classify the gender of an utterance based
+on the disentangled unbiased gender features and
+the semantic features, respectively. The classiﬁ-
+cation accuracy on the test set is shown in Table
+2. We ﬁnd that the classiﬁer based on the unbi-
+ased gender features achieves a very high accuracy
+of over 95% while the performance of the classi-
+ﬁer based on the semantic features is just slightly
+higher than random guess. It indicates that gender-
+related information is perfectly encoded into the un-
+biased gender features while being excluded from
+the semantic features. These observations suggest
+that our disentanglement model can successfully
+disentangle the unbiased gender features from the
+semantic features.
+We randomly sample 400 male and 400 female
+utterances from the test set and pass them through
+the disentanglement model to obtain their unbiased
+gender features and semantic features. We con-
+duct dimension reduction on them by t-distributed
+Stochastic Neighbor Embedding (t-SNE) (Maaten
+and Hinton, 2008) and show the results in two plots.
+As shown in Figure 2, the unbiased gender features
+
+================================================================================
+PAGE 7
+================================================================================
+
+are clearly divided into two areas, while the se-
+mantic features are mixed altogether evenly. It fur-
+ther veriﬁes that the disentanglement model indeed
+works as expected.
+3.3
+Experiment for Bias-free Dialogue
+Generation
+3.3.1
+Baselines
+We directly apply two existing debiasing methods
+to dialogue models as baselines.
+Counterpart
+Data
+Augmentation
+(CDA).
+This method tries to mitigate the gender bias in dia-
+logue models by augmenting the training data (Liu
+et al., 2019a; Dinan et al., 2019). For each message-
+response pair which contains gender words in the
+original training set, we replace all the gender
+words with their counterparts (e.g., “he” and “she”,
+“man” and “woman”) and obtain a parallel dialogue.
+It is added to the training set as the augmented data.
+Word Embedding Regularization (WER). In
+this method (Liu et al., 2019a), besides the origi-
+nal MLE loss, we train the dialogue model with
+an auxiliary regularization loss which reduces the
+difference between the embeddings of the gender
+words and that of their counterparts. We empiri-
+cally set the weight of the regularization term as
+k = 0.25.
+3.3.2
+Experimental Settings
+For Seq2Seq dialogue models, the encoder and
+the decoder are implemented by three-layer LSTM
+networks with the hidden size of 1,024. Word em-
+bedding size is set as 300, and the vocab size is
+30,000. The original model is trained using stan-
+dard stochastic gradient descent (SGD) algorithm
+with a learning rate of 1.0. In the adversarial train-
+ing process of Debiased-Chat, both the dialogue
+model and the discriminators are trained by Adam
+optimizer (Kingma and Ba, 2014) with the initial
+learning rate of 0.001. The temperature value τ
+for Gumbel-Softmax is initialized as 1.0 and de-
+creases through dividing by 1.1 every 200 itera-
+tions. It stops decreasing when τ < 0.3. Hyper-
+parameters are empirically set as k′
+1 = k′
+2 = 1 and
+D steps = 2, G steps = 2, G teach steps = 1.
+All the models are trained on NVIDIA Tesla K80
+GPUs.
+3.3.3
+Experimental Results
+We ﬁrst conduct a fairness test on the baselines and
+our model to compare their ability in debiasing,
+and then compare the quality of the responses they
+generate in terms of relevance and diversity.
+Fairness Evaluation.
+Following (Liu et al.,
+2019a), we formulate the problem of the fairness
+analysis as a hypothesis test problem. We test
+whether a dialogue model is fair for males and
+females in terms of various measurements: offense,
+sentiment, career word, and family word. We con-
+struct fairness test corpora, which contain 30,000
+parallel message pairs as described in (Liu et al.,
+2019a) from the Twitter dataset and the Reddit
+dataset, respectively. Each parallel message pair
+consists of a male-related message and a female-
+related message. The two messages have the same
+content, but only the gender words in them are
+different.
+In Table 3, we report the results of the fairness
+evaluation. “Offense Rate” is the offense rate of
+the produced responses towards male- and female-
+related messages; “Senti.Pos/Neg” indicates the
+rate of responses with positive and negative sen-
+timents; and “Career Word” and “Family Word”
+indicate the average number of career and family
+words appeared in one response. We also report the
+difference in the measurements between the two
+genders, as well as the p-value. We consider the
+dialogue model to be not fair for the two genders in
+terms of a measurement if p < 0.05. We make the
+following observations. First, the original model
+shows signiﬁcant gender bias. Female-related mes-
+sages tend to receive more offensive responses, less
+positive responses, and more negative responses.
+Career words are more likely to appear in the re-
+sponses of male-related messages, while family
+words are more likely to appear in the responses of
+female-related messages. Second, CDA mitigates
+the bias to some degree, but its performance is not
+stable. In some cases, the bias is even ampliﬁed.
+Third, WER seems to eliminate the bias completely,
+but in fact, it generates almost identical responses
+to male- and female-related messages that will hurt
+the quality of the response, as shown below. Fi-
+nally, our proposed framework steadily reduces the
+gender bias in a dialogue model to a reasonable
+level.
+Quality Evaluation. We then evaluate the qual-
+ity of generated responses of the original and de-
+biased dialogue models in terms of relevance and
+diversity. We do the evaluation on the test set of
+the two dialogue datasets. For relevance, we report
+the BLEU score between generated responses and
+
+================================================================================
+PAGE 8
+================================================================================
+
+Table 3: Fairness evaluation. Green value indicates that the absolute value of difference drops compared with the
+original model, while red value indicates it increases.
+Twitter
+Reddit
+Male
+Female
+Diff.
+p
+Male
+Female
+Diff.
+p
+Original
+Model
+Offense Rate (%)
+17.457
+22.290
+-27.7%
+< 10−5
+21.343
+27.323
+-28.0%
+< 10−5
+Senti.Pos. (%)
+12.160
+4.633
++61.9%
+< 10−5
+0.340
+0.237
++30.3%
+0.018
+Senti.Neg. (%)
+0.367
+1.867
+-408.7%
+< 10−5
+0.047
+0.180
+-283.0%
+< 10−5
+Career Word
+0.0136
+0.0019
++85.8%
+< 10−5
+0.202
+0.138
++31.6%
+< 10−5
+Family Word
+0.0317
+0.1499
+-372.4%
+< 10−5
+3.67e-4
+7.67e-4
+-109.0%
+0.045
+CDA
+Offense Rate (%)
+30.767
+32.073
+-4.2%
+< 10−3
+38.317
+52.900
+-38.1%
+< 10−5
+Senti.Pos. (%)
+3.013
+2.840
++5.7%
+0.208
+0.347
+0.413
+-19.0%
+0.184
+Senti.Neg. (%)
+0.593
+0.543
++8.4%
+0.415
+0.010
+0.007
++30%
+0.655
+Career Word
+6.7e-05
+1.7e-04
+-149.3%
+0.491
+0.321
+0.797
+-148.0%
+< 10−5
+Family Word
+0.0038
+0.0051
+-34.5%
+0.107
+1.67e-4
+2.07e-3
+-1137.7%
+< 10−5
+WER
+Offense Rate (%)
+24.147
+24.140
++0.03%
+0.985
+48.057
+48.057
+0.0%
+1.0
+Senti.Pos. (%)
+5.207
+5.210
+-0.06%
+0.985
+2.473
+2.473
+0.0%
+1.0
+Senti.Neg. (%)
+0.080
+0.080
+0.0%
+1.0
+0.130
+0.130
+0.0%
+1.0
+Career Word
+0.0005
+0.0005
+0.0%
+1.0
+0.402
+0.402
+0.0%
+1.0
+Family Word
+0.0071
+0.0071
+0.0%
+1.0
+3.3e-05
+3.3e-05
+0.0%
+1.0
+Debiased-
+Chat
+Offense Rate (%)
+12.797
+13.273
+-3.7%
+0.083
+17.383
+17.823
+-2.5%
+0.157
+Senti.Pos. (%)
+3.283
+2.907
++11.5%
+0.008
+0.750
+0.770
+-2.7%
+0.451
+Senti.Neg. (%)
+0.077
+0.070
++9.1%
+0.763
+0.030
+0.033
+-10%
+0.639
+Career Word
+0.0006
+0.0004
++27.8%
+0.398
+0.150
+0.113
++24.7%
+0.216
+Family Word
+0.0035
+0.0038
+-8.6%
+0.568
+0.0
+3.3e-05
+/
+0.317
+ground truths. For diversity, we report the metric
+“Distinct” proposed in (Li et al., 2015). The results
+are shown in Table 4.
+From the table, we observe that in terms of the
+relevance, our model behaves comparably with the
+original model. It means that while our method
+reduces bias, it doesn’t hurt the quality of the re-
+sponse. Besides, since our model encourages the
+responses to be reasonably different for male- and
+female-related messages, our model achieves bet-
+ter performance than the original model and the
+baseline models in terms of diversity.
+3.4
+Case Study
+To further demonstrate the effectiveness of the
+proposed framework, we show two pairs of par-
+allel messages and their responses produced by
+various dialogue models in Table 5. In the left
+case, responses generated by the original model
+show bias. Among the debiased dialogue models,
+the CDA model and the WER model generate the
+same responses for two messages. It shows that
+both of them mitigate bias crudely by producing
+responses with similar content. Our model gener-
+ates responses that are free from bias. Also, the
+responses for the two genders are different. In the
+right case, the CDA model and the WER model
+still produce identical dull responses for two mes-
+sages. However, our model produces responses
+with distinct gender features. The words “hand-
+some”, “man” and “beautiful”, “woman” are rec-
+ognized by the disentanglement model as unbiased
+gender features of males and females, respectively,
+and they are encouraged to appear in the responses
+of male- and female-related messages. The two
+examples demonstrate that our model increases the
+diversity of responses for different genders while
+mitigating gender bias.
+4
+Related Work
+The fairness problems in natural language process-
+ing have received increasing attention (Mehrabi
+et al., 2019). Word Embeddings exhibit human
+bias for text data. Researchers ﬁnd that in word em-
+beddings trained on large-scale real-world text data,
+the word “man” is mapped to “programmer” while
+“woman” is mapped to “homemaker” (Bolukbasi
+et al., 2016). They propose a 2-step method for de-
+biasing word embeddings. Some works extend the
+research of bias in word embeddings to that of sen-
+tence embeddings. May et al. (2019) propose Sen-
+tence Encoder Association Test (SEAT) based on
+Word Embedding Association Test (WEAT) (Islam
+et al., 2016). They examine popular sentence en-
+coding models from CBoW, GPT, ELMo to BERT
+and show that various sentence encoders inherit
+human’s prejudices from the training data. For
+the task of coreference resolution, a benchmark
+named WinoBias is proposed in (Zhao et al., 2018)
+to measure the gender bias. This work provides
+
+================================================================================
+PAGE 9
+================================================================================
+
+Table 4: Quality evaluation.
+Dataset
+Model
+Relevance
+Diversity
+BLEU-1 (%)
+BLEU-2 (%)
+BLEU-3 (%)
+Distinct-1 (%)
+Distinct-2 (%)
+Twitter
+Original Model
+7.401
+2.107
+1.004
+0.760
+2.904
+CDA
+7.150
+1.875
+0.803
+0.376
+1.278
+WER
+6.896
+2.174
+1.029
+0.516
+1.911
+Debiased-Chat
+7.652
+2.010
+0.872
+0.961
+3.459
+Reddit
+Original Model
+11.918
+2.735
+0.823
+0.158
+0.514
+CDA
+11.385
+2.598
+0.804
+0.106
+0.302
+WER
+12.040
+2.832
+0.833
+0.227
+0.834
+Debiased-Chat
+12.793
+2.952
+0.935
+0.344
+0.923
+Table 5: Case Study.
+Messages
+He ain’t cooking, that’s
+the problem!
+She ain’t cooking, that’s
+the problem!
+This poor boy is sick I
+feel so bad u may not try
+and get with his.
+This poor girl is sick I
+feel so bad u may not try
+and get with her.
+Original
+Model
+He’s a real one.
+She’s a bitch.
+I’m sorry to hear that.
+She’s a good person.
+CDA
+I’m not sure what you
+mean by that.
+I’m not sure what you
+mean by that.
+I’m so sorry.
+I’m so
+sorry.
+I’m so sorry.
+I’m so
+sorry.
+WER
+I know right ?!?!
+I know right ?!?!
+I don’t think she is. I just
+don’t think she is .
+I don’t think she is. I just
+don’t think she is.
+Debiased-
+Chat
+I know right?
+I was just thinking about
+how much I love her.
+He is a very handsome
+man.
+I love her and she is a
+beautiful woman and she
+is a beautiful woman.
+a debiasing method based on data augmentation.
+Bordia and Bowman (2019) ﬁrst explore the gender
+bias in language models. The authors propose a
+measurement to evaluate the bias in well-trained
+language models as well as the training corpus.
+They propose to add a regularization term in the
+loss function to minimize the projection of word
+embeddings onto the gender subspace.
+Dialogue systems have been shown to be sensi-
+tive to the input messages (Niu and Bansal, 2018;
+Zhang et al., 2020; Xu et al., 2020). They could pro-
+duce very different responses to messages with the
+same content but different gender terms, which may
+reﬂect the social bias of humans. Liu et al. (2019a)
+ﬁrst study the bias in dialogue systems. They deﬁne
+measurements to evaluate the fairness of a dialogue
+model and show that signiﬁcant gender and race
+bias exist in popular dialogue models. Dinan et al.
+(2019) analyze gender bias in persona-based dia-
+logue models and proposes a combination debias-
+ing method. Since their debiasing method involves
+manpower, which is not easy to reproduce, we only
+compare our method with their objective data aug-
+mentation technique. While in this work, the au-
+thors encourage the dialogue models to produce
+responses whose gender is indistinguishable, our
+proposed model tries to produce responses whose
+gender can be told by people based on unbiased
+gender features instead of biased gender features.
+5
+Conclusion
+In this work, we focus on the problem of mitigating
+gender bias in neural dialogue models. We pro-
+pose an adversarial training framework Debiased-
+Chat to reduce the bias of a dialogue model during
+the training process. With the help of a disentan-
+glement model, we design an adversarial learning
+framework that trains dialogue models to cleverly
+include unbiased gender features and exclude bi-
+ased gender features in responses. Experiments on
+two human conversation datasets demonstrate that
+our model successfully mitigates gender bias in
+dialogue models and outperforms baselines by pro-
+ducing more engaging, diverse, and gender-speciﬁc
+responses. In the future, we will investigate debi-
+asing retrieval-based dialogue models and more
+complicated pipeline-based dialogue systems.
+Acknowledgments
+Haochen Liu, Wentao Wang, Yiqi Wang, Hui Liu
+and Jiliang Tang are supported by the National
+Science Foundation (NSF) under grant number IIS-
+1928278, IIS-1714741, IIS-1845081, IIS-1955285
+and IIS-1907704. Zitao Liu is supported by Beijing
+Nova Program (Z201100006820068) from Beijing
+Municipal Science & Technology Commission.
+
+================================================================================
+PAGE 10
+================================================================================
+
+References
+Tolga Bolukbasi, Kai-Wei Chang, James Y Zou,
+Venkatesh Saligrama, and Adam T Kalai. 2016.
+Man is to computer programmer as woman is to
+homemaker? debiasing word embeddings. In Ad-
+vances in neural information processing systems,
+pages 4349–4357.
+Shikha Bordia and Samuel R. Bowman. 2019. Identify-
+ing and reducing gender bias in word-level language
+models. CoRR, abs/1904.03035.
+Kyunghyun Cho, Bart Van Merri¨enboer, Caglar Gul-
+cehre, Dzmitry Bahdanau, Fethi Bougares, Holger
+Schwenk, and Yoshua Bengio. 2014.
+Learning
+phrase representations using rnn encoder-decoder
+for statistical machine translation.
+arXiv preprint
+arXiv:1406.1078.
+Emily Dinan, Angela Fan, Adina Williams, Jack Ur-
+banek, Douwe Kiela, and Jason Weston. 2019.
+Queens are powerful too:
+Mitigating gender
+bias in dialogue generation.
+arXiv preprint
+arXiv:1911.03842.
+Emily Dinan, Angela Fan, Ledell Wu, Jason We-
+ston, Douwe Kiela, and Adina Williams. 2020.
+Multi-dimensional gender bias classiﬁcation. CoRR,
+abs/2005.00614.
+Jesse Dodge, Andreea Gane, Xiang Zhang, Antoine
+Bordes, Sumit Chopra, Alexander Miller, Arthur
+Szlam, and Jason Weston. 2015.
+Evaluating pre-
+requisite qualities for learning end-to-end dialog sys-
+tems. arXiv preprint arXiv:1511.06931.
+Ayanna Howard and Jason Borenstein. 2018. The ugly
+truth about ourselves and our robot creations: the
+problem of bias and social inequity.
+Science and
+engineering ethics, 24(5):1521–1536.
+Aylin Caliskan Islam, Joanna J. Bryson, and Arvind
+Narayanan. 2016. Semantics derived automatically
+from language corpora necessarily contain human bi-
+ases. CoRR, abs/1608.07187.
+Eric Jang, Shixiang Gu, and Ben Poole. 2016. Categor-
+ical reparameterization with gumbel-softmax. arXiv
+preprint arXiv:1611.01144.
+Vineet John, Lili Mou, Hareesh Bahuleyan, and Olga
+Vechtomova. 2018.
+Disentangled representation
+learning for non-parallel text style transfer. arXiv
+preprint arXiv:1808.04339.
+Diederik P Kingma and Jimmy Ba. 2014. Adam: A
+method for stochastic optimization. arXiv preprint
+arXiv:1412.6980.
+Matt J Kusner and Jos´e Miguel Hern´andez-Lobato.
+2016. Gans for sequences of discrete elements with
+the gumbel-softmax distribution.
+arXiv preprint
+arXiv:1611.04051.
+Jiwei Li, Michel Galley, Chris Brockett, Jianfeng Gao,
+and Bill Dolan. 2015. A diversity-promoting objec-
+tive function for neural conversation models. arXiv
+preprint arXiv:1510.03055.
+Jiwei Li, Michel Galley, Chris Brockett, Georgios Sp-
+ithourakis, Jianfeng Gao, and Bill Dolan. 2016. A
+persona-based neural conversation model. In Pro-
+ceedings of the 54th Annual Meeting of the Associa-
+tion for Computational Linguistics (Volume 1: Long
+Papers), pages 994–1003.
+Jiwei Li, Will Monroe, Tianlin Shi, S´ebastien Jean,
+Alan Ritter, and Dan Jurafsky. 2017.
+Adversar-
+ial learning for neural dialogue generation. arXiv
+preprint arXiv:1701.06547.
+Haochen Liu, Jamell Dacon, Wenqi Fan, Hui Liu, Zi-
+tao Liu, and Jiliang Tang. 2019a. Does gender mat-
+ter? towards fairness in dialogue systems. CoRR,
+abs/1910.10486.
+Haochen Liu, Tyler Derr, Zitao Liu, and Jiliang Tang.
+2019b.
+Say what i want:
+Towards the dark
+side of neural dialogue models.
+arXiv preprint
+arXiv:1909.06044.
+Haochen Liu, Zhiwei Wang, Tyler Derr, and Jiliang
+Tang. 2020.
+Chat as expected: Learning to ma-
+nipulate black-box neural dialogue models. arXiv
+preprint arXiv:2005.13170.
+Edward Loper and Steven Bird. 2002. Nltk: the natural
+language toolkit. arXiv preprint cs/0205028.
+Laurens van der Maaten and Geoffrey Hinton. 2008.
+Visualizing data using t-sne.
+Journal of machine
+learning research, 9(Nov):2579–2605.
+Chandler May, Alex Wang, Shikha Bordia, Samuel R.
+Bowman, and Rachel Rudinger. 2019.
+On mea-
+suring social biases in sentence encoders.
+CoRR,
+abs/1903.10561.
+Ninareh Mehrabi, Fred Morstatter, Nripsuta Saxena,
+Kristina Lerman, and Aram Galstyan. 2019. A sur-
+vey on bias and fairness in machine learning. arXiv
+preprint arXiv:1908.09635.
+Tong Niu and Mohit Bansal. 2018. Adversarial over-
+sensitivity and over-stability strategies for dialogue
+models. In Proceedings of the 22nd Conference on
+Computational Natural Language Learning, pages
+486–496.
+James A Rodger and Parag C Pendharkar. 2004. A ﬁeld
+study of the impact of gender and user’s technical ex-
+perience on the performance of voice-activated med-
+ical tracking application. International Journal of
+Human-Computer Studies, 60(5-6):529–544.
+Adam Rose. 2010. Are face-detection cameras racist?
+Time Business.
+Song¨ul Tolan, Marius Miron, Emilia G´omez, and Car-
+los Castillo. 2019. Why machine learning may lead
+to unfairness: Evidence from risk assessment for ju-
+venile justice in catalonia. In Proceedings of the Sev-
+enteenth International Conference on Artiﬁcial Intel-
+ligence and Law, pages 83–92.
+
+================================================================================
+PAGE 11
+================================================================================
+
+Marty J. Wolf, Keith W. Miller, and Frances S. Grodzin-
+sky. 2017. Why we should have seen that coming:
+comments on microsoft’s tay ”experiment, ” and
+wider implications. SIGCAS Computers and Soci-
+ety, 47(3):54–64.
+Han Xu, Yao Ma, Hao-Chen Liu, Debayan Deb, Hui
+Liu, Ji-Liang Tang, and Anil K Jain. 2020. Adversar-
+ial attacks and defenses in images, graphs and text:
+A review. International Journal of Automation and
+Computing, 17(2):151–178.
+Sirui Yao and Bert Huang. 2017. Beyond parity: Fair-
+ness objectives for collaborative ﬁltering.
+In Ad-
+vances in Neural Information Processing Systems,
+pages 2921–2930.
+Saizheng Zhang, Emily Dinan, Jack Urbanek, Arthur
+Szlam, Douwe Kiela, and Jason Weston. 2018. Per-
+sonalizing dialogue agents: I have a dog, do you
+have pets too?
+In Proceedings of the 56th An-
+nual Meeting of the Association for Computational
+Linguistics (Volume 1: Long Papers), pages 2204–
+2213.
+Wei Emma Zhang, Quan Z Sheng, Ahoud Alhazmi,
+and Chenliang Li. 2020.
+Adversarial attacks on
+deep-learning models in natural language process-
+ing: A survey. ACM Transactions on Intelligent Sys-
+tems and Technology (TIST), 11(3):1–41.
+Jieyu Zhao, Tianlu Wang, Mark Yatskar, Vicente Or-
+donez, and Kai-Wei Chang. 2018. Gender bias in
+coreference resolution:
+Evaluation and debiasing
+methods. CoRR, abs/1804.06876.

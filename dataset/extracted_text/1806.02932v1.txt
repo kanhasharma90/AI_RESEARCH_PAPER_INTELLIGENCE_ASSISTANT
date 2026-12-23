@@ -1,0 +1,746 @@
+PAPER ID: 1806.02932v1
+NUMBER OF PAGES: 11
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Program Synthesis Through Reinforcement Learning
+Guided Tree Search
+Riley Simmons-Edler
+Department of Computer Science
+Princeton University
+Princeton, NJ 08540
+rileys@cs.princeton.edu
+Anders Miltner
+Department of Computer Science
+Princeton University
+Princeton, NJ 08540
+amiltner@cs.princeton.edu
+Sebastian Seung
+Department of Computer Science
+Princeton University
+Princeton, NJ 08540
+sseung@princeton.edu
+Abstract
+Program Synthesis is the task of generating a program from a provided speciﬁcation.
+Traditionally, this has been treated as a search problem by the programming
+languages (PL) community and more recently as a supervised learning problem by
+the machine learning community. Here, we propose a third approach, representing
+the task of synthesizing a given program as a Markov decision process solvable via
+reinforcement learning(RL). From observations about the states of partial programs,
+we attempt to ﬁnd a program that is optimal over a provided reward metric on pairs
+of programs and states. We instantiate this approach on a subset of the RISC-V
+assembly language operating on ﬂoating point numbers, and as an optimization
+inspired by search-based techniques from the PL community, we combine RL
+with a priority search tree. We evaluate this instantiation and demonstrate the
+effectiveness of our combined method compared to a variety of baselines, including
+a pure RL ablation and a state of the art Markov chain Monte Carlo search method
+on this task.
+1
+Introduction
+Within both the programming languages and machine learning communities, there has been a renais-
+sance in program synthesis, the task of automatically generating computer code from a user-provided
+speciﬁcation. Due to increased computational power and the rise of deep neural networks, this once
+intractable problem has now become realizable, and has already seen use in many domains (1),
+including improving programmer efﬁciency by automating routine tasks (2) providing an intuitive
+interface for non-experts without programming knowledge (3), and reducing bugs and improving
+runtime efﬁciency for performance-critical code (4).
+Within the programming languages(PL) community, program synthesis is typically solved using
+enumerative search – ﬁnding correct programs for a given speciﬁcation by naïvely enumerating
+candidates until a satisfying program is found (5; 6; 7). This approach is made tractable by narrowing
+the search space through integrating deductive components into the search process (8; 9; 10), or by
+modifying the language of interest into an equivalent language with a narrower search space, and
+searching within that space (11; 12; 13). Another common approach is to reduce synthesis tasks
+Preprint. Work in progress.
+arXiv:1806.02932v1  [cs.AI]  8 Jun 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+0.5 0.3 0.2
+0.7 0.2 0.1
+0.0 0.0 0.0
+I/O Examples
+(initial and desired states)
+Q(state, line of code)
+Priority Tree Search
+MUL f6 f0 f3
+MUL f7 f1 f4
+MUL f8 f2 f5
+ADD f6 f6 f7
+ADD f6 f6 f8
+Satisfying Program
+Initial
+2.1 0.5 0.4
+1.6 0.3 0.2
+0.0 0.0 0.0
+Desired
+Evaluate
+Pop and Train
+Figure 1: Schematic of our proposed system. Our approach to program synthesis treats the problem
+as a Markov decision process solvable by reinforcement learning, and combines this with a prioritized
+search tree to speed up the solving process by avoiding local minima, improving the number of
+programs solvable within a ﬁxed number of attempts. Given a set of input memory states and
+corresponding output memory states, this approach seeks to learn a policy which outputs a sequence
+of lines of code that maps each input example to the corresponding output example, using a reward
+function deﬁned for partially-correct solutions to guide the learning process.
+to ﬁnding a satisfying assignment to a Boolean formula via a SAT solver (14; 15), but this merely
+pushes the enumerative search into the solver.
+Researchers in the machine learning(ML) community have attacked this problem from a different
+direction – rather than searching naïvely through a restricted space, correct programs can be efﬁciently
+found within a larger search space by intelligently searching or sampling from that space using a
+learned model of how speciﬁcations map to programs. Most of these methods use a supervised
+learning approach – training on a large synthetic dataset of input/output examples and corresponding
+satisfying programs, then using recurrent neural network(RNN)-based models to output each line in
+the target program successively given a corresponding set of input/output examples (16; 17; 18; 19;
+20). Conceptually, this approach should compose well with PL techniques – intelligently searching
+through a small search space is much easier than intelligently searching through a large search space.
+Why then are these techniques not commonly used together?
+Most existing work in the ML community relies heavily on the structure of the domain speciﬁc
+language(DSL) being synthesized to achieve good performance, and can’t generalize to new lan-
+guages easily. These methods often require language features such as full differentiability of the
+language (19; 20) or a large training set of speciﬁcation and satisfying program pairs (16; 17; 18).
+These requirements make it difﬁcult to combine existing ML-based methods with techniques devel-
+oped by the PL community, which require very different properties in a DSL for effective synthesis.
+Further, most existing methods have heavily focused on solving programs in a “one-shot” fashion, ei-
+ther successfully outputting a satisfying program for a given speciﬁcation in a single or small number
+of attempts or failing to do so, which scales poorly as program spaces become larger. In contrast, as
+search-based methods enumerate all programs, they can solve any synthesis task eventually, but they
+may take infeasible amounts of time to do so.
+Reinforcement Learning Guided Tree Search
+Our approach, reinforcement learning guided tree search (RLGTS), illustrated in ﬁgure 1, seeks to
+combine the beneﬁts of both search-based and ML-based methods, and allow for the combination
+of techniques from both research communities to further enhance performance. We propose a new
+approach for program synthesis, representing the process of synthesizing a program as a Markov
+Decision Process(MDP)(21) and using reinforcement learning(RL) to learn to solve a program given
+only a set of input/output examples for that program, a language speciﬁcation, and a reward function
+for the quality of a given program. In our RL-based approach, we interpret the program state and
+current partial program as an environment, and lines of code in the language as actions seeking to
+maximize the reward function. Furthermore, we combine our RL model with a tree-based search
+technique which dramatically improves the performance of the method. This combination helps
+address issues of local minima and efﬁcient sampling which arise in many RL applications.
+RLGTS does not depend on the availability of training data for a given language, and makes no
+assumptions about the structure of the language other than that the language allows for partial
+programs to be executed and evaluated. Further, our RL-based approach can be combined with other
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+program synthesis methods easily and naturally, allowing for users to beneﬁt from the extensive work
+on search-based synthesis available for some domains.
+In summary, we make the following contributions:
+1. We introduce reinforcement learning guided tree search, an approach to program synthesis
+that interprets program generation as a reinforcement learning task.
+2. We describe an implementation of RLGTS on a subset of the RISC-V assembly language,
+and created an RL agent for this task by combining a Q-network-based policy with a simple
+search tree method.
+3. We demonstrate improvements in the fraction of programs solved of up to 100% and 800%
+compared to RL-only and enumerative search-only baselines respectively on a synthetic
+dataset of random programs. Furthermore, we compare RLGTS to a Markov chain Monte
+Carlo(MCMC) based method that has been used to great success in super-optimizing x86
+code and represents the current state of the art for synthesizing assembly language code (4),
+and show superior performance on more challenging benchmark programs, solving up to
+400% more programs within a ﬁxed program evaluation limit and remaining competitive in
+total performance even when that limit is increased 50x for MCMC.
+2
+Methods
+2.1
+Reinforcement Learning Model of Synthesis
+Here we describe our formulation of the general program synthesis task as a multi-step Markov
+decision process, solvable via reinforcement learning.
+In the standard terminology (21), a fully-observed MDP is a process having some state st for timesteps
+t ∈{1, 2, . . . , T}. At each state st an action at∈{1, . . . , n} from among n possible actions is emitted,
+with some unknown function p(st+1|st, at) determining the following state st+1 from among some
+(typically large) state space. Actions at are selected by an agent A(at|st; θ) with a policy for selecting
+actions parametrized by learned parameters θ, commonly a neural network. This policy is trained to
+maximize the expected cumulative reward value E(RT ) emitted by some reward function r(st, at),
+with RT = PT
+t=1 γtr(st, at), with time decay factor γ.
+Based on these deﬁnitions, we represent program synthesis as follows. A program of length T is a
+set of actions PT = {a1, a2, . . . , aT }. Each action at∈{1,...,T } represents a single line of code(e.g.
+"ADD f0 f1 f2") applied to state st, which represents the memory state(the values of all variables) after
+execution of all previous lines of code {a1, . . . , at−1} applied to a set of initial variable assignments.
+The agent’s task, then, is to output the next line of code at given st such that the ﬁnal program PT
+will maximize a user-provided cumulative reward function RT on a given set of input and output
+examples Ij and Oj for a small number of examples j. To fully specify the desired behavior of
+the program and avoid degenerate solutions that satisfy R but not the programmer’s intent, we use
+multiple input output state pairs, typically 5.
+In our instantiation on RISC-V, we allow for multiple input/output examples, so the program state is
+a tuple consisting of the state of multiple executions. Thusly, our initial state is a tuple comprised
+of all the input states of the examples, and our desired output state is a tuple consisting of all the
+output states of the examples. We use a reward function combining correctness (distance from current
+state to the output state) and program length as a metric for computational complexity, but this could
+easily be extended to include terms optimizing for properties like power consumption, memory usage,
+network/ﬁlesystem IO, or any other desired attribute.
+It is worth noting that while this formulation does not by default include non-linear programs
+containing control ﬂow, it can theoretically be extended to support them, as well as programs
+containing other elements of modern programming languages as the MDP representation of a process
+is Turing complete (21), though we leave practical exploration of these topics to further research.
+2.2
+Reward Function
+For our reward function r(st, at), given a set of input-output state pairs (I, O) with N pairs, we use
+two components. First, a metric for the correctness of the next state for the state st+1 produced from
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+Pt
+k×M×t i×t
+2xLSTM Cells
+2xLSTM Cells
+2×FC
+(M×2)×N
+St
+128
+2×FC
+192
+2×FC
+n
+1
+Q(St,an)
+n
+V(St)
+A(St,an)
+2×FC
+Figure 2: Schematic of our Q-function neural network. We input the current memory state St
+produced by a program Pt of length t as a set of current and target values for each of M variables
+in use for N different examples. The program that produced this memory state is encoded using an
+embedding for the variables of shape k × M × t which is 1-hot in M and for instructions of shape
+i × t 1-hot in i given variables passed per instruction k and number of instructions allowed i. These
+inputs are then processed through the network and used to compute the function Qθ(St, an) using
+the dueling Q-networks formulation described in Wang et al. (23), with n the total number of actions
+deﬁned by all valid combinations of instruction and variables.
+each example Ij compared to the target output state Oj, measured as
+rcorrectness(st, at) = λcorrectness
+NM
+N
+X
+j=0
+M
+X
+k=0
+|O[j][k] −st+1[j][k]|
+|O[j][k]|
+(1)
+with M as the number of variables used in this program, and λcorrectness as a hyperparameter weight on
+this component of the reward function. We express correctness as a fraction of O[j][k] to normalize
+across output values of different magnitudes. To this we add a term penalizing program length
+to encourage the agent to learn shorter programs as an approximation of program computational
+efﬁciency,
+refﬁciency(st, at) = |Pt| + 1
+(2)
+where |Pt| is the length of the program before taking action at. Because the rcorrectness(st, at) term
+can become large if st+1 is far from O, we combine these terms and scale the resulting values such
+that large values of rcorrectness(st, at) become close to 0 as
+r(st, at) =
+λscale
+rcorrectness(st, at) + refﬁciency(st, at)
+(3)
+with λscale a hyperparameter weight controlling the scaling of the reward values. We deﬁne the space
+of (Pt, r(st, at)) pairs for a given set of (I, O, a∈{1, ..., n}) as a program space, the discrete reward
+landscape which our RL agent seeks to maximize.
+Our formulation of program synthesis as an MDP is quite general and can be applied for many
+different reward functions provided by the user, such as that described above. However, we make a
+key assumption about the reward function, which is the presence of a (possibly sparse and non-convex)
+gradient in the reward function pointing towards the ground truth program which the RL agent can
+learn and stochastically descend. While no general guarantee can be made, and indeed it is easy to
+construct reward functions which provide no gradient,1 there is evidence for the existence of this
+gradient for practical program domains and cost functions used in previous work (4; 22). We also
+demonstrate empirically in our experiments that this gradient is present for many short ﬂoating point
+arithmetic programs in RISC-V.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+st
+Expand 
+max(Qθ(s,a))
+5
+st
+5
+st+1
+Train θ
+Evaluate
+Qθ(s,a)
+an
+a0
+st
+4
+st+1
+3
+6
+...
+6
+6
+6
+9
+7
+7
+Expand 
+max(Qθ(s,a)) ...
+...
+...
+n : Predicted Value
+n : Known Reward
+Figure 3: Schematic showing our combination of Q-function and priority search tree. The Q-function
+speciﬁes the priority of each unexplored edge in the tree, which then follows an ϵ-greedy sampling
+strategy. The accumulated experiences from expanding the tree are then used to train the Q-function
+to improve the prioritization of edges. To reduce the cost of rescoring unexplored edges, we update
+the scores every 100 training iterations.
+2.3
+RL Model
+For reinforcement learning, we use a standard dueling double Q-learning algorithm, which learns to
+predict future rewards for a given state and action using the loss function
+δt = ∥r(st, at) + γQθ′(st+1, argmaxa′Qθ(st+1, a′)) −Qθ(st, at)∥2
+(4)
+given agent Q-function Q with parameters θ and target Q-function parameters θ′, as per Hasselt et
+al (24). We set the decay term on future rewards γ to 0.99. The objective of the Q function trained
+using equation 4 is to predict the expected future reward E(Rt(st, a)) that will result from taking
+each action a∈{1, . . . , n} possible at state st (21). During synthesis, we then use an ϵ-greedy policy
+of either taking action argmaxa(Qθ(st, a)) or else taking a random action with probability ϵ = 0.1.
+The input to the agent consists of two parts, the state st encoding current and target values for each
+variable and a sequence of 1-hot vectors encoding previous lines of the program that produced st,
+Pt. A schematic diagram of our network architecture is shown in Figure 2. It consists of two input
+modules, for st and Pt. The st module is a two-layer fully connected(FC) neural network, while the
+Pt module is a two-layer LSTM(25) operating on input sequences of up to length p, the maximum
+program length. These modules are concatenated and fed into two more FC layers, followed by
+a two-layer value stream computing Vθ(st) the expected future reward value from being in the
+current state, and a separate two-layer advantage stream computing Aθ(st, an) the advantage of each
+action a∈{1, . . . , n} above or below Vθ(st). These modules are combined as per Wang et al. (23) to
+compute a Q-value per action as
+Qθ(st, an) = Vθ(st) + Aθ(st, an) −
+1
+|an|
+|n|
+X
+j=0
+Aθ(st, aj)
+(5)
+with each action aj∈{1,...,n} representing a single line of code expressible in the language. ReLU non-
+linearities were used in the FC layers, with LSTM non-linearities following the standard arrangement
+of sigmoid and tanh functions (25).
+2.4
+Tree Search
+Notably unlike most well-studied RL applications, where an agent capable of reliably reaching high
+reward states across many rollouts of the agent is desired, in program synthesis once our agent
+discovers a solution to a given program we have completed synthesis for that program and can
+stop training and executing our agent. We deﬁne “solved” here as a candidate program producing
+r(st, at)≥rGT, the reward associated with the output state and GT program length. (In the case where
+we lack a known ground truth solution program we could instead halt our search once we ﬁnd a
+1for example, r(st, at) =
+(
+1
+if st+1 = so
+0
+otherwise
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+p
+::=
+c; p
+|
+EOF
+c
+::=
+SQRT f f
+|
+ADD f f f
+|
+SUB f f f
+|
+MUL f f f
+|
+DIV f f f
+|
+SGN f f f
+|
+SGNN f f f
+|
+SGNX f f f
+|
+MIN f f f
+|
+MAX f f f
+|
+EQ f f f
+|
+LT f f f
+|
+LTE f f f
+|
+MADD f f f f
+|
+MSUB f f f f
+|
+NMADD f f f f
+|
+NMSUB f f f f
+f
+::=
+f1 | . . . | f32
+Figure 4: Grammar describing the subset of RISC-V we aim to synthesize.
+program deemed sufﬁciently good, or after a ﬁxed search time interval). In either case, our ultimate
+objective is to sample a set of actions leading to a high-scoring state at least once, with repeated
+samplings of the same action sequence having marginal beneﬁt.
+In line with this objective, we combined our Q-function with a simple prioritized search tree algorithm
+to aid in efﬁcient exploration. The task of the Q-function then becomes to predict a Q-score for each
+unexplored edge of the tree, the edge representing a possible action a∈{1, . . . , n} to append to the
+program stored at a node deﬁned by an existing program Pt of some length t. The search algorithm
+then simply expands argmaxs,a(Qθ(s, a)), the edge that the current Q-function thinks will yield the
+highest reward among unexplored edges, evaluating the program Pt + a and adding a new node to
+the tree with additional unexplored edges. We alternate between sampling unexplored edges(using
+ϵ-greedy sampling) and training the Q-network, with 100 samples followed by 100 minibatch updates
+of the network and a rescore of all unexplored edges with the updated Q-network. This process is
+illustrated in ﬁgure 3. By taking this approach, we encourage exploration by only evaluating each
+unique (s, a) combination once, and guarantee our worst-case performance to be that of enumerative
+search, memory and computational resources permitting. While we do not explore it further here, this
+approach also allows RL-based synthesis to be combined easily with search-based synthesis methods
+using deductive reasoning and search tree pruning for DSL-speciﬁc performance improvements.
+3
+Experiments
+3.1
+Experiment Setup
+To analyze the performance of our instantiation of RLGTS, we synthesize programs using a common
+subset of the RISC-V assembly programming language (26). We select a core subset of instructions
+on ﬂoating point values, shown in Figure 3, which excludes control ﬂow, memory reads/writes, and
+“magic number” inputs for simplicity. This domain is interesting because there are few previously
+published methods that can perform better than naïve enumerative search other than stochastic search
+using hand-tuned MCMC search to estimate the program gradient (4).
+To benchmark our performance, we construct a dataset of synthetic programs by generating random
+programs with speciﬁed attributes. For each program in the evaluation set, we specify the number of
+lines, number of allowed instructions, number of allowed variables, and number of examples, and
+synthesize a random program to satisfy these speciﬁcations, rejecting programs which we can easily
+determine can be expressed in fewer lines. Our generation process allows the use of fewer types
+of instructions or fewer variables, but will always obey the length and example count speciﬁcation
+exactly, and each method must search the entire program space deﬁned by the speciﬁed constraints.
+We generated 100 programs for each set of speciﬁed attributes. The search spaces we traverse have
+sizes ranging from 2.1 × 106 possible programs (3 lines, 2 instructions, 4 variables), to 4.0 × 1031
+possible programs (15 lines, 2 instructions, 4 variables).
+To train our network, we use a learning rate of 0.001, and sampled batches of 64 experiences from
+an experience buffer storing all previously observed states using proportional prioritized experience
+replay as per Schaul et al. (27), with α = 0.6 and βinitial = 0.5, linearly annealing β to 1.0 after
+10,000 iterations. We updated the target Q network parameters by setting Qθ′ = Qθ every 100
+training iterations. We set the reward function hyperparameters λcorrectness and λscale to 5 and 100
+respectively for all methods. While our system contains a number of hyperparameters that affect
+performance, we performed only basic manual parameter tuning on a short hand-written test program
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+3
+4
+5
+6
+10
+Program Length
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Fraction of programs solved
+RLGTS
+Q-Function only
+Bandit
+Breadth-first Search
+Best-first Search
+3
+4
+5
+6
+10
+Program Length
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Fraction of programs solved
+RLGTS
+Q-Function only
+Bandit
+Breadth-first Search
+Best-first Search
+Figure 5: Comparison of performance between RLGTS and baseline methods, showing fraction of
+non-convex programs solved in the left ﬁgure and fraction of convex programs solved in the right
+ﬁgure. While RLGTS is effective at solving convex programs, they can be easily solved via best-ﬁrst
+search, and thus we remove them from our other experiments as they are not a good indicator of
+method performance. The maximum program length was 6 for programs of up to length 6, and 10 for
+programs of length 10.
+intended to be readily solvable, and a set of 10 randomly generated length 3 programs which were
+not used to generate our results, with the resulting parameters used for all experiments.
+Each method was allowed to run on each program in the benchmark suite until a satisfying program
+was found, 20,000 programs were proposed, 16 GB of memory were consumed, or 8 hours on one
+2.4GHz Broadwell CPU and one Nvidia p100 GPU had been consumed. In our comparisons, we focus
+on sample efﬁciency instead of clock time, and while proposing 20,000 programs takes considerably
+less time and computation using purely search based methods running on CPU, both neural network
+and search-based methods could have been further optimized to increase speed. Because of this, we
+do not consider wall clock time to be deﬁnitive for any method here described and thus focus on the
+number of proposed programs required to solve instead as a measure of efﬁciency and the potential
+of the method. We expect with further optimizations and additional hardware that signiﬁcantly harder
+programs could be tractably solved by RLGTS.
+3.2
+Baselines
+We compare RLGTS to several baselines. In the simplest case, we run a breadth-ﬁrst enumerative
+search algorithm, which has expected program solve time of approximately N/2 for a program space
+with N possible programs of length equal to the GT program.
+Second, we compare to a simple multi-armed bandit model (28) as the simplest form of RL-trainable
+model, representing each decision x deﬁning a program as an independent random variable sampled
+based on a learned probability pθ(x), trained using the REINFORCE algorithm (29).
+Next, we compare to a Q-learning baseline as an ablation of our full system, using the same network
+architecture and training procedure, but lacking the search tree of the full system.
+Lastly, we compare to the approach used in Stoke, a heuristic-driven stochastic search based system
+and currently the state of the art for optimal synthesis of RISC-V programs (4). To accommodate
+the simpliﬁcations we made to the RISC-V language, we re-implement Stoke’s MCMC search to
+allow it to search over the RISC-V space and reward function that our method uses. We refer to this
+baseline as "MCMC." We selected a value for the MCMC β hyperparameter by testing on a holdout
+validation program, and found that β = 2 works well.
+3.3
+Program Length
+Because program length is a major determinant of search space complexity, we characterized each
+method’s behavior as a function of the length of ground truth program. Figure 5 shows the results
+on our synthetic benchmark for lengths between 3 and 10 lines. RLGTS solves at least twice as
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+3
+5
+10
+Program Length
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Fraction of programs solved
+RLGTS(cap of length)
+RLGTS(cap of length + 3)
+RLGTS(cap of length + 5)
+MCMC(cap of length)
+MCMC(cap of length + 3)
+MCMC(cap of length + 5)
+2
+3
+4
+6
+17
+Number of instructions allowed
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Fraction of programs solved
+RLGTS
+MCMC
+MCMC-1m
+Best-first Search
+Figure 6: Comparison of performance between RLGTS and MCMC as a function of program
+length(left) and number of instructions allowed(right). RLGTS retains better performance as the
+difference between program length and the search cap increases. Surprisingly, MCMC performance
+decreases only slightly if at all as program length increases. MCMC sample efﬁciency drops off
+much more rapidly as the number of instructions searched over increases. "MCMC-1m" shows the
+performance of MCMC when its timeout was increased to 1,000,000 attempts versus the 20,000
+attempt limit otherwise used.
+many programs as the best baseline, the bandit. The addition of the priority search tree improves our
+performance over the Q-function-only ablation by 70-100% consistently.
+A fraction of the programs generated have a convex reward function space and can be trivially solved
+by convex descent using a best-ﬁrst search algorithm. Speciﬁcally, for a program to be considered
+convex, among the rewards of all possible length 1 programs the ﬁrst line of a satisfying program
+ranks highest, among all length 2 extensions of that best length 1 program a length 2 subprogram of a
+satisfying program is the highest ranked, and so on until a satisfying program is found. We found in
+testing that about 30% of programs we generate have this property. As these cases are easily solvable
+via a naïve best-ﬁrst search algorithm and are expected to be rare among programs of human interest,
+we ﬁlter and remove them from the remainder of our evaluation. Success rates on convex programs
+are included separately in ﬁgure 5, where we observe that RLGTS solves more than 90% of such
+cases, albeit at the cost of more computation than best-ﬁrst search.
+Search Depth Limit
+While RLGTS readily outstrips the naïve search and multi-armed bandit baselines for various lengths
+and search depths, we found during testing that MCMC search performance on this benchmark
+is highly dependent on the difference between the true program length and the search depth limit
+on maximum program length we place. This is consistent with its original proposed use-case of
+super-optimization, wherein an existing program is provided as part of the speciﬁcation, which allows
+for a good bound on search depth to be deﬁned (4). Because of this sensitivity, we compare RLGTS
+against MCMC for ﬁxed differences between ground-truth program length and maximum search
+depth, We show the results of this comparison in ﬁgure 6. While MCMC performs competitively
+with RLGTS on longer programs when the target program length is known, its performance degrades
+rapidly when the maximum program length diverges from it, losing 50-80% of its performance when
+the cap is 3 lines above the GT length, and is effectively 0 at length + 5. While RLGTS is also
+adversely affected by not knowing the GT program length, the impact is smaller, in the range of
+10-50%.
+3.4
+Action Space Complexity
+In addition to program length, we also explore the number of single-line programs expressible as a
+factor for performance. Figure 6 shows performance for RLGTS and MCMC, as well as a best-ﬁrst
+search baseline, as a function of the number of instructions allowed, ranging from 2 instructions
+to all 17 instructions deﬁned in Figure 3. All programs are of length 3, with a maximum search
+depth of 6. Interestingly, we note that RLGTS retains performance of between 40-50% for small
+numbers of instructions, while MCMC performance decreases much more rapidly and cannot solve
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+any programs allowing 4 or more instructions within 20,000 attempts. To get an estimation of how
+many attempts MCMC requires to solve programs with more instructions, we ran MCMC with an
+attempt limit of 1 million. With an attempt limit 50 times higher than RLGTS, MCMC is able to
+exceed our performance on programs of 2 instructions and match it on 3. MCMC is still unable to
+solve any programs allowing all 17 instructions, however, while RLGTS solves around 9% in far
+fewer attempts.
+4
+Discussion
+Here, we have presented reinforcement learning guided tree search, a new approach for program
+synthesis powered by reinforcement learning. This approach is general and ﬂexible, with up to 400%
+better performance than the state of the art in traditional search-based methods on cases where search
+achieves a non-trivial success rate. It’s performance suggests that with further research RLGTS may
+be able to scale to solve more complex programs that cannot be solved by previous methods.
+Acknowledgments
+We would like to thank Kyle Genova, David Walker, Olga Russakovsky, and Aarti Gupta for useful
+discussions and feedback. We would also like to thank Maciej Balog for information and advice
+relating to the Deepcoder language and system.
+References
+[1] Sumit Gulwani, Oleksandr Polozov, and Rishabh Singh. Program synthesis. Foundations
+and TrendsÂ R⃝in Programming Languages, 4(1-2):1–119, 2017. ISSN 2325-1107. doi:
+10.1561/2500000010. URL http://dx.doi.org/10.1561/2500000010.
+[2] Yu Feng, Ruben Martins, Jacob Van Geffen, Isil Dillig, and Swarat Chaudhuri. Component-
+based synthesis of table consolidation and transformation tasks from examples. In Proceedings
+of the 38th ACM SIGPLAN Conference on Programming Language Design and Implementation,
+PLDI 2017. ACM, 2017. URL http://doi.acm.org/10.1145/3062341.3062351.
+[3] Sumit Gulwani. Automating string processing in spreadsheets using input-output examples.
+In Proceedings of the 38th Annual ACM SIGPLAN-SIGACT Symposium on Principles of
+Programming Languages, POPL ’11. ACM, 2011.
+[4] Eric Schkufza, Rahul Sharma, and Alex Aiken. Stochastic superoptimization. SIGPLAN
+Not., 48(4):305–316, March 2013. ISSN 0362-1340. doi: 10.1145/2499368.2451150. URL
+http://doi.acm.org/10.1145/2499368.2451150.
+[5] John K. Feser, Swarat Chaudhuri, and Isil Dillig. Synthesizing data structure transformations
+from input-output examples.
+In Proceedings of the 36th ACM SIGPLAN Conference on
+Programming Language Design and Implementation (PLDI), 2015.
+[6] Jonathan Frankle, Peter-Michael Osera, David Walker, and Steve Zdancewic. Example-directed
+synthesis: A type-theoretic interpretation (extended version). Technical Report MS-CIS-15-12,
+University of Pennsylvania, 2015.
+[7] Aws Albarghouthi, Sumit Gulwani, and Zachary Kincaid. Recursive program synthesis. In
+Computer Aided Veriﬁcation, 2013.
+[8] Susumu Katayama. An analytical inductive functional programming system that avoids unin-
+tended programs. In Proceedings of the ACM SIGPLAN 2012 Workshop on Partial Evaluation
+and Program Manipulation, PEPM ’12. ACM, 2012.
+[9] Emanuel Kitzelmann. A Combined Analytical and Search-based Approach to the Inductive
+Synthesis of Functional Programs.
+PhD thesis, Fakulät für Wirtschafts-und Angewandte
+Informatik, Universität Bamberg, 2010.
+[10] Vu Le and Sumit Gulwani. FlashExtract: A framework for data extraction by examples. In
+Proceedings of the 35th ACM SIGPLAN Conference on Programming Language Design and
+Implementation, PLDI ’14. ACM, 2014.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+[11] Anders Miltner, Kathleen Fisher, Benjamin C. Pierce, David Walker, and Steve Zdancewic.
+Synthesizing bijective lenses. In Proceedings of the 45th Annual ACM SIGPLAN-SIGACT
+Symposium on Principles of Programming Languages, POPL 2018, 2018.
+[12] Tihomir Gvero, Viktor Kuncak, Ivan Kuraj, and Ruzica Piskac. Complete completion using
+types and weights. In Proceedings of the 2013 ACM SIGPLAN Conference on Programming
+Language Design and Implementation (PLDI), 2013.
+[13] Frank Pfenning. Automated theorem proving, 2004. URL http://www.cs.cmu.edu/~fp/
+courses/atp/index.html.
+[14] Armando Solar-Lezama, Liviu Tancau, Rastislav Bodik, Sanjit Seshia, and Vijay Saraswat.
+Combinatorial sketching for ﬁnite programs. In ACM Sigplan Notices, volume 41. ACM, 2006.
+[15] Rajeev Alur, Pavol ˇCerný, and Arjun Radhakrishna. Synthesis through uniﬁcation. In Daniel
+Kroening and Corina S. P˘as˘areanu, editors, Computer Aided Veriﬁcation, pages 163–179, Cham,
+2015. Springer International Publishing. ISBN 978-3-319-21668-3.
+[16] Jacob Devlin, Jonathan Uesato, Surya Bhupatiraju, Rishabh Singh, Abdel rahman Mohamed,
+and Pushmeet Kohli. Robustﬁll: Neural program learning under noisy i/o. In ICML, 2017.
+[17] Rishabh Singh and Pushmeet Kohli.
+Ap:
+Artiﬁcial programming.
+In SNAPL
+2017, April 2017. URL https://www.microsoft.com/en-us/research/publication/
+ap-artificial-programming/.
+[18] Matej Balog, Alexander Gaunt, Marc Brockschmidt, Sebastian Nowozin, and Daniel Tarlow.
+Deepcoder: Learning to write programs. 11 2016.
+[19] Rudy Bunel, Alban Desmaison, Pushmeet Kohli, Philip H.S. Torr, and M. Pawan Kumar.
+Adaptive neural compilation. In Proceedings of the 30th International Conference on Neural
+Information Processing Systems, NIPS’16, pages 1452–1460, USA, 2016. Curran Associates
+Inc. ISBN 978-1-5108-3881-9. URL http://dl.acm.org/citation.cfm?id=3157096.
+3157259.
+[20] Alexander Gaunt, Marc Brockschmidt, Rishabh Singh, Nate Kushman, Pushmeet Kohli,
+Jonathan Taylor, and Daniel Tarlow. Terpret: A probabilistic programming language for
+program induction. 08 2016.
+[21] Richard Sutton and Andrew Barto. Reinforcement Learning: An Introduction. MIT Press,
+Cambridge, MA, 1998.
+[22] James Bornholt, Emina Torlak, Dan Grossman, and Luis Ceze. Optimizing synthesis with
+metasketches. SIGPLAN Not., 51(1):775–788, January 2016. ISSN 0362-1340. doi: 10.1145/
+2914770.2837666. URL http://doi.acm.org/10.1145/2914770.2837666.
+[23] Ziyu Wang, Tom Schaul, Matteo Hessel, Hado Hasselt, Marc Lanctot, and Nando Freitas.
+Dueling network architectures for deep reinforcement learning. In Maria Florina Balcan and
+Kilian Q. Weinberger, editors, Proceedings of The 33rd International Conference on Machine
+Learning, volume 48 of Proceedings of Machine Learning Research, pages 1995–2003, New
+York, New York, USA, 20–22 Jun 2016. PMLR. URL http://proceedings.mlr.press/
+v48/wangf16.html.
+[24] Hado Van Hasselt, Arthur Guez, and David Silver. Deep reinforcement learning with double
+q-learning. In AAAI, volume 16, pages 2094–2100, 2016.
+[25] Sepp Hochreiter and Jürgen Schmidhuber. Long short-term memory. Neural Computation, 9
+(8):1735–1780, 1997. doi: 10.1162/neco.1997.9.8.1735. URL https://doi.org/10.1162/
+neco.1997.9.8.1735.
+[26] Andrew Waterman, Yunsup Lee, David A. Patterson, and Krste Asanovi´c. The risc-v instruction
+set manual, volume i: User-level isa, version 2.0. Technical Report UCB/EECS-2014-54,
+EECS Department, University of California, Berkeley, May 2014. URL http://www2.eecs.
+berkeley.edu/Pubs/TechRpts/2014/EECS-2014-54.html.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+[27] Tom Schaul, John Quan, Ioannis Antonoglou, and David Silver. Prioritized experience replay.
+arXiv preprint arXiv:1511.05952, 2015.
+[28] Michael N Katehakis and Arthur F Veinott Jr. The multi-armed bandit problem: decomposition
+and computation. Mathematics of Operations Research, 12(2):262–268, 1987.
+[29] Ronald J Williams. Simple statistical gradient-following algorithms for connectionist reinforce-
+ment learning. In Reinforcement Learning, pages 5–32. Springer, 1992.
+11

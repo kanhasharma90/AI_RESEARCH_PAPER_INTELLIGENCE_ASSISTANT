@@ -1,0 +1,734 @@
+PAPER ID: 2012.06555v1
+NUMBER OF PAGES: 10
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+OPAC: OPPORTUNISTIC ACTOR-CRITIC
+A PREPRINT
+Srinjoy Roy, Saptam Bakshi, and Tamal Maharaj
+Department of Computer Science
+Ramakrishna Mission Vivekananda Educational and Research Institute (RKMVERI)
+West Bengal, India
+ABSTRACT
+Actor-critic methods, a type of model-free reinforcement learning (RL), have achieved
+state-of-the-art performances in many real-world domains in continuous control. Despite
+their success, the wide-scale deployment of these models is still a far cry. The main prob-
+lems in these actor-critic methods are inefﬁcient exploration and sub-optimal policies. Soft
+Actor-Critic (SAC) and Twin Delayed Deep Deterministic Policy Gradient (TD3), two cut-
+ting edge such algorithms, suffer from these issues. SAC effectively addressed the prob-
+lems of sample complexity and convergence brittleness to hyper-parameters and thus out-
+performed all state-of-the-art algorithms including TD3 in harder tasks, whereas TD3 pro-
+duced moderate results in all environments. SAC suffers from inefﬁcient exploration owing
+to the Gaussian nature of its policy which causes borderline performance in simpler tasks.
+In this paper, we introduce Opportunistic Actor-Critic (OPAC), a novel model-free deep
+RL algorithm that employs better exploration policy and lesser variance. OPAC combines
+some of the most powerful features of TD3 and SAC and aims to optimize a stochastic pol-
+icy in an off-policy way. For calculating the target Q-values, instead of two critics, OPAC
+uses three critics and based on the environment complexity, opportunistically chooses how
+the target Q-value is computed from the critics’ evaluation. We have systematically eval-
+uated the algorithm on MuJoCo environments where it achieves state-of-the-art perfor-
+mance and outperforms or at least equals the performance of TD3 and SAC.
+1
+Introduction
+Model-free deep reinforcement learning (RL) algorithms have been successfully applied to a series of chal-
+lenging domains ranging from games [10, 17] to robotic control [5, 6]. The combination of reinforcement
+learning with powerful function approximators, like neural networks, has given rise to deep reinforcement
+learning. In recent years, deep RL has proved to be highly effective in a wide range of decision making and
+control tasks. However, the application of model-free deep RL in such tasks is made complicated by two
+major challenges – sample complexity and convergence brittleness. Cutting edge deep RL algorithms like
+Twin Delayed Deep Deterministic Policy Gradient (TD3) [4] and Soft Actor-Critic (SAC) [7] have shown
+promising results in dealing with challenging control tasks. TD3 learns efﬁciently from past samples using
+experience replay memory and it effectively addresses the overestimation bias that occurs in traditional
+actor-critic methods. But it suffers from the sensitivity to hyper-parameters and as a result, requires a lot
+of tuning to converge. To combat this convergence brittleness of TD3, the maximum entropy RL frame-
+work [23] was incorporated in SAC.
+The reason for the failure of Deep Deterministic Policy Gradient (DDPG) [9] based algorithms is the dra-
+matic overestimation of Q-values [4]. TD3 addressed this issue by the use of three techniques in its algo-
+rithm – clipped double Q-learning, delayed policy updates, and target policy smoothing. It is an off-policy,
+Q-learning based algorithm which trains a deterministic policy. On the other hand, SAC trains a stochastic
+arXiv:2012.06555v1  [cs.LG]  11 Dec 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+OPAC: Opportunistic Actor-Critic
+A PREPRINT
+policy and explores in an on-policy way. The gap between DDPG style approaches and stochastic policy
+optimization was bridged by SAC.
+The use of target networks has been illustrated in the TD3 algorithm where its role in stabilizing the training
+process is evident. TD3 follows a pessimistic approach while evaluating the deterministic policy. This is
+done by the clipped double Q-learning technique where it takes the minimum of two target Q-values for
+updating the parameters of the critic models. Policy updates and the update of target network parameters
+are done less frequently than the update of model network parameters. This is to ensure that the error
+in value network is minimized up to a certain extent before introducing a policy update. Exploration is
+facilitated in TD3 by adding noise to the target policy to avoid over estimation. SAC also employs the
+use of target networks but only for the critics. Since it explores in an on-policy way, SAC does not use
+target networks for the actor, which is the policy itself. The inherent stochastic nature of the policy enables
+exploration in SAC. It’s analogous to the target policy smoothing in TD3. Entropy regularization is one of
+the key features of SAC where the policy is trained to maximize a trade-off between the expected return over
+time and the entropy. The term entropy in this context refers to a measure of randomness in the policy. As
+already mentioned, TD3 and SAC both employ a pessimistic approach while calculating the Mean Squared
+Bellman Error (MSBE) by taking the minimum of two Q-values. Optimistic Actor-Critic (OAC) [3], another
+recent algorithm, takes an optimistic approach instead. It was shown to attain substantial improvement in
+the quality of exploration being made.
+In this context, we introduce Opportunistic Actor-Critic (OPAC), a model-free Deep RL algorithm that has
+incorporated some of the novel features of TD3 and SAC like the use of target networks, target policy
+smoothing, entropy maximization framework [23, 6, 19, 21, 13]. To introduce the idea of voting, an addi-
+tional critic is used to ﬁne-tune the value updates. The driving idea behind the development of OPAC is to
+retain the beneﬁts of TD3 and SAC and combine them under a single roof along with an extra critic to form
+a link between stochastic policy optimization and off-policy exploration. We demonstrated via experimen-
+tal results that having three critics instead of two improves the quality of the policy which in turn, yields
+a higher average reward over time. SAC was shown to outperform TD3 and other model-free Deep RL
+algorithms (like Proximal Policy Optimization (PPO) [16], Trust Region Policy Optimization (TRPO) [15])
+in challenging tasks like the “Humanoid-v2” environment in MuJoCo. In this paper, we have shown that
+OPAC outperforms both TD3 and SAC with a few exceptions where it works as par with TD3 and SAC,
+both in challenging as well as simple control tasks in terms of the average return. Since TD3 and SAC are
+currently two of the best model-free Deep RL algorithms, we limit our comparison of the performance of
+OPAC with only TD3 and SAC.
+2
+Background
+We ﬁrst discuss the principle concepts regarding reinforcement learning and maximum entropy reinforce-
+ment learning. These discussions will contain the necessary mathematical notations that will be useful as
+well as heavily referred to in the later sections.
+2.1
+Reinforcement Learning
+Markov Decision Processes (MDPs) are deﬁned by the tuple (S, A, p, r), where S is the ﬁnite state space, A
+is the ﬁnite action space, p represents the state transition probabilities and r represents the reward function.
+S and A are assumed to be continuous and the state transition probability p : S × S × A →[0, ∞) repre-
+sents the probability density of the next state st+1 ∈S given the current state st ∈S and action at ∈A. The
+goal in an MDP is to ﬁnd an optimal “policy” for the decision maker : a function π that speciﬁes the action
+π(s) that the decision maker chooses when in state s.
+Reinforcement learning (RL) considers the paradigm of an agent interacting with its environment to learn
+reward-maximizing behavior. The agent in RL could be thought of as the decision-maker in MDPs and the
+environment could be thought of as the setting on which the MDP is deﬁned. Thus, a standard reinforce-
+ment learning framework is deﬁned as a policy search in an MDP. The standard reinforcement learning
+objective is the expected sum of rewards given by,
+∞
+∑
+t=0
+E(st,at)∼ρπ[r(st, at)].
+The goal is to learn a policy π(at | st) that maximizes the objective. In other words, we are trying to learn
+the optimal policy π∗
+θ(at | st), with the parameters θ.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+OPAC: Opportunistic Actor-Critic
+A PREPRINT
+2.2
+Maximum Entropy Reinforcement Learning
+The maximum entropy objective [22] generalizes the standard RL objective by augmenting it with an en-
+tropy term, such that the optimal policy additionally aims to maximize its entropy at each visited state:
+π∗= arg max
+π
+∞
+∑
+t=0
+E(st,at)∼ρπ[r(st, at) + α.H(π(· | st))],
+where α is the temperature parameter that determines the relative importance of the entropy term versus the
+reward, and thus controls the stochasticity of the optimal policy. Entropy is the measure of unpredictability
+of a random variable. Let x be a random variable with probability mass or density function P. The entropy
+H of x is computed from its distribution P according to,
+H(P) = Ex∼P[−log P(x)].
+The maximum entropy framework has many conceptual and practical advantages. Firstly, the policy is
+given an incentive to explore more widely, while rejecting actions that are sub-optimal. Secondly, the policy
+can capture multiple modes of near-optimal behavior and in scenarios where more than one actions seem
+equally good, the policy will assign equal probabilities to those actions. It has been observed that it con-
+siderably improves learning speed over state-of-the-art methods that optimize the standard RL objective
+function.
+3
+Soft Policy Iteration
+The soft policy iteration is a general algorithm for determining optimal policies under the maximum en-
+tropy framework. It alternates between policy improvement and policy evaluation steps. It was introduced
+and fully derived in the paper of SAC [7]. We revisit the lemmas and the soft policy iteration theorem but
+we skip their proofs since those can be found in the aforementioned paper.
+Soft policy iteration was shown to converge to an optimal policy within a set of policies. In the policy eval-
+uation step, value of the policy π was computed according the maximum entropy reinforcement learning
+objective. Q : S × A →R was the soft Q-value function [14, 12] whose value could be computed iteratively.
+This was done by repeatedly applying a modiﬁed Bellman backup operator T π deﬁned by,
+T πQ(st, at) =
+∆r(st, at) + γEst+1∼p[V(st+1)],
+(1)
+where,
+V(st) = Eat∼π[Q(st, at) −α log π(at | st)]
+(2)
+was the soft state value function. The soft Q-function for any policy π was obtained by repeatedly applying
+T π as was formalized in Lemma 3.1.
+Lemma 3.1 (Soft Policy Evaluation). Consider the soft Bellman backup operator T π in Equation 1 and a mapping
+Q0 : S × A →R with |A| < ∞and deﬁne Qk+1 = T πQk. Then the sequence Qk will converge to the soft
+Q-function of π as k →∞.
+In the policy improvement step, for each state, the policy was updated according to,
+πnew = arg min
+π′∈Π
+DKL
+ 
+π
+′(· | st) || exp( 1
+α Qπold(st, ·))
+Zπold(st)
+!
+,
+(3)
+where πnew corresponded to the updated policy and was updated towards the exponential of the new soft
+Q-function. Π was a set of policies which belonged to the parameterized family of Gaussian distributions.
+Information projection deﬁned in terms of the Kullback-Leibler divergence was used to project the im-
+proved policy into the desired set of policies to satisfy the constraint π
+′ ∈Π. Zπold(st) was the partition
+function which normalized the distribution. It was ignored because it did not contribute to the gradient
+with respect to πnew. In Lemma 3.2 it was formalized that the new projected policy had a higher value than
+the old policy.
+Lemma 3.2 (Soft Policy Improvement). Let πold ∈Π and let πnew be the optimizer of the minimization problem
+deﬁned in Equation 3. Then Qπnew(st, at) ≥Qπold(st, at) for all (st, at) ∈S × A with |A| < ∞.
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+OPAC: Opportunistic Actor-Critic
+A PREPRINT
+In Theorem 3.3 it was proved that the soft policy iteration algorithm converges to the optimal maximum
+entropy policy by alternating between soft policy evaluation and soft policy improvement steps.
+Theorem 3.3 (Soft Policy Iteration). Repeated application of soft policy evaluation and soft policy improvement
+from any π ∈Π converges to a policy π∗such that Qπ∗(st, at) ≥Qπ(st, at) for all π ∈Π and (st, at) ∈S × A
+with |A| < ∞.
+4
+Opportunistic Actor-Critic
+Soft policy iteration was derived in a tabular setting. To extend this into continuous state-action domains
+the soft Q-function and the policy both, have to be approximated by the use of deep neural networks.
+Instead of alternating between soft policy evaluation and soft policy improvement up to convergence, we
+will alternate between optimizing the soft Q-function and policy network by stochastic gradient descent.
+This is how we will construct our algorithm of OPAC. Let Qφ(st, at) and πθ(at | st) be the soft Q-function
+and a tractable policy with parameters φ and θ respectively. Parameters of the soft Q-function can be trained
+to minimize the soft Bellman residual error,
+JQ(φ) = E(st,at)∼D[1
+2(Qφ(st, at) −(r(st, at) + γEst+1∼p[Vφtarget(st+1)]))2]
+Substituting the value function parameters as in Equation 2 in the above equation and optimizing it by
+stochastic gradient descent we have,
+∇φJQ(φ) = ∇φQφ(st, at)(Qφ(st, at) −(r(st, at) + γQφtarget(st+1, at+1) −α log πθtarget(at+1 | st+1))),
+(4)
+where φtarget in the update rule denotes the parameters of the target Q-function networks. This is an im-
+portant tool for stabilizing training [11]. The parameters of the policy network can be directly learned by
+minimizing the KL-divergence in Equation 3,
+Jπ(θ) = Est∼D[Eat∼πθ[α log πθ(at | st) −Qφ(st, at)]].
+(5)
+We need to compute,
+∇θEat∼πθ[α log πθ(at | st) −Qφ(st, at)].
+Qφ(st, at) does not directly depend on θ, thus no gradient of Qφ(st, at) can be computed over θ. Rather, we
+can write the action at as,
+at = µθ(st) + ϵtσθ(st),
+where ϵt ∼N (0, 1). Instead of sampling at ∼πθ(st), we now sample ϵt ∼N (0, 1). Therefore, we can surely
+write
+Qφ(st, at) = Qφ(st, µθ(st) + ϵtσθ(st)).
+Thus, a gradient over θ appears, leading to smaller variance. We set at = fθ(ϵt, st) = µθ(st) + ϵtσθ(st). Now
+we have,
+Jπ(θ) = Est∼D[Eϵt∼N (0,1)[α log πθ( fθ(ϵt, st) | st) −Qφ(st, fθ(ϵt, st))]]
+whose gradient with respect to θ can be obtained by,
+∇θ Jπ(θ) = ∇θ log πθ(at | st) + (∇at log πθ(at | st) −∇atQφ(st, at))∇θ fθ(ϵt, st).
+Finally, we have all the necessary update rules for OPAC. The whole process described in this section has
+a lot of similarity with that of SAC especially in the use of reparameterization trick. However, in practice
+it has been observed that learning policy parameters by the above equation yields inferior results. Instead,
+we can learn the policy parameters by,
+Jπ(θ) = Est∼D[Eat∼πθ[α log πθ(at | st) −Qφ1(st, at)]]
+(6)
+Note that Qφ(st, at) has become Qφ1(st, at). The signiﬁcance of φ1 is that we are only considering the output
+of the ﬁrst Q-network. The Jπ(θ) in Equation 6 can be optimized by stochastic gradient descent using a
+similar reparameterization trick as of Equation 5. This modiﬁcation was inspired from the policy update
+rule of TD3. Main reason for modifying policy update rule of Equation 5 to what’s in Equation 6 is strictly
+for practical purposes. We will look at it more deeply in an upcoming section where we present an algorithm
+for OPAC.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+OPAC: Opportunistic Actor-Critic
+A PREPRINT
+5
+Automatic Entropy Adjustment
+In the previous section, we constructed an off-policy algorithm for OPAC given a particular temperature
+i.e., the value of α was ﬁxed. Figuring out an optimal temperature is, in practice, a complicated task. The
+entropy can vary unpredictably both across tasks and during training as the policy becomes better. We
+borrow the same strategy that SAC uses to automatically adjust the entropy temperature α.
+The standard maximum entropy learning problem for OPAC can be reformulated as a constraint optimiza-
+tion problem - while maximizing the expected return, the policy should satisfy a minimum entropy con-
+straint, maxπ0...πT E[∑T
+t=0 r(st, at)] s.t. ∀t, H(πt) ≥H0, where H0 is a predeﬁned minimum policy entropy
+threshold. The expected return E[∑T
+t=0 r(st, at)] can be decomposed into a sum of rewards at all the time
+steps. We make use of a dynamic programming strategy. Since the policy πt at time t has no effect on the
+policy at the earlier time step πt−1, we can maximize the return at different steps backward in time.
+max
+π0 (E[r(s0, a0)] + max
+π1 (E[...] + max
+πT E[r(sT, aT)])),
+where we consider γ = 1. So we start the optimization from the last timestep T:
+maximize(E(sT,aT)∼ρπ[r(sT, aT)])
+such that, H(πt) −H0 ≥0. Firstly, let us deﬁne the following functions:
+h(πT) = H(πT) −H0 = E(sT,aT)∼ρπ[−log πT(aT | sT)] −H0
+f (πT) =
+(
+E(sT,aT)∼ρπ[r(sT, aT)],
+if h(πT) ≥0
+−∞,
+otherwise
+Then the optimization problem becomes,
+maximize( f (πT)) s.t. h(πT) ≥0.
+To solve this maximization optimization with inequality constraint, we can construct a Lagrangian expres-
+sion with a Lagrange multiplier αT as,
+L(πT, αT) = f (πT) + αTh(πT).
+We skip rest of the part where we minimize L(πT, αT) with respect to αT - given a particular value πT,
+because a similar approach is already given in [7]. Therefore, we can conclude that we will have equations
+of the following form,
+α∗
+T−1 = arg min
+αT−1≥0 E(sT−1,aT−1)∼ρπ∗[αT−1H(π∗
+T−1) −αT−1H0]
+and,
+α∗
+T = arg min
+αT≥0 E(sT,aT)∼ρπ∗[αTH(π∗
+T) −αTH0],
+where, α∗
+T corresponds to the optimal temperature at the last timestep T. The equation for updating α∗
+T−1
+has the same form as the equation for updating α∗
+T. By repeating this process, we can learn the optimal
+temperature parameter in every step by minimizing the objective function:
+J(α) = Eat∼πt[−α log πt(at | st) −αH0].
+(7)
+6
+Clipped Triple Q-learning
+Unlike TD3 and SAC our algorithm of OPAC uses clipped triple Q-learning instead of clipped double Q-
+learning. But practically, we are considering two strategies – mean value of the smaller two critics and
+median value of all the three critics. We now establish a proof of convergence for clipped triple Q-learning.
+The convergence of the mean and median strategies will automatically follow from this proof.
+We ﬁrst include a lemma due to [18] which we are going to use for the convergence proof of Triple Q-
+learning. It originally appears as a proposition in [1] which was further generalised into this lemma.
+The proof of Triple Q-learning is similar to the proof of double Q-learning [8] and Clipped Double Q-
+learning [4].
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+OPAC: Opportunistic Actor-Critic
+A PREPRINT
+Lemma 6.1. Consider a stochastic process (ζt, ∆t, Ft), t ≥0 where ζt, ∆t, Ft : X →R satisfy the equation:
+∆t+1(xt) = (1 −ζt(xt))∆t(xt) + ζt(xt)Ft(xt),
+where, xt ∈X and t = 0, 1, 2, . . . . Let Pt be a sequence of increasing σ-ﬁelds such that ζ0 and ∆0 are P0 measurable
+and ζt, ∆t and Ft−1 are Pt measurable, t = 0, 1, 2, . . . . Assume that the following hold:
+1. The set X is ﬁnite.
+2. ζt(xt) ∈[0, 1], ∑t ζt(xt) = ∞, ∑t(ζt(xt))2 < ∞with probability 1 and ∀x̸ = xt : ζt = 0.
+3. ∥E[Ft|Pt]∥≤κ∥∆t∥+ ct where κ ∈[0, 1) and ct converges to 0 with probability 1.
+4. Var[Ft|Pt] ≤K(1 + κ∥∆t∥)2, where K is some constant.
+Where ∥. ∥denotes the maximum norm. Then ∆t converges to 0 with probability 1.
+For a ﬁnite MDP setting, we maintain 3 tabular estimates of the value functions QA, QB, and QC. At each
+timestep we update all of them.
+Theorem 6.2 (Clipped Triple Q-learning). Given the following conditions:
+1. Each state action pair is sampled an inﬁnite number of times.
+2. The MDP is ﬁnite.
+3. γ ∈[0, 1).
+4. Q-values are stored in a lookup table.
+5. QA, QB, and QC receive an inﬁnite number of updates.
+6. The learning rates satisfy the following conditions: αt(s, a) ∈[0, 1], ∑t αt(s, a) = ∞, ∑t (αt(s, a))2 < ∞
+with probability 1, and αt(s, a) = 0, ∀(s, a)̸ = (st, at).
+7. Var[r(s, a)] < ∞, ∀(s, a).
+Then Clipped Triple Q-learning will converge to the optimal action value function Q∗, as deﬁned by the Bellman
+optimality equation, with probability 1.
+Proof. We apply lemma 6.1 with Pt = {QA
+0 , QB
+0 , QC
+0 , s0, a0, α0, r1, s1, . . . , st, at}, X = S × A, ζt = αt. Consider a
+target mapping, g : QA
+t × QB
+t × QC
+t 7→q, q ∈R. Also without loss of generality, let’s assume ∆t = QA
+t −Q∗.
+The condition 1 and 4 of lemma 6.1 holds by the conditions 2 and 4 of the theorem respectively. Lemma
+condition 2 holds by the theorem condition 6 along with our selection of ζt = αt.
+Deﬁning a∗= argmaxa QA(st+1, a) we have,
+∆t+1(st, at) = (1 −αt(xt))(QA
+t (st, at) −Q∗(st, at))
++ αt(xt)(rt + γg
+
+QA
+t (st+1, a∗), QB
+t (st+1, a∗), QC
+t (st+1, a∗)
+
+−Q∗(st, at))
+= (1 −αt(st, at))∆t(st, at) + αt(st, at)Ft(st, at)
+where, Ft(st, at) is deﬁned as:
+Ft(st, at) = rt + γg
+
+QA
+t (st+1, a∗), QB
+t (st+1, a∗), QC
+t (st+1, a∗)
+
+−Q∗(st, at)
+= rt + γQA
+t (st+1, a∗) −Q∗(st, at) + γg
+
+QA
+t (st+1, a∗), QB
+t (st+1, a∗), QC
+t (st+1, a∗)
+
+−γQA
+t (st+1, a∗)
+= FQ
+t (st, at) + ct
+(8)
+where,
+FQ
+t (st, at) = rt + γQA
+t (st+1, a∗) −Q∗(st, at)
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+OPAC: Opportunistic Actor-Critic
+A PREPRINT
+and,
+ct = γg
+
+QA
+t (st+1, a∗), QB
+t (st+1, a∗), QC
+t (st+1, a∗)
+
+−γQA
+t (st+1, a∗).
+FQ
+t
+denotes the value of Ft under the standard Q-learning. E[FQ
+t |Pt] ≤γ∥∆t∥is known to be true due
+to Bellman operator being a contraction mapping. This implies condition 3 of lemma 6.1 holds if we can
+show that ct converges to 0 with probability 1. Let, y = rt + γg
+ QA
+t (st+1, a∗), QB
+t (st+1, a∗), QC
+t (st+1, a∗)
+
+,
+∆BA
+t
+= QB
+t (st, at) −QA
+t (st, at), and ∆BC
+t
+= QB
+t (st, at) −QC
+t (st, at). It means ct converges to 0 if both ∆BA
+t
+and
+∆BC
+t
+converges to 0 with probability 1. Again,
+∆BA
+t+1(st, at)
+def= QB
+t+1(st, at) −QA
+t+1(st, at)
+=
+h
+QB
+t (st, at) + αt(st, at)
+
+y −QB
+t (st, at)
+i
+−
+h
+QA
+t (st, at) + αt(st, at)
+
+y −QA
+t (st, at)
+i
+=
+
+QB
+t (st, at) −QA
+t (st, at)
+
+−αt(st, at)
+
+QB
+t (st, at) −QA
+t (st, at
+
+= ∆BA
+t
+(st, at) −αt(st, at)∆BA
+t
+(st, at)
+= (1 −αt(st, at)) ∆BA
+t
+(st, at)
+Algorithm 1: OPAC
+Input: Initial policy parameters θ, Q-function parameters φ1, φ2, φ3 and an empty replay buffer D.
+Set target parameters equal to main parameters, θtarget ←θ, φtarget,1 ←φ1, φtarget,2 ←φ2, φtarget,3 ←φ3.
+Populate the replay buffer D.
+repeat
+If s
+′ is a terminal state, reset the environment.
+if it’s time to update then
+for j in range(number of updates) do
+Sample a batch of transitions, B = {(s, a, r, s
+′, d)} from D.
+Compute target actions,
+a
+′(s
+′) = clip(πθtarget(s
+′) + clip(ϵ, −c, c), alow, ahigh), where ϵ ∼N (0, σ).
+Compute the shared Q-target by,
+y(r, s
+′, d) = r + γ(1 −d)(mean/median −α. log πθtarget(a
+′ | s
+′))
+Update Q-functions (critic-models) using,
+∇φi. 1
+|B|
+∑
+(s,a,r,s′,d)∈B
+(Qφi(s, a) −y(r, s
+′, d))2, for i = 1, 2, 3.
+if j
+mod policy delay = 0 then
+Update policy by,
+∇θ. 1
+|B| ∑
+s∈B
+(Qφ1(s, πθ(s)) −α. log πθ(πθ(s) | s))
+Update the target networks and adjust temperature α (for i = 1, 2, 3),
+θtarget ←τ.θtarget + (1 −τ)θ
+φtarget,i ←τ.φtarget,i + (1 −τ)φi
+α ←α −λ∇αJ(α)
+end
+end
+end
+until convergence;
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+OPAC: Opportunistic Actor-Critic
+A PREPRINT
+Clearly, ∆BA
+t
+converges to 0. Using similar arguments, it can be shown that ∆BC
+t
+converges to 0. These
+imply we have fulﬁlled the condition 3 of lemma 6.1, implying QA(st, at) converges to Q∗
+t (st, at). Similarly,
+it can be shown that QB(st, at) and QC(st, at) converge to the optimal action value function by choosing
+∆t = QB
+t −Q∗and ∆t = QC
+t −Q∗respectively.
+7
+The Opportunistic Actor-Critic Algorithm
+The ﬁnal algorithm for OPAC is listed in Algorithm 1. It makes use of three soft Q-functions, i.e., critics to
+reduce positive bias in the policy improvement step that is known to degrade the performance of value-
+based methods [8, 4]. Since each of the three soft Q-functions have parameters φi, where i = 1, 2, 3, we train
+them independently to optimize JQ(φi). We then use two strategies – the mean value of the smaller two
+critics and the median value of all the three critics for computing the stochastic gradient in Equation 4 and
+policy gradient in Equation 6. It is important to note that the policy gradient is computed by gradient ascent
+once every two iterations while the gradients for the soft Q-functions are computed by stochastic gradient
+descent in every iteration. Algorithm 1 makes use of two variables “mean” and “median” which store mean
+value and the median value respectively, according to the strategies mentioned earlier. The algorithm either
+uses ”mean” or ”median” in a single instance.
+The entropy temperature α is learned automatically by minimizing the objective function in Equation 7.
+There are target networks for the policy (i.e., the actor) and the three soft Q-functions (i.e., the critics). In
+short, there are 8 deep neural networks in our algorithm - one for the actor target and actor model each
+and, three for critic targets and critic models each. The target networks are updated by Polyak averaging
+once every two iterations. Gaussian noise is added to the actions a
+′ played by the actor-target for target
+policy smoothing. The added Gaussian noise can also be termed as exploration noise and it is clipped in
+the algorithm to keep the target close to the original action.
+8
+Experiments
+We have selected six environments namely Ant-v2, HalfCheetah-v2, Hopper-v2, Humanoid-v2,
+InvertedPendulum-v2, and Walker2d-v2 for comparing the performance of OPAC with SAC and TD3. All
+the algorithms have been tested in the MuJoCo continuous control tasks [20] interfaced through OpenAI
+Gym [2].
+(a) Ant-v2
+(b) HalfCheetah-v2
+(c) Hopper-v2
+(d) Humanoid-v2
+(e) InvertedPendulum-v2
+(f) Walker2d-v2
+Figure 1: Learning curves on MuJoCo continuous control environments. OPAC outperforms TD3 and SAC
+in most of the environments. The shaded region corresponds to one standard deviation.
+The algorithms were run in Hopper-v2 and InvertedPendulum-v2 for one million time steps whereas in
+Ant-v2, HalfCheetah-v2, and Walker2d-v2 for three million time steps. Humanoid-v2, the hardest and most
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+OPAC: Opportunistic Actor-Critic
+A PREPRINT
+Environment
+SAC
+TD3
+OPAC (mean of
+the smaller 2
+Q-values)
+OPAC (median
+of the 3
+Q-values)
+Ant-v2
+5384.97 ± 874.90
+5547.66 ± 176.95
+7008.67 ± 120.36
+5123.39 ± 1465.11
+HalfCheetah-v2
+14469.51 ± 215.49
+11752.63 ± 292.57
+15185.85 ± 83.23
+15731.22 ± 73.33
+Hopper-v2
+3200.85 ± 373.81
+2716.47 ± 16.74
+3375.73 ± 18.58
+3278.37 ± 572.98
+Humanoid-v2
+8676.14 ± 60.60
+153.37 ± 6.45
+6925.78 ± 41.42
+9072.19 ± 95.62
+InvertedPendulum-v2
+1000.00 ± 0.00
+1000.00 ± 0.00
+1000.00 ± 0.00
+1000.00 ± 0.00
+Walker2d-v2
+5969.10 ± 49.72
+5482.32 ± 58.08
+5752.21 ± 38.10
+5228.85 ± 1518.96
+Table 1: The maximum average return over 5 trials. The ± corresponds to one standard deviation. The
+highest reward in an environment has been boldfaced.
+challenging environment among all the others, required 10 million time steps. Figure 1 shows the total
+average return of evaluation rollouts during training. We train ﬁve different instances of each algorithm
+with the seed values 0, 200, 872, 2359 and 6574 and then plot the results by averaging over the ﬁve trials.
+This has been done for the sake of reliability and to make the results reproducible.
+The algorithms have been run for 10, 000 time steps with a purely exploratory policy. Policy evaluation
+is performed after every 5000 time steps. Each of the evaluation step is performed over 20 episodes. The
+evaluation reports the mean of the cumulative reward generated at each of the 20 episodes without discount
+and any noise (starting from the start state of the environment as dictated by the seed value). The solid
+curves in Figure 1 corresponds to the mean and the shaded region to one standard deviation of the returns
+over the ﬁve trials. For OPAC, we include both the versions, where we consider mean value of the smaller
+Q-values (in red) and median value of all the Q-values (in magenta). Table 1 shows a comparison between
+the maximum average reward obtained over the ﬁve trials of SAC, TD3 and two variants of OPAC. The
+curves have been smoothed using simple moving average as needed.
+9
+Conclusions
+In this paper, we presented Opportunistic Actor-Critic (OPAC), an off-policy maximum entropy deep rein-
+forcement learning algorithm that retains the beneﬁts of TD3 and SAC both and also explores better due to
+the usage of three critics.
+Our theoretical results use the soft policy iteration and automatic entropy adjustment concepts derived
+in [7]. These were already shown to converge. We introduced the theory of clipped triple Q-learning and
+also established its proof of convergence. Combining all these theories, we formulated a practical oppor-
+tunistic actor-critic algorithm that can be used to train deep neural network policies in continuous state-
+action spaces. The model is opportunistic in both action selection and Q-updates. We empirically showed
+that it equals or exceeds the performance of TD3 and SAC both without any environment-speciﬁc hyper-
+parameter tuning. Our experiments clearly indicate that OPAC is robust and sample efﬁcient enough for
+easy as well as challenging tasks. It also has lesser variance in its learning curves as shown in Figure 1 than
+SAC and TD3. Because of the simplicity of design, OPAC can be included in part to any other actor-critic
+algorithm.
+References
+[1] Bertsekas, D. P. 2000. Dynamic Programming and Optimal Control. Athena Scientiﬁc, 2nd edition. ISBN
+1886529094.
+[2] Brockman, G.; Cheung, V.; Pettersson, L.; Schneider, J.; Schulman, J.; Tang, J.; and Zaremba, W. 2016.
+OpenAI Gym.
+[3] Ciosek, K.; Vuong, Q.; Loftin, R.; and Hofmann, K. 2019. Better Exploration with Optimistic Actor-
+Critic.
+[4] Fujimoto, S.; van Hoof, H.; and Meger, D. 2018. Addressing Function Approximation Error in Actor-
+Critic Methods. CoRR abs/1802.09477. URL http://arxiv.org/abs/1802.09477.
+[5] Gu, S.; Holly, E.; Lillicrap, T. P.; and Levine, S. 2016. Deep Reinforcement Learning for Robotic Manip-
+ulation. CoRR abs/1610.00633. URL http://arxiv.org/abs/1610.00633.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+OPAC: Opportunistic Actor-Critic
+A PREPRINT
+[6] Haarnoja, T.; Pong, V.; Zhou, A.; Dalal, M.; Abbeel, P.; and Levine, S. 2018. Composable Deep Re-
+inforcement Learning for Robotic Manipulation. CoRR abs/1803.06773. URL http://arxiv.org/abs/
+1803.06773.
+[7] Haarnoja, T.; Zhou, A.; Hartikainen, K.; Tucker, G.; Ha, S.; Tan, J.; Kumar, V.; Zhu, H.; Gupta, A.; Abbeel,
+P.; and Levine, S. 2018. Soft Actor-Critic Algorithms and Applications. CoRR abs/1812.05905. URL
+http://arxiv.org/abs/1812.05905.
+[8] Hasselt, H. V. 2010. Double Q-learning. In Lafferty, J. D.; Williams, C. K. I.; Shawe-Taylor, J.; Zemel,
+R. S.; and Culotta, A., eds., Advances in Neural Information Processing Systems 23, 2613–2621. Curran
+Associates, Inc. URL http://papers.nips.cc/paper/3964-double-q-learning.pdf.
+[9] Lillicrap, T. P.; Hunt, J. J.; Pritzel, A.; Heess, N.; Erez, T.; Tassa, Y.; Silver, D.; and Wierstra, D. 2016.
+Continuous control with deep reinforcement learning. In Bengio, Y.; and LeCun, Y., eds., ICLR. URL
+http://dblp.uni-trier.de/db/conf/iclr/iclr2016.html#LillicrapHPHETS15.
+[10] Mnih, V.; Kavukcuoglu, K.; Silver, D.; Graves, A.; Antonoglou, I.; Wierstra, D.; and Riedmiller, M. A.
+2013. Playing Atari with Deep Reinforcement Learning. CoRR abs/1312.5602. URL http://arxiv.org/
+abs/1312.5602.
+[11] Mnih, V.; Kavukcuoglu, K.; Silver, D.; Rusu, A. A.; Veness, J.; Bellemare, M. G.; Graves, A.; Ried-
+miller, M.; Fidjeland, A. K.; Ostrovski, G.; Petersen, S.; Beattie, C.; Sadik, A.; Antonoglou, I.; King,
+H.; Kumaran, D.; Wierstra, D.; Legg, S.; and Hassabis, D. 2015. Human-level control through deep
+reinforcement learning. Nature 518(7540): 529–533. ISSN 00280836. URL http://dx.doi.org/10.1038/
+nature14236.
+[12] Nachum, O.; Norouzi, M.; Xu, K.; and Schuurmans, D. 2017. Bridging the Gap Between Value and
+Policy Based Reinforcement Learning. CoRR abs/1702.08892. URL http://arxiv.org/abs/1702.08892.
+[13] Rawlik, K.; Toussaint, M.; and Vijayakumar, S. 2013. On Stochastic Optimal Control and Reinforcement
+Learning by Approximate Inference (Extended Abstract). In Proceedings of the Twenty-Third International
+Joint Conference on Artiﬁcial Intelligence, IJCAI ’13, 3052–3056. AAAI Press. ISBN 9781577356332.
+[14] Schulman, J.; Abbeel, P.; and Chen, X. 2017.
+Equivalence Between Policy Gradients and Soft Q-
+Learning. CoRR abs/1704.06440. URL http://arxiv.org/abs/1704.06440.
+[15] Schulman, J.; Levine, S.; Moritz, P.; Jordan, M. I.; and Abbeel, P. 2015. Trust Region Policy Optimization.
+CoRR abs/1502.05477. URL http://arxiv.org/abs/1502.05477.
+[16] Schulman, J.; Wolski, F.; Dhariwal, P.; Radford, A.; and Klimov, O. 2017. Proximal Policy Optimization
+Algorithms. CoRR abs/1707.06347. URL http://arxiv.org/abs/1707.06347.
+[17] Silver, D.; Huang, A.; Maddison, C. J.; Guez, A.; Sifre, L.; van den Driessche, G.; Schrittwieser, J.;
+Antonoglou, I.; Panneershelvam, V.; Lanctot, M.; Dieleman, S.; Grewe, D.; Nham, J.; Kalchbrenner,
+N.; Sutskever, I.; Lillicrap, T.; Leach, M.; Kavukcuoglu, K.; Graepel, T.; and Hassabis, D. 2016. Mas-
+tering the game of Go with deep neural networks and tree search.
+Nature 529: 484–503.
+URL
+http://www.nature.com/nature/journal/v529/n7587/full/nature16961.html.
+[18] Singh, S.; Jaakkola, T.; Littman, M. L.; and Szepesv´ari, C. 2000. Convergence Results for Single-Step
+On-PolicyReinforcement-Learning Algorithms.
+Mach. Learn. 38(3): 287–308.
+ISSN 0885-6125.
+doi:
+10.1023/A:1007678930559. URL https://doi.org/10.1023/A:1007678930559.
+[19] Todorov, E. 2008. General duality between optimal control and estimation. In 2008 47th IEEE Conference
+on Decision and Control, 4286–4292.
+[20] Todorov, E.; Erez, T.; and Tassa, Y. 2012. MuJoCo: A physics engine for model-based control. In 2012
+IEEE/RSJ International Conference on Intelligent Robots and Systems, 5026–5033.
+[21] Toussaint, M. 2009. Robot Trajectory Optimization Using Approximate Inference. In Proceedings of
+the 26th Annual International Conference on Machine Learning, ICML ’09, 1049–1056. New York, NY, USA:
+Association for Computing Machinery. ISBN 9781605585161. doi:10.1145/1553374.1553508. URL https:
+//doi.org/10.1145/1553374.1553508.
+[22] Ziebart, B. D. 2010. Modeling Purposeful Adaptive Behavior with the Principle of Maximum Causal Entropy.
+Ph.D. thesis, USA.
+[23] Ziebart, B. D.; Maas, A. L.; Bagnell, J. A.; and Dey, A. K. 2008. Maximum Entropy Inverse Reinforce-
+ment Learning. In Fox, D.; and Gomes, C. P., eds., AAAI, 1433–1438. AAAI Press. ISBN 978-1-57735-
+368-3. URL http://dblp.uni-trier.de/db/conf/aaai/aaai2008.html#ZiebartMBD08.
+10

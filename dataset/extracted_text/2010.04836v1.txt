@@ -1,0 +1,1476 @@
+PAPER ID: 2010.04836v1
+NUMBER OF PAGES: 8
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Paying down metadata debt: learning the representation of
+concepts using topic models
+Jiahao Chen
+Manuela Veloso
+J. P. Morgan AI Research
+New York, New York
+{jiahao.chen,manuela.veloso}@jpmorgan.com
+ABSTRACT
+We introduce a data management problem called metadata debt,
+to identify the mapping between data concepts and their logical
+representations. We describe how this mapping can be learned
+using semisupervised topic models based on low-rank matrix fac-
+torizations that account for missing and noisy labels, coupled with
+sparsity penalties to improve localization and interpretability. We
+introduce a gauge transformation approach that allows us to con-
+struct explicit associations between topics and concept labels, and
+thus assign meaning to topics. We also show how to use this topic
+model for semisupervised learning tasks like extrapolating from
+known labels, evaluating possible errors in existing labels, and pre-
+dicting missing features. We show results from this topic model in
+predicting subject tags on over 25,000 datasets from Kaggle.com,
+demonstrating the ability to learn semantically meaningful features.
+CCS CONCEPTS
+• Information systems →Data centers; Digital libraries and
+archives; • Computing methodologies →Information extrac-
+tion; Topic modeling; Information extraction.
+KEYWORDS
+topic model, semisupervised learning, controlled vocabulary
+ACM Reference Format:
+Jiahao Chen and Manuela Veloso. 2020. Paying down metadata debt: learning
+the representation of concepts using topic models. In ACM International
+Conference on AI in Finance (ICAIF ’20), October 15–16, 2020, New York, NY,
+USA. ACM, New York, NY, USA, 8 pages. https://doi.org/10.1145/3383455.
+3422537
+1
+INTRODUCTION
+“What data do I have?” is a surprisingly difficult question to answer
+when managing data at the scale of large organizations [17]. A
+complete answer requires not just the physical location of data
+(what database or filesystem?), but also the corresponding logi-
+cal representation (what attributes and relations?) and conceptual
+Permission to make digital or hard copies of all or part of this work for personal or
+classroom use is granted without fee provided that copies are not made or distributed
+for profit or commercial advantage and that copies bear this notice and the full citation
+on the first page. Copyrights for components of this work owned by others than ACM
+must be honored. Abstracting with credit is permitted. To copy otherwise, or republish,
+to post on servers or to redistribute to lists, requires prior specific permission and/or a
+fee. Request permissions from permissions@acm.org.
+ICAIF ’20, October 15–16, 2020, New York, NY, USA
+© 2020 Association for Computing Machinery.
+ACM ISBN 978-1-4503-7584-9/20/10...$15.00
+https://doi.org/10.1145/3383455.3422537
+formulation (what business semantics?) [31]. Understanding the
+relationship between these successive levels of abstraction is neces-
+sary in order to define data governance needs such as data quality
+rules [29].
+As a simple example, suppose we need to enforce a rule that
+the balance on the customer’s account is positive. To define a data
+quality check, we need to know to look up the table ACCOUNTS,
+find the row that matches the current account ID in the column
+ACCT_ID, and check that the corresponding entry in the ACCT_BAL
+column is not missing and is a positive number. Translating the
+conceptual business need into a computable statement thus requires
+explicit knowledge of the semantic concepts in the data (“account”
+and “balance”) and the logical representation of that data (which
+tables and columns). Having a complete inventory of concepts and
+their logical representations is therefore a key component of data
+governance, even being a regulatory requirement for compliance
+with Basel standards [2] and others.
+In practice, however, organizations often lack the metadata
+needed to describe the conceptual–logical mapping we have just
+described. For example, collaborative tagging from crowdsourced
+data quickly yields folksonomies of conceptual tags, but they
+may be inconsistent due to personal biases and therefore require
+standardization [16]. Other situations arise in legacy enterprises,
+where the merger of multiple information systems results in
+multiple logical representations of the same data concept, or when
+loss of informal knowledge or incomplete documentation results
+in an incompletely documented system, or when a legacy system
+is repurposed for a new business purpose, whose conceptual needs
+are not perfectly aligned with the existing logical layout of data.
+Furthermore, the cost of correctly assigning concept labels can be
+very high when the semantic definition of the concepts is couched
+in technical jargon which requires subject matter expertise to
+comprehend. Similarly, similar concepts may require expertise
+to disambiguate and label correctly. The challenge of correct
+conceptual labeling is exacerbated when the controlled vocabulary
+evolves over time, a phenomenon known as concept drift [30],or
+when the logical representation of data also changes, as APIs and
+data formats change [13]. Therefore, it is possible that despite the
+best intentions and efforts of organizations, that they still struggle
+to maintain and verify that they have a correct and up-to-date
+conceptual–logical mapping of data.
+In this paper, we study the problem of metadata debt, namely the
+technical debt incurred when an organization lacks a complete and
+current mapping between its data concepts and their corresponding
+logical representations. We propose in Section 2 to use semisuper-
+vised topic modeling to learn the conceptual–logical mapping of
+1
+arXiv:2010.04836v1  [cs.LG]  9 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+ICAIF ’20, October 15–16, 2020, New York, NY, USA
+Jiahao Chen and Manuela Veloso
+data, making full use of existing concept labels, be they incomplete
+or noisy. We first describe how an unsupervised topic model like
+latent semantic indexing (LSI) contains a hidden invariance that we
+can exploit to write down an unambiguous, gauge-generalized vari-
+ant (GG-LSI) for the semisupervised setting in Sections 2.2 and 2.3.
+Next, we show how a more sophisticated semisupervised topic
+model can be expressed in the formalism of generalized low-rank
+models (GLRMs) in Section 2.4, which allows us to specify a com-
+bination of elementwise logistic losses with customizable sparsity
+penalties. We illustrate with a simple example how to interpret
+the results of all these methods in Sections 2.1 and 2.5. Next, we
+describe in Section 3 how to use the numerical trick of random-
+ized subsampling to greatly reduce the computational cost of topic
+modeling, and GLRMs in particular, so that the compute time is
+asymptotically linear in the number of topics. This linear-time trick
+allows us to compute GLRMs efficiently and analyze a large folk-
+sonomy on Kaggle.com in Section 4. We introduce related work in
+each relevant section, to better highlight how work in data manage-
+ment, topic modeling, and numerical linear algebra come together
+to make this study possible.
+2
+SEMISUPERVISED LEARNING FROM
+SPARSE TOPIC MODELS
+In this section, we present a matrix factorization approach which
+is explicitly constructed to yield interpretable topic models. The
+relationship between topic models and matrix factorizations is well
+understood [1, 11]; our contribution here is a semisupervised topic
+model which has the following features:
+(1) The model uses a ternary encoding that distinguishes be-
+tween present entries (1), missing entries (?) and truly absent
+entries (0) for both features and labels.
+(2) The model is tolerant of label noise and missingness.
+(3) The model assigns explicit meaning to topics using anchor
+labels.
+(4) The model admits a matrix factorization that can be made
+more interpretable through sparsity penalties.
+(5) The model admits the specification of an arbitrary prior on
+unknown entries of the matrix factorization.
+(6) The model has an inbuilt quantification of uncertainty.
+Previous work has argued for the importance of sparsity in topic
+models [34], and studied uncertainty quantification for label noise
+[21], albeit separately. To our knowledge, our work is the first
+semisupervised topic modeling approach that features all of the
+above.
+We begin by stating the set of values we build our observation
+matrix from, and introduce some definitions that we will use to
+set up our theoretical framework. Our matrix factorization model
+is formulated over a generalization of Boolean values that also
+includes an explicit representation of missing values, ?. We denote
+this set as 𝐹? = {0, 1, ?}, and distinguish it from the set of ordinary
+Boolean values 𝐹= {0, 1}1.
+1Unlike Boolean values 𝐹= {0, 1}, the set 𝐹? does not form a field over Boolean
+addition and multiplication, but instead has the weaker algebraic structure of a pre-
+semiring. Despite the weaker structure, it is still possible to define matrix algebra and
+matrix factorizations, in particular eigenvalue factorizations, over pre-semirings [15].
+We will ignore such technicalities in this paper.
+Definition 2.1. An observed element 𝑥∈𝐹? of 𝐹? is an element
+such that 𝑥≠?. An unobserved element or missing element 𝑥∈𝐹?
+of 𝐹? is an element such that 𝑥= ?.
+Definition 2.2. Let 𝐴∈𝐹𝑚×𝑛
+?
+be a 𝑚× 𝑛matrix over 𝐹?. Then,
+the observed set of 𝐴is the set
+Ω𝐴= {(𝑖, 𝑗)|𝐴𝑖,𝑗≠?}
+(1)
+of coordinates for all non-missing matrix elements. The observed
+set of ˜
+𝑀∈𝐹𝑚×𝑛is simply the set of all valid coordinates Ω𝐴=
+{(𝑖, 𝑗)|𝑖∈Z, 𝑗∈Z, 1 ≤𝑖≤𝑚, 1 ≤𝑗≤𝑛}, since by definition, all
+elements are observed.
+To simplify the notation, we will drop the subscript from Ω when
+the matrix referenced is clear from context.
+Definition 2.3. Let 𝐴=  𝐴t
+𝐴f
+ be a data matrix where 𝐴t ∈
+𝐹𝑚×𝑛t)
+?
+and 𝐴f ∈𝐹𝑚×𝑛f. The first𝑛t columns represent the presence
+or absence of tags, and the remaining 𝑛f columns representing the
+presence or absence of features. Then, a labelled topic model is the
+approximate matrix factorization
+𝐴=  𝐴t
+𝐴f
+ ≈𝑋′𝑌= 𝑋′  𝑌t
+𝑌f
+
+(2)
+where 𝑋∈R𝑘×𝑚is a real 𝑘× 𝑚matrix, 𝑌t ∈R𝑘×𝑛t is a real 𝑘× 𝑛t
+matrix, 𝑌f ∈R𝑘×𝑛f is a real 𝑘× 𝑛f matrix, and 𝑌=  𝑌t
+𝑌f
+.
+Our definition of a labelled topic model explicitly constrains
+missing values to be only in the matrix of tags, 𝑌t. For tags, we want
+to distinguish between missing and absent: an absent tag means
+that the concept is definitely not present, whereas a missing tag
+connotes some ambiguity that the tag could be assigned, but no one
+had affirmed that the tag should definitely be present. In contrast,
+missing features should be considered truly absent, as they can be
+fully observed without ambiguity. This formulation generalizes the
+usual form of topic modeling, which is formulated for unsupervised
+learning use cases. In unsupervised learning, no labels are provided,
+corresponding to the case of 𝑛t = 0. In contrast, we make full use
+of existing labels to construct the topics, which are represented
+by individual rows of 𝑌. This formulation also provides an explicit
+representation for the semantic content of each topic, as 𝑌t contains
+weights indicating the relative importance of each tag.
+Furthermore, this formulation allows us to construct explicit
+operational definitions of monosemy and polysemy.
+Definition 2.4. Let 𝐴≈𝑋′𝑌= 𝑋′  𝑌t
+𝑌f
+ be a labelled topic
+model with 𝑌t ∈{0, 1}𝑘×𝑛t having only observed matrix elements.
+Then, a tag 𝜏is 𝑛-semic where 𝑛is the corresponding column sum
+of 𝑌t, i.e. 𝑛= Í
+𝑗(𝑌t)𝑗,𝜏. A monosemic tag is 1-semic. A polysemic
+tag is 𝑛-semic with 𝑛> 1.
+Unless otherwise noted, we consider only monosemic tags in
+this paper, which allows us to specialize further.
+Definition 2.5. Let 𝐴be defined as in Definition 2.3. Then, a
+perfectly monosemic labelled topic model is a labelled topic model
+such that 𝑌t is the identity matrix. An approximately monosemic
+labelled topic model is a labelled topic model such that 𝑌t is a non-
+negative, diagonally dominant matrix with unit diagonal.
+Our notion of perfect monosemy is similar to separability [1, 11],
+but specialized to having some tag 𝜏as the specific anchor term.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+Paying down metadata debt: learning the representation of concepts using topic models
+ICAIF ’20, October 15–16, 2020, New York, NY, USA
+2.1
+An illustrative example
+Suppose we have the following data systems:
+A: A database with the semantic tag “account”, containing one
+table, ACCOUNTS, which has the columns ACCT_ID, DATE,
+FIRST, LAST, and ACCT_BAL, and ,
+B: A database with the semantic tag “transaction”, containing
+one table, TXNS, which has the columns ACCT_ID, DATE,
+PAYEE, AMOUNT, and ACCT_BAL, and
+C: A legacy system with no tags, no table names, but containing
+the columns ACCT_BAL, DATE, FIRST, LAST, AMOUNT,
+and PAYEE.
+Encoding the data matrix. Treating each table as a separate data
+set, we can encode the combined semantic and physical metadata
+into the matrix 𝐴=
+tag
+tag
+table
+table
+column
+account
+transaction
+ACCOUNTS
+TXNS
+ACCT_BAL
+A
+1
+?
+1
+0
+1
+B
+?
+1
+0
+1
+1
+C
+?
+?
+0
+0
+1
+column
+column
+column
+column
+column
+column
+ACCT_ID
+AMOUNT
+DATE
+FIRST
+LAST
+PAYEE
+A
+1
+0
+1
+1
+1
+0
+B
+1
+1
+1
+0
+0
+1
+C
+0
+1
+1
+1
+1
+1
+An important note is to distinguish between how absent tags
+and absent features are encoded. An feature that does not exist in
+a data set is truly absent and is encoded with a 0. In contrast, a
+tag that does not exist may actually be missing, inadvertently or
+erroneously, and is encoded as a missing value. This asymmetry
+in the meaning of absent tags and absent features motivates the
+definition of the data matrix in Definition 2.3.
+The goal is to factorize 𝐴into a perfectly monosemic labelled
+topic model (Definition 2.5).
+2.2
+Latent semantic indexing (LSI)
+We now show that latent semantic indexing (LSI) [3, 10] yields a
+labelled topic model (Definition 2.3).
+Definition 2.6. The 𝑘-truncated singular value decomposition (𝑘-
+SVD, truncated SVD) of a matrix 𝐴is the matrix factorization
+𝐴≈𝐴𝑘= 𝑈𝑆𝑉′
+(4)
+where𝑈is a𝑚×𝑘orthogonal matrix,𝑉is a (𝑛t +𝑛f) ×𝑘orthogonal
+matrix, 𝑆is a diagonal 𝑘×𝑘orthogonal matrix, and
+√
+𝑆is the matrix
+square root of 𝑆(in this case, diagonal 𝑘× 𝑘orthogonal matrix
+with diagonal entries
+√
+𝑆𝑖,𝑖), ordered such that 𝑆1,1 ≥𝑆2,2 ≥· · · ≥
+𝑆𝑘,𝑘≥0.
+LSI is computed from the truncated SVD of (3) by:
+𝑋lsi =
+√
+𝑆𝑈′,
+𝑌lsi =
+√
+𝑆𝑉′.
+(5)
+The ordinary use case for LSI is simply the case where 𝑛t = 0,
+i.e. when no semantic tags are provided.
+In our example, take 𝑘= 2 and thence obtain from LSI:
+𝑋=
+A
+B
+C
+account
+-0.95
+-0.55
+0.78
+transaction
+0.81
+-0.47
+0.66
+𝑌𝑡=
+tag
+tag
+account
+transaction
+account
+-0.26
+0.26
+transaction
+-0.18
+0.18
+𝑌𝑓=
+table
+table
+column
+column
+ACCOUNTS
+TXNS
+ACCT_BAL
+ACCT_ID
+account
+-0.53
+0.53
+0.00
+0.00
+transaction
+-0.35
+-0.35
+0.00
+-0.71
+𝑌𝑓=
+column
+column
+column
+column
+column
+AMOUNT
+DATE
+FIRST
+LAST
+PAYEE
+account
+0.53
+0.0
+-0.53
+-0.53
+0.53
+transaction
+0.35
+0.0
+0.35
+0.35
+0.35
+As can be seen, the topics of 𝑌are difficult to interpret, because
+each row of 𝑌f is not purely about a single label. It appears that the
+first topic is effectively the combination 𝑡1 =“account” - “transac-
+tion” in equal strengths, while the second topic is 𝑡2 = “account” +
+“transaction” in equal strengths. It’s not clear what the subtraction
+in the first topic means. The observation that negative coefficients
+are difficult to interpret was the motivation behind non-negative
+matrix factorization [19, 20] and subsequent work to build topic
+models from such factorizations [1].
+One may attempt to build a more interpretable topic model from
+the result LSI, by noting that 𝑠1 = 𝑡1 + 𝑡2 and 𝑠2 = 𝑡2 −𝑡1 are two
+new topics that collectively contain with same information content
+as the original topics 𝑡1 and 𝑡2, while furthermore being “purer”
+in the sense that 𝑠1 is only about “account” while 𝑠2 is only about
+“transaction”. We formalize this observation in the next section.
+2.3
+LSI with generalized gauge (GG-LSI)
+We now introduce a generalization of LSI that yields a perfectly
+monosemic labelled topic model in the sense of Definition 2.5. This
+generalization is possible because (5) is not the only way to con-
+struct some product 𝑋′𝑌from the truncated SVD. In fact, any trans-
+formation 𝑀: 𝑌↦→˜𝑌= 𝑀𝑌that forms new linear combinations
+of rows of the topic model in 𝑌yields a new topic model ˜𝑌. If the
+transformation matrix 𝑀is nonsingular, then no information is
+lost in the construction of ˜𝑌(up to floating-point rounding), even
+though the rows of ˜𝑌are no longer orthogonal.
+Lemma 2.7. Let 𝑀be an invertible matrix and 𝐴= 𝑋
+′𝑌be some
+matrix factorization of 𝐴. Then, ˜𝑋=  𝑀−1′
+𝑋, ˜𝑌= 𝑀𝑌is also a
+matrix factorization of 𝐴, i.e. ˜𝑋
+′ ˜𝑌= 𝐴.
+The proof follows by direct calculation.
+This lemma shows that 𝑀plays the role of a gauge in the sense
+used in theoretical physics [26], in that the gauge transformation
+(𝑋,𝑌) →( ˜𝑋, ˜𝑌), leaves the matrix factorization 𝐴= 𝑋
+′𝑌un-
+changed. The parameters of the gauge transformation are simply
+the matrix elements of 𝑀.
+Theorem 2.8. Let 𝐴≈˜𝐴= 𝑈𝑆𝑉
+′ be the truncated SVD of 𝐴.
+Assume that all entries along the diagonal of 𝑆are strictly positive.
+Furthermore, set 𝑋=
+√
+𝑆𝑈
+′ and 𝑌=
+√
+𝑆𝑉
+′ as in LSI, with partition
+𝑉=
+
+𝑉t
+𝑉f
+
+. Also set 𝑀= 𝑉t𝑆−1/2 in Lemma 2.7. Then, ˜𝑋
+′ ˜𝑌= ˜𝐴is
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+ICAIF ’20, October 15–16, 2020, New York, NY, USA
+Jiahao Chen and Manuela Veloso
+a valid matrix factorization of ˜𝐴, and furthermore 𝑀𝑌=
+
+𝐼
+𝑉t𝑉
+′
+f
+
+.
+In other words, ˜𝑋
+′ ˜𝑌defines a perfectly monosemic labelled topic
+model.
+The proof follows by direct calculation, noting that 𝑉is an or-
+thogonal matrix, 𝑆is invertible, and 𝑉t is of full rank.
+For the example of Section 2.1, GG-LSI yields the topic model:
+𝑋=
+A
+B
+C
+account
+0.13
+-0.37
+0.25
+transaction
+0.25
+-0.09
+-0.17
+𝑌𝑡=
+tag
+tag
+account
+transaction
+account
+1.00
+0.00
+transaction
+0.00
+1.00
+𝑌𝑓=
+table
+table
+column
+column
+ACCOUNTS
+TXNS
+ACCT_BAL
+ACCT_ID
+account
+0.62
+1.11
+0.00
+1.53
+transaction
+0.38
+1.69
+0.00
+2.13
+𝑌𝑓=
+column
+column
+column
+column
+column
+AMOUNT
+DATE
+FIRST
+LAST
+PAYEE
+account
+-0.03
+0.00
+-0.48
+-0.48
+-0.03
+transaction
+-0.55
+0.00
+-1.87
+-1.87
+-0.55
+2.4
+Generalized low-rank models
+We now consider a matrix factorization approach based on the
+generalized low-rank model (GLRM) formalism [27]. These matrices
+are determined by minimizing the loss function
+L(𝑋,𝑌|𝐴) =
+∑︁
+(𝑖,𝑗) ∈Ω
+𝐿𝑖,𝑗(𝑋𝑖,:𝑌𝑗,:,𝐴𝑖,𝑗) +
+𝑚
+∑︁
+𝑖=1
+𝑟𝑖(𝑋𝑖,:) +
+𝑛f+𝑛t
+∑︁
+𝑗=1
+˜𝑟𝑗(𝑌𝑗,:),
+(6)
+where Ω is the observed set of Definition 2.2, 𝑋𝑖,: is the 𝑖th row of
+𝑋, 𝑌𝑖,: is the 𝑗th row of 𝑌, 𝐿𝑖,𝑗is the elementwise loss function for
+the matrix element 𝐴𝑖,𝑗, 𝑟𝑖is a regularizer the 𝑖th row of 𝑋, and ˜𝑟𝑗
+is the regularizer for the 𝑗th row of 𝑌. The full generality of this
+formalism is described in detail in [27].
+Unless otherwise stated, we specialize to the choice of logis-
+tic loss2 𝐿(𝑢,𝑎) = log(1 + exp(−(2𝑎−1)𝑢)) and 𝑙1-regularizers
+𝑟(𝑧; 𝜆) = 𝜆Í
+𝑗
+𝑧𝑗
+
+1.
+The entry-wise nature of the GLRM formalism also admits a
+straightforward specialization to the problem of learning an ap-
+proximately monosemic labelled topic model as in Definition 2.5,
+simply by adding to (6) generalized regularizers of the form
+𝑔𝜏(𝑦) =
+(
+0
+if Í
+𝜎≠𝜏|𝑦𝜎| ≥1,
+∞
+else
+,
+ℎ𝜏(𝑦) =
+(
+0
+if 𝑦𝜏= 1,
+∞
+else
+. (8)
+Missing entries are not part of the observed set Ω and are ex-
+cluded from the computation of the loss function L of (6) during
+training. Thus, the model is not penalized with regard to missing
+tags, but is penalized for predicting features are present when they
+are actually absent. The model is penalized for mispredicting the
+absence of both tags and features, when they are actually present.
+Algorithm 1 describes a complete algorithm for the topic mod-
+eling approach we have presented. A 𝑘-SVD of the imputed data
+2Our definition varies from that in Udell et al. [27], as they consider non-missing
+entries of 𝐴to be over {±1} and not {0, 1} as is done here.
+matrix computed, which is used to construct the GG-LSI factoriza-
+tion of Section 2.3, which is in turn used as a warm start for the
+GLRM fitting procedure of Section 2.4 with randomized subsam-
+pling.
+In the experiments below, we use a very simple imputation with a
+completely uninformative prior of replacing each missing topic label
+with an entry of 0.5. Alternative imputation methods are of course
+possible; one noteworthy variant of potential future interest is the
+Lanczos expectation–maximization algorithm for self-imputing 𝑘-
+SVD [18]. We do not consider alternative imputations further in
+this paper. We also found a small amount of noise 𝜖to be helpful for
+the GLRM training to avoid getting trapped prematurely in local
+minima. Unless otherwise specified, we use noise sampled from the
+uniform distribution 𝐷= [0, 0.001].
+Data: Data matrix 𝐴, noise distribution 𝐷, regularization
+strength 𝜆.
+Result: The matrix factorization (𝑋,𝑌).
+1 Impute missing values in 𝐴.
+2 Compute an approximate, low-accuracy 𝑘-SVD 𝐴≈𝑈𝑆𝑉
+′
+as in (3).
+3 Calculate the GG-LSI of Theorem 2.8 with 𝐴≈𝑋
+′
+0𝑌0,
+𝑋0 = 𝑉t𝑆𝑈
+′ + 𝜖, 𝑌0 = 𝑉t𝑉
+′, with some added elementwise
+noise 𝜖∼𝐷.
+4 Select a randomized subsample ˜Ω ⊂Ω.
+5 Fit the GLRM with loss function (6) over the subset ˜Ω with
+the penalty functions (7) and regularization strength 𝜆,
+initialized with (𝑋,𝑌) = (𝑋0,𝑌0) as defined above.
+Algorithm 1: Topic modeling algorithm
+2.5
+Revisiting the simple example
+We now revisit the example introduced in Section 2.1 with a detailed
+post-training analysis. Using the GLRM formalism described above,
+we get a final loss of L = 2.26 (rounded to 2 decimals) and the
+matrices:
+𝑋=
+A
+B
+C
+account
+-2.66
+0.55
+2.24
+transaction
+-1.87
+3.22
+1.00
+𝑌𝑡=
+tag
+tag
+account
+transaction
+account
+1.00
+0.57
+transaction
+-1.00
+1.00
+𝑌𝑓=
+table
+table
+column
+column
+ACCOUNTS
+TXNS
+ACCT_BAL
+ACCT_ID
+account
+-0.44
+-2.66
+2.73
+0.16
+transaction
+-3.07
+1.87
+1.14
+0.06
+𝑌𝑓=
+column
+column
+column
+column
+column
+AMOUNT
+DATE
+FIRST
+LAST
+PAYEE
+account
+0.46
+2.73
+2.69
+2.69
+0.46
+transaction
+3.15
+1.14
+-1.88
+-1.88
+3.15
+Interpretation. To understand the value of the loss function
+achieved, consider the properties of the logistic loss. For large
+positive values of 𝑥, 𝐿(0,𝑥) ≈𝑥and 𝐿(1, −𝑥) ≈𝑥. The loss
+function therefore measures the disagreement between positive
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+Paying down metadata debt: learning the representation of concepts using topic models
+ICAIF ’20, October 15–16, 2020, New York, NY, USA
+predictions and an observed false value, and negative predictions
+and an observed true value. Each 𝑥being evaluated is an odds ratio
+for a specific event. Intuitively, L is therefore the cumulative odds
+of having the observed data disagree with the model.
+In this model of matrix factorization, the main inter-
+pretable result is contained in the 𝑌matrix. For example,
+𝑌t(transaction, account) = −1 < 0 says that the presence of the
+“account” tag reduces the likelihood that the transaction topic is
+present. Similarly, the entries of the row 𝑌t(account, :) describe
+how strongly the presence or absence is associated with the
+presence of the account topic. The features that most strongly
+predict the presence of the account topic are (in descending order):
+1–2. The presence of the ACCT_BAL and DATE columns,
+3–4. The presence of the FIRST and LAST columns, and
+5. The absence of the TXNS table.
+Predicting missing tags. Finally, we may use the results to predict
+missing tags, by calculating the probability that each tag should be
+assigned to each system. To calculate the probabilities, construct
+the matrix 𝐵= 𝑋′𝑌t, whose entries contain the odds ratios for the
+tag to exist in that system. Finally, apply the logistic function to
+each element,3 𝜋(𝐵𝑖,𝑗) = 1/(1 + exp(−(2𝐵𝑖,𝑗−1))), which is the
+probability that the label 𝑗is present in system 𝑖. In this example,
+the matrix of probabilities we obtain is Πt = (𝜋(𝐵𝑖,𝑗))𝑖,𝑗=
+tag
+tag
+account
+transaction
+A
+0.99
+0.42
+B
+0.06
+0.97
+C
+0.77
+0.91
+The probabilities in bold are greater than 0.5, indicating greater
+than even chance that the tag should exist. In this example, the two
+declared tags (A, account) and (B, transaction) have probabilities
+greater than 0.5, whereas the missing pairs (A, transaction) and
+(B, transaction) are predicted not to exist. The probability that A
+should have the “transaction” tag is close to even, reflecting how the
+model picked up that system A has some features associated with
+the transaction topic. For our legacy system C, our model predicts
+that it should have both “transaction” and “account” labels.
+A similar transformation of the matrix 𝐵f = 𝑋′𝑌f gives us prob-
+abilities that a feature should exist. In our example, all features
+declared present in 𝐴have probabilities greater than 0.5, and all
+features declared absent in 𝐴have probabilities less than 0.5, with
+the exception of (C, ACCT_ID), which has probability 0.60. This
+result may indicate that the legacy system C could be retrofit to
+introduce the ACCT_ID column, in order to be better compatible
+with the expected data layout for transaction data.
+3
+RANDOMIZED SUBSAMPLING
+As described in Udell et al. [27], good matrix factorization results
+can be often obtained even when only a small fraction of the ma-
+trix elements are observed. This result suggests that the original
+problem of minimizing (6) over the entire set of observed entries Ω
+can be replaced by a subsample Ω′ ⊂Ω.
+3This definition of the logistic function differs from the standard one of 𝜋(𝑥) =
+1/(1 −exp(−𝑥)), since the Boolean domain we use is over {0, 1} and not {±1}.
+The key insight is that a matrix 𝑀of size 𝑚× 𝑛and rank 𝑘
+has much fewer than 𝑚𝑛independently observable entries, and
+therefore can be reconstructed by knowing 𝑁≪𝑚𝑛matrix ele-
+ments. The choice of minimal measurement number 𝑁has been
+the subject of intense study in recent years [8, 22]. But first, here is
+an elementary argument for why 𝑁must be at least 𝑘(𝑚+ 𝑛−𝑘).
+This observation is not new [5], but we provide here a proof using
+elementary linear algebra.
+Theorem 3.1. Let 𝑀∈R𝑚×𝑛be a real 𝑚× 𝑛matrix of rank 𝑘.
+Then, 𝑀is fully parameterized by 𝑘(𝑚+𝑛−𝑘−1) real numbers and
+an additional 𝑘positive real numbers.
+Proof. A matrix of rank 𝑘can be factorized exactly into the
+truncated SVD (3) with 𝑘positive singular values [14, §2.5.5, pp.
+72–73], and is fully described by the parameters of 𝑈, 𝑆and 𝑉. Any
+𝑘×𝑘positive diagonal matrix 𝑆can be parameterized by 𝑘positive
+real numbers. Next, the space of orthonormal 𝑈s can be charac-
+terized by considering the columnwise construction of 𝑈, akin to
+the orthogonalization procedure using Householder reflections [14,
+§5.1.2, p. 209]. The first column of the orthonormal matrix 𝑈has
+𝑚−1 degrees of freedom (one normalization constraint), whereas
+the second column has 𝑚−2 degrees of freedom (normalization
+and orthogonality with the first column). By induction, the 𝑝th
+column of 𝑈has 𝑚−𝑝degrees of freedom, since it has to be nor-
+malized and orthogonal to the first 𝑝−1 columns. Therefore, 𝑈is
+parameterized by Í𝑘
+𝑝=1(𝑚−𝑝) = 𝑘(𝑚−(𝑘+ 1)/2) real numbers.
+Similarly, 𝑉is uniquely described by 𝑘(𝑛−(𝑘+ 1)/2) real numbers.
+Since the parameters of 𝑈, 𝑆and 𝑉can be independently chosen
+with no further restrictions, the result follows from counting the
+total number of parameters across the three matrices.
+□
+Vandereycken [28] further proves that the space of all rank-𝑘
+matrices forms a smooth manifold.
+Theorem 3.1 above provides a reasonable minimum for the num-
+ber of observations 𝑁. For the problem of weak recovery, i.e., to
+reconstruct one particular matrix, the results of [32], as extended to
+rectangular matrices [25], use algebraic geometry to demonstrate
+that that 𝑁≥𝑘(𝑚+𝑛−𝑘) is sufficient (but not necessary), so long
+as a suitable basis can be constructed for the measurement operator
+[6]. Similar results hold probabilistically in Eldar et al. [12], Riegler
+et al. [24]. However, the results above do not specify which ma-
+trix elements of 𝑀to observe. Nevertheless, there are results to
+show that a constant factor of this threshold suffices for uniform
+random sampling. Empirical results of [23] show recovery when
+𝑁≈2𝑘(𝑚+ 𝑛−𝑘). Candès and Plan [4] show that randomized
+subsampling with some constant factor, 𝑁∝max(𝑚,𝑛)𝑘suffices.
+Similarly, Davenport et al. [7] show that for binary data matrices,
+given a constant error threshold, the number of necessary samples
+is 𝑁∝max(𝑚+ 𝑛)𝑘.
+The results above are proved in a very general setting of mea-
+surement, but for our purposes, it suffices to interpret the need for a
+suitable basis as choosing 𝑁different coordinates of the data matrix
+𝐴. We therefore choose the lowest bound for weak reconstruction
+[4, 7]:
+𝑁= 𝐶𝑘(𝑚+ 𝑛−𝑘),
+(9)
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+ICAIF ’20, October 15–16, 2020, New York, NY, USA
+Jiahao Chen and Manuela Veloso
+100 
+102 
+104 
+106 
+108 
+10-3.5 
+10-3.0 
+10-2.5 
+10-2.0 
+10-1.5 
+10-1.0 
+10-0.5 
+Number of samples (N)
+Final loss/N
+r(m+n-r)
+2r(m+n-r)
+4r(m+n-r)
+Figure 1: The final loss L/𝑁attained by sparse proximal gra-
+dient descent for a rank-1 generalized low-rank model with
+no regularization, as a function of the number of samples,
+𝑁= |Ω′|.
+where the elements of Ω′ are sampled uniformly at random with
+replacement 4 from the coordinates of the observed entries, Ω, with
+𝐶an empirical constant to be estimated.
+To justify this procedure of random subsampling, we study how
+the fitting of a rank-𝑘= 1 GLRM changes as a function of the
+number of samples, 𝑁, from the Kaggle data set described in the
+next section. The element-wise nature of the loss function L (6)
+means that we would expect that the loss L should scale linearly
+with 𝑁, both in terms of magnitude and in computational cost, since
+(6) is a direct summation over observed entries. Empirical timings
+on a single machine suggest that computing the objective function
+over all observed samples in the matrix would take approximately 12
+days, which is clearly impractical without significant parallelization.
+The converged final values of the loss per sample, L/𝑁, in Figure 1,
+show more complicated behavior. For 𝑁≤3 there is a phase of
+catastrophic failure to fit, where the loss does not decrease very
+much from the initial value. For 5 ≤𝑁≤⌈104.25⌉= 17783
+there seems to be a region of overfitting to the specific points
+being sampled. There is then a transitional zone which stabilizes
+at 𝑁≥⌈105.5⌉= 316228, above the choice 𝑁= 185270 resulting
+from (9) for rank 𝑟= 1 with 𝐶= 1, but below that choice for 𝐶= 2.
+We therefore take 𝐶= 2 to be a safe estimate for the necessary
+constant in (9) to use randomized subsampling. Our results seem to
+confirm the phase transition behavior reported in [23], albeit with
+three different phases, not two.
+4
+SEMANTIC ANALYSIS OF DATA SETS ON
+KAGGLE
+In this section, we describe a data set curated from the metadata of
+data sets from Kaggle (kaggle.com). The data set is comprised of
+metadata from 25,161 datasets that were accessible via the Kaggle
+Python API (v1.5.6) [33] as of December 4, 2019. For each dataset,
+we collected 857 unique semantic tags, 44,399 unique file names,
+and 155,711 column names for each file that comprise the data set.
+We collected these metadata programmatically through the Kaggle
+API and preprocessed the data to strip invalid Unicode characters.
+4Experiments using sampling without replacement demonstrated significantly worse
+results.
+0
+20
+40
+60
+10-3.5 
+10-3.0 
+10-2.5 
+10-2.0 
+10-1.5 
+10-1.0 
+10-0.5 
+Number of fitting iterations
+Objective / N
+N = 100000
+N = 158489
+N = 251189
+N = 398107
+N = 630957
+N = 1000000
+N = 1584893
+N = 2511886
+N = 3981072
+N = 6309573
+N = 10000000
+N = 15848932
+N = 25118864
+N = 39810717
+N = 63095734
+N = 100000000
+Figure 2: Convergence history of the loss L/𝑁attained by
+sparse proximal gradient descent for a rank-10 generalized
+low-rank model with no regularization, as a function of the
+number of samples, 𝑁= |Ω′|.
+Dataset
+tags
+filenames
+columns
+4quant/depth-generation
+image data
+depth_training_data.npz
+-
+-lightfield-imaging
+leisure
+neural networks
+colamas/index1min20190828
+-
+CA.csv
+Close
+HI.csv
+High
+NQ.csv
+Volume
+... (8 total)
+dbahri/wine-ratings
+-
+test.csv
+Portugal
+train.csv
+complex
+validation.csv
+unoaked
+... (48 total)
+insiyeah/musicfeatures
+chrome_stft
+music
+data.csv
+mfcc17
+musical groups
+data_2genre.csv
+spectral_centroid
+... (25 total)
+jackywang529/asdflkjaslj12dsfa
+-
+-
+1
+2
+amanda
+apple (4 total)
+mrugankray/license-plates
+law
+-
+-
+nltkdata/wordnet
+-
+-
+-
+okc35fjh/pearson
+education
+pearson.xlsx
+-
+Table 1: Some representative datasets and their metadata
+from Kaggle.com as collected using version 1.5.6 of the Kag-
+gle API [33].
+Some representative examples are listed in Table 1. We see exam-
+ples of data quality issues that are typical of collaborative tagging
+use cases as well as enterprise data catalogues, such as datasets
+without subject tags, file names without column names, and col-
+umn names without file names. This data set therefore is a suitable
+candidate for the topic modeling approach we have described in
+Section 2.4.
+4.1
+Exploratory data analysis
+Figure 3 shows the top 10 tags and features in our data set, as
+well as the cumulative frequencies. It is interesting to note that the
+tags and features have quite different distributions. While the rank
+ordering of features shows a power law tail distribution 𝑟−𝛼𝑓in the
+rank 𝑟with exponent 𝛼𝑓= 2.07 ± 0.01, the tags are much more
+heavy-tailed, with a corresponding exponent of 𝛼𝑡= 0.853±0.001.
+The presence of many rare tags poses a challenge for the standard
+approach of training an independent classifier for each tag: the
+classifiers for rare tags do not have sufficient signal in the training
+data, resulting in poor performance overall.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+Paying down metadata debt: learning the representation of concepts using topic models
+ICAIF ’20, October 15–16, 2020, New York, NY, USA
+0
+500
+1000
+1500
+2000
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Frequency
+Rank
+ business (2365, 9.40%) 
+ natural and physical sciences (1751, 6.96%) 
+ computing (1468, 5.83%) 
+ computer science (1241, 4.93%) 
+ arts and entertainment (1070, 4.25%) 
+ socrata (963, 3.83%) 
+ reference (901, 3.58%) 
+ education (751, 2.98%) 
+ internet (731, 2.91%) 
+ finance (655, 2.60%) 
+0
+500
+1000
+1500
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+Frequency
+Rank
+ col:  (1924, 7.65%) 
+ col: id (1323, 5.26%) 
+ col: Date (868, 3.45%) 
+ col: Age (821, 3.26%) 
+ file: train.csv (812, 3.23%) 
+ col: name (708, 2.81%) 
+ file: test.csv (699, 2.78%) 
+ col: Year (676, 2.69%) 
+ col: Name (667, 2.65%) 
+ file: socrata_metadata.json (663, 2.64%) 
+10-4.5 
+10-4.0 
+10-3.5 
+10-3.0 
+10-2.5 
+10-2.0 
+10-1.5 
+100.0 
+100.5 
+101.0 
+101.5 
+102.0 
+102.5 
+Exponent = -2.071 ± 0.010
+Frequency ratio
+Rank
+Linear fit of tail
+10-6 
+10-5 
+10-4 
+10-3 
+100 
+101 
+102 
+103 
+104 
+105 
+Exponent = -0.8529 ± 0.0013
+Frequency ratio
+Rank
+Linear fit of tail
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+100.0 
+100.5 
+101.0 
+101.5 
+102.0 
+102.5 
+Cumulative ratio
+Rank
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+100 
+101 
+102 
+103 
+104 
+105 
+Cumulative ratio
+Rank
+Figure 3: Exploratory analysis of the Kaggle dataset. Top:
+top 10 most frequent tags (left) and features (right). Middle:
+rank–frequency distribution of tags and features. Bottom:
+cumulative distributions of tags and features.
+4.2
+Topics
+Figure 4 shows three typical topics for three different tags of differ-
+ent frequencies of usage: “finance” (used 655 times), “astronomy”
+(used 70 times), and “cardiology” (used 2 times). For each topic, we
+show the top five most important and bottom five least important
+features (first row), and also the the latent strengths (coefficients)
+of co-occurring with other tags (second row). For example, the
+“finance” tag correlates positively with the “law and government”
+tag, as well as the column names “year”, “project_is_approved” and
+“project_title”, and is negatively correlated with tags “law” and “uni-
+versities and colleges”, as well as the column name “day”, “sex” and
+“target”.
+Remarkably, the model is able to yield meaningful results us-
+ing a completely unsupervised technique that has no conception
+of natural language or semantics. Furthermore, the least impor-
+tant features also semantically very generic, such as the filename
+“test.csv” or column “date”. In addition, the topics seem to associate
+with meaningful features, such as variable names suggestive of
+particle accelerations for the “astronomy” topic. The results sug-
+gest that even rare topics can be learned with meaningful signal,
+which would not have been the case using a more naive approach
+of training an independent classifier for each topic. With such a
+long tail of rare topics shown in Figure 3, most of the classifiers
+would have little meaningful training data to learn from.
+We now describe two additional aspects of our study on the
+Kaggle data set, the details of which we omit for brevity.
+Sparsity in the topic model. Perhaps unsurprisingly, the topic
+model trained with no sparsity penalty (𝜆= 0) resulted in a com-
+pletely dense topic model. Other values of 𝜆= 10𝑛, 𝑛= −3, ..., +3
+-1.0
+-0.5
+0.0
+0.5
+1.0
+1.5
+astronomy
+Latent strength
+ file: train.csv 
+ file: test.csv 
+ col: date 
+ col: Id 
+ col: title 
+ col: tBodyAcc-std()-Z 
+ col: tGravityAcc-mad()-Y 
+ col: tBodyAcc-max()-X 
+ col: tBodyAcc-arCoeff()-X,3 
+ col: tBodyAccJerk-sma() 
+0
+200
+400
+600
+800
+-1.0
+-0.5
+0.0
+0.5
+1.0
+Tag ID
+Latent strength
+astronomy
+finance
+internet
+-0.5
+0.0
+0.5
+1.0
+cardiology
+Latent strength
+ col: LONGITUDE 
+ col: PREDDEG 
+ col: NANTI 
+ col: LATITUDE 
+ col: year 
+ col: price 
+ col: city 
+ col: state 
+ col: Location 
+ col: country 
+0
+200
+400
+600
+800
+-0.3
+0.0
+0.3
+0.6
+0.9
+Tag ID
+Latent strength
+cardiology
+crime
+film
+language resources
+leisure
+linguistics
+nlp
+online communities
+sensitive subjects
+-0.4
+-0.2
+0.0
+0.2
+0.4
+finance
+Latent strength
+ col: day 
+ col: sex 
+ col: target 
+ col: PC13 
+ col: mean.13 
+ col: project_title 
+ col: City 
+ col: AGE 
+ col: project_is_approved 
+ col: year 
+0
+200
+400
+600
+800
+-0.5
+0.0
+0.5
+1.0
+Tag ID
+Latent strength
+finance
+law
+law and government
+online image galleries
+transport
+universities and colleg
+video games
+Figure 4: Three representative topics from the GLRM topic
+model in the Kaggle data set: astronomy (top), cardiology
+(middle) and finance (bottom). Left: top 5 features and bot-
+tom 5 features that are most strongly correlated with the
+topic. Right: Tags that co-occur with the anchor tag for that
+topic.
+were also studied. We observed a large increase in sparsity in going
+from 𝜆= 0.01 to 𝜆= 0.1; the results shown here are presented for
+𝜆= 0.01. For large values of 𝜆≥10, the results became effectively
+nonsensical, with no propensity for label co-occurrence, but also
+essentially no features associated with the topic either. Thus, the
+regularization parameter 𝜆should be chosen carefully to strike the
+right balance between sparsity promotion and yielding meaningful
+results, perhaps using a cross-validation or other hyperparameter
+tuning strategy.
+Non-negativity constraints. We also explored a variant of the
+GLRM-based topic model with non-negativity constraints, which
+are straightforward to incorporate using the appropriate proximal
+operators [27]. Constraining 𝑌to be non-negative yielded results
+to what we see for both the toy example of Section 2.5 and the Kag-
+gle data set, with the primary effect of zeroing out uninformative
+features (rather than assigning them negative weights of evidence
+in the topic). Constraining 𝑋to be non-negative was numerically
+unstable, yielding 𝑌matrices with large negative and large positive
+entries. The training loss decreased very slowly in later iterations,
+suggesting very flat local curvature in the loss surface. These results
+suggest that allowing both positive and negative entries in 𝑋is crit-
+ical to yield a well-defined topic model, whereas nonnegativity in 𝑌
+may have some benefit in retraining only the features with positive
+weights of evidence. This phenomenon may be worth studying in
+future work.
+We conclude this section by discussing limitations and potential
+extensions of our current study.
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+ICAIF ’20, October 15–16, 2020, New York, NY, USA
+Jiahao Chen and Manuela Veloso
+Polysemy. As described in Sections 2.3 and 2.4, our current study
+considers only perfectly monosemic labelled topic models (Defini-
+tion 2.5). A straightforward approach for handling polysemy would
+simply be to identify the topics with the largest individual losses,
+introduce additional topics that share the same anchor label, and
+retrain the model.
+Missing concepts. Missing concepts can be inferred by adding
+additional columns and rows to 𝐴t that are entirely missing, and
+seeing if the resulting topic model predicts a meaningful distribution
+for the new topic. However, expert judgment is still required to
+evaluate the hypothesized missing concepts.
+Taxonomy learning. The topic model does not directly yield any
+taxonomic structure between the concepts. However, such a taxon-
+omy can be learned using subsumption or hierarchical clustering
+methods [9].
+5
+CONCLUSIONS
+We have introduced a topic modeling approach to learn the mapping
+between data concepts and their logical representations in the form
+of physical metadata such as table names and column names. Our
+main contribution is to introduce the GLRM-based topic model in
+Algorithm 1, which makes use of a gauge-transformation approach
+(as illustrated on LSI in Section 2.3) to define perfectly monosemic
+labelled topic models as a natural extension of unsupervised topic
+modeling. The GLRM formulation naturally accommodates incor-
+rect and missing labels, as well as hypothesized sparsity of the
+conceptual–logical mapping, while being also straightforward to
+learn at scale using randomized subsampling techniques.
+We have shown using a simple example in Sections 2.1 and 2.5
+that the results are readily interpretable. At the same time, the
+method is sufficiently scalable to analyze the metadata of Kag-
+gle.com, with results in Section 4 that show evidence for learning
+semantically meaningful topics with interpretable features as well
+as relationships between data concepts. The exact sparsity param-
+eter 𝜆should be chosen carefully to yield sparse, interpretable
+topics. While our results ignore the challenges of polysemy, miss-
+ing concepts, and taxonomy learning, the further extensions are all
+theoretically possible and can be studied in future work.
+Disclaimer. This paper was prepared for informational purposes by the
+Artificial Intelligence Research group of JPMorgan Chase & Co and its
+affiliates (“JP Morgan”), and is not a product of the Research Department of
+JP Morgan. JP Morgan makes no representation and warranty whatsoever
+and disclaims all liability, for the completeness, accuracy or reliability of the
+information contained herein. This document is not intended as investment
+research or investment advice, or a recommendation, offer or solicitation
+for the purchase or sale of any security, financial instrument, financial
+product or service, or to be used in any way for evaluating the merits of
+participating in any transaction, and shall not constitute a solicitation under
+any jurisdiction or to any person, if such solicitation under such jurisdiction
+or to such person would be unlawful.
+REFERENCES
+[1] Sanjeev Arora, Rong Ge, and Ankur Moitra. 2012. Learning topic models - Going
+beyond SVD. In Proceedings of the 53rd. Symposium on Foundations of Computer
+Science (FOCS ’12). IEEE, New Brunswick, NJ, 1–10.
+[2] Basel Committee on Banking Supervision. 2013. Principles for effective risk data
+aggregation and risk reporting.
+[3] Michael W. Berry, Zlatko Drmač, and Elizabeth R. Jessup. 1999. Matrices, Vector
+Spaces, and Information Retrieval. SIAM Rev. 41, 2 (1999), 335–362.
+[4] Emmanuel J. Candès and Yaniv Plan. 2011. Tight Oracle Inequalities for Low-
+Rank Matrix Recovery From a Minimal Number of Noisy Random Measurements.
+IEEE Trans. Inf. Theory 57, 4 (April 2011), 2342–2359.
+[5] Emmanuel J. Candès and Benjamin Recht. 2009. Exact Matrix Completion via
+Convex Optimization. Found. Comput. Math. 9, 6 (3 April 2009), 717–772.
+[6] Aldo Conca, Dan Edidin, Milena Hering, and Cynthia Vinzant. 2015. An algebraic
+characterization of injectivity in phase retrieval. Appl. Comput. Harmon. Anal.
+38, 2 (March 2015), 346–356.
+[7] Mark A. Davenport, Yaniv Plan, Ewout van den Berg, and Mary Wootters. 2014.
+1-Bit matrix completion. Inf. Inference 3, 3 (Sept. 2014), 189–223.
+[8] Mark A. Davenport and Justin Romberg. 2016. An Overview of Low-Rank Matrix
+Recovery From Incomplete Observations. IEEE J. Sel. Top. Signal Process. 10, 4
+(June 2016), 608–622.
+[9] Jeroen de Knijff, Flavius Frasincar, and Frederik Hogenboom. 2013. Domain
+taxonomy learning from text: The subsumption method versus hierarchical
+clustering. Data Knowl. Eng. 83 (Jan. 2013), 54–69.
+[10] Scott Deerwester, Susan T. Dumais, George W. Furnas, Thomas K. Landauer, and
+Richard Harshman. 1990. Indexing by latent semantic analysis. J. Am. Soc. Inf.
+Sci. 41, 6 (Sept. 1990), 391–407.
+[11] David Donoho and Victoria Stodden. 2003. When Does Non-Negative Matrix
+Factorization Give a Correct Decomposition into Parts?. In Proceedings of the
+16th. Conference on Neural Information Processing Systems (NIPS ’03). MIT Press,
+Whistler, Canada, 1141–1148.
+[12] Yonina C. Eldar, Deanna Needell, and Yaniv Plan. 2012. Uniqueness conditions
+for low-rank matrix recovery. Appl. Comput. Harmon. Anal. 33, 2 (Sept. 2012),
+309–314.
+[13] João Gama, Indr˙e Žliobait˙e, Albert Bifet, Mykola Pechenizkiy, and Abdelhamid
+Bouchachia. 2014. A Survey on Concept Drift Adaptation. ACM Comput. Surv.
+46, 4, Article 44 (March 2014), 44 pages.
+[14] Gene H. Golub and Charles F. Van Loan. 2013. Matrix Computations (3 ed.). Johns
+Hopkins, Baltimore, MD.
+[15] Michel Gondran and Michel Minoux. 2008. Graphs, Dioids and Semirings: New
+Models and Algorithms. Springer, Boston, MA.
+[16] Marieke Guy and Emma Tonkin. 2006. Folksonomies: Tidying Up Tags?
+[17] Vijay Khatri and Carol V. Brown. 2010. Designing Data Governance. Commun.
+ACM 53, 1 (Jan. 2010), 148–152.
+[18] Miklós Kurucz, András A. Benczúr, and Károly Csalogány. 2007. Methods for large
+scale SVD with missing values. In Proceedings of the 11th. Knowledge Discovery
+and Data Mining Cup and Workshop (KDD Cup ’07). 8.
+[19] William H. Lawton and Edward A. Sylvestre. 1971. Self Modeling Curve Resolu-
+tion. Technometrics 13, 3 (1971), 617–633.
+[20] Daniel D. Lee and H. Sebastian Seung. 1999. Learning the parts of objects by
+non-negative matrix factorization. Nature 401, 6755 (Oct. 1999), 788–791.
+[21] Curtis G. Northcutt, Lu Jiang, and Isaac L. Chuang. 2019. Confident Learning:
+Estimating Uncertainty in Dataset Labels. arXiv:1911.00068
+[22] Benjamin Recht. 2011. A Simpler Approach to Matrix Completion. J. Mach. Learn.
+Res. 12 (Dec. 2011).
+[23] Benjamin Recht, Maryam Fazel, and Pablo A. Parrilo. 2010. Guaranteed Minimum-
+Rank Solutions of Linear Matrix Equations via Nuclear Norm Minimization. SIAM
+Rev. 52, 3 (5 Aug. 2010), 471–501.
+[24] Erwin Riegler, David Stotz, and Helmut Bölcskei. 2015. Information-theoretic lim-
+its of matrix completion. In Proceedings of the 2015 IEEE International Symposium
+on Information Theory (ISIT ’15). IEEE, Hong Kong, 1836–1840.
+[25] Yi Rong, Yang Wang, and Zhiqiang Xu. 2019. Almost everywhere injectivity
+conditions for the matrix recovery problem. Appl. Comput. Harmon. Anal. (Sept.
+2019), 15.
+[26] Walter Thirring. 1997. Introduction to Classical Field Theory. Springer, New York,
+NY, Chapter 7, 285–328.
+[27] Madeleine Udell, Corinne Horn, Reza Zadeh, and Stephen Boyd. 2016. Generalized
+low rank models. Found. Trends Mach. Learn. 9, 1 (23 June 2016), 1–118.
+[28] Bart Vandereycken. 2013. Low-Rank Matrix Completion by Riemannian Opti-
+mization. SIAM J. Optim. 23, 2 (2013), 1214–1236.
+[29] Richard Y. Wang and Diane M. Strong. 1996. Beyond Accuracy: What Data
+Quality Means to Data Consumers. J. Manage. Inf. Syst. 12, 4 (1996), 5–33.
+[30] Shenghui Wang, Stefan Schlobach, and Michel Klein. 2011. Concept drift and
+how to identify it. J. Web Semant. 9, 3 (Sept. 2011), 247–265.
+[31] Matthew West. 2003. Developing High Quality Data Models. Technical Report 2.1.
+European Process Industries STEP Technical Liaison Executive.
+[32] Zhiqiang Xu. 2018. The minimal measurement number for low-rank matrix
+recovery. Appl. Comput. Harmon. Anal. 44, 2 (March 2018), 497–508.
+[33] Rebecca Ysteboe. 2019. Kaggle API version 1.5.6.
+https://github.com/Kaggle/
+kaggle-api
+[34] Jun Zhu and Eric P. Xing. 2011. Sparse Topical Coding. In Proceedings of the
+27th. Conference on Uncertainty in Artificial Intelligence (UAI ’11). AUAI Press,
+Corvallis, Oregon, 831–838.
+8

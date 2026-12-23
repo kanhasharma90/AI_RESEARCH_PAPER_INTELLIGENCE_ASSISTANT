@@ -1,0 +1,1337 @@
+PAPER ID: 1812.09338v3
+NUMBER OF PAGES: 10
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+arXiv:1812.09338v3  [cs.IR]  22 Oct 2019
+Position Bias Estimation for Unbiased Learning-to-Rank in
+eCommerce Search
+Grigor Aslanyan
+eBay Inc.
+2025 Hamilton Avenue
+San Jose, CA 95125
+gaslanyan@ebay.com
+Utkarsh Porwal
+eBay Inc.
+2025 Hamilton Avenue
+San Jose, CA 95125
+uporwal@ebay.com
+ABSTRACT
+Te Unbiased Learning-to-Rank framework [19] has been recently
+proposed as a general approach to systematically remove biases,
+such as position bias, from learning-to-rank models. Te method
+takes two steps - estimating click propensities and using them to
+train unbiased models. Most common methods proposed in the
+literature for estimating propensities involve some degree of in-
+tervention in the live search engine. An alternative approach pro-
+posed recently uses an Expectation Maximization (EM) algorithm
+to estimate propensities by using ranking features for estimating
+relevances [23]. In this work we propose a novel method to directly
+estimate propensities which does not use any intervention in live
+search or rely on modeling relevance. Rather, we take advantage of
+the fact that the same query-document pair may naturally change
+ranks over time. Tis typically occurs for eCommerce search be-
+cause of change of popularity of items1 over time, existence of time
+dependent ranking features, or addition or removal of items to the
+index (an item geting sold or a new item being listed). However,
+our method is general and can be applied to any search engine for
+which the rank of the same document may naturally change over
+time for the same query. We derive a simple likelihood function
+that depends on propensities only, and by maximizing the likeli-
+hood we are able to get estimates of the propensities. We apply
+this method to eBay search data to estimate click propensities for
+web and mobile search and compare these with estimates using
+the EM method [23]. We also use simulated data to show that the
+method gives reliable estimates of the “true” simulated propensi-
+ties. Finally, we train an unbiased learning-to-rank model for eBay
+search using the estimated propensities and show that it outper-
+forms both baselines - one without position bias correction and
+one with position bias correction using the EM method.
+ACM Reference format:
+Grigor Aslanyan and Utkarsh Porwal. 2019. Position Bias Estimation for
+Unbiased Learning-to-Rank in eCommerce Search. In Proceedings of SPIRE,
+Segovia, Spain, October 7-9, 2019 (SPIRE’19), 10 pages.
+DOI: 10.1007/978-3-030-32686-9 4
+1Here an “item” is the same as a “document”. In this work we use the terms “item”
+and “document” interchangeably.
+Permission to make digital or hard copies of part or all of this work for personal or
+classroom use is granted without fee provided that copies are not made or distributed
+for proﬁt or commercial advantage and that copies bear this notice and the full cita-
+tion on the ﬁrst page. Copyrights for third-party components of this work must be
+honored. For all other uses, contact the owner/author(s).
+SPIRE’19, Segovia, Spain
+© 2019 Copyright held by the owner/author(s). 978-x-xxxx-xxxx-x/YY/MM...$15.00
+DOI: 10.1007/978-3-030-32686-9 4
+1
+INTRODUCTION
+Modern search engines rely on machine learned methods for rank-
+ing the matching results for a given query. Training and evaluation
+of models for ranking is commonly known as Learning-to-Rank
+(LTR) [14]. Tere are two common approaches for collecting the
+data for LTR - human judgements and implicit user feedback.
+For human judgements samples of documents are gathered for a
+sample of queries and sent to human judges who analyze and la-
+bel each document. Te labels can be as simple as relevant vs. not
+relevant or can involve more levels of relevance. Tis labeled data
+is then used for training and/or evaluation of LTR models. Col-
+lecting human judged data can be expensive and time consuming
+and ofen infeasible. On the other hand, data from implicit user
+feedback, such as clicks, is essentially free and abundant. For that
+reason it is ofen the preferred method for collecting data for LTR.
+A major drawback of this method is that the data can be heavily
+biased. For example, users can only click on documents that have
+been shown to them (presentation bias) and are more likely to click
+on higher ranked documents (position bias). A lot of work in the
+LTR literature has focused on accounting for and removing these
+biases. In particular, the recent paper by Joachims et. al. [19] has
+proposed a framework for systematically removing the biases from
+user feedback data. Following the title of the paper we will refer
+to this framework as Unbiased Learning-to-Rank. In particular,
+the authors have focused on removing the position bias by ﬁrst es-
+timating the click propensities and then using the inverse propen-
+sities as weights in the loss function. Tey have shown that this
+method results in an unbiased loss function and hence an unbiased
+model.
+Unbiased Learning-to-Rank is an appealing method for remov-
+ing the inherent biases. However, to apply it one needs to ﬁrst get
+a reliable estimate of click propensities. Te method proposed in
+[19] uses result randomization in the live search engine to estimate
+propensities. Tis can negatively impact the quality of the search
+results, which will in turn result in pooruser experience and poten-
+tial loss of revenue for the company [23]. It also adds bookkeeping
+overhead. Wang et. al. [23] have proposed a regression-based Ex-
+pectation Maximization (EM) method for estimating click propen-
+sities which does not require result randomization. However, this
+method uses the ranking features to estimate relevances and can
+result in a biased estimate of propensities unless the relevance es-
+timates are very reliable, which is diﬃcult to achieve in practice.
+In this paper we propose a novel method for estimating click
+propensities without any intervention in the live search results
+page, such as result randomization. We use query-document pairs
+that appear more than once at diﬀerent ranks to estimate click
+
+================================================================================
+PAGE 2
+================================================================================
+
+SPIRE’19, October 7-9, 2019, Segovia, Spain
+Grigor Aslanyan and Utkarsh Porwal
+propensities. In comparison to the EM-based algorithm in [23]
+our method does not rely on modeling the relevance using rank-
+ing features. In fact, we completely eliminate the relevances from
+the likelihood function and directly estimate the propensities by
+maximizing a simple likelihood function.
+Agarwal et. al. [1] have proposed a similar approach for esti-
+mating propensities without interventions, which has been done
+in parallel to our work. Te approach developed there relies on
+having multiple diﬀerent rankers in the system, such as during A/B
+tests. Tey also derive a likelihood function to estimate the propen-
+sities, called an AllPairs estimator, which depends on terms for all
+combinations of rank pairs. In comparison to the method in [1]
+our method is more general and does not rely on having multiple
+rankers in the system. Although requiring multiple rankers is bet-
+ter than intervention it may still have a similar cost. For example,
+a diﬀerent ranker could result in a diﬀerent user experience and
+extra book keeping overhead. In contrast, our proposed approach
+leverages the organic ranking variation because of time dependent
+features and does not result in extra costs. Tat said, our method
+can naturally take advantage of having multiple rankers, if avail-
+able. More importantly, our likelihood function depends on the
+propensities only, rather than terms for all combinations of pairs.
+Te number of unknown parameters to estimate for our method
+is linear, rather than quadratic, in the number of ranks, which is a
+major advantage. Our method can therefore give reliable estimates
+for much lower ranks using much less data.
+We use simulated data to test our method and get good results.
+We then apply our method on actual data from eBay search logs to
+estimate click propensities for both web and mobile platforms and
+compare them with estimates using the EM method [23]. Finally,
+we use our estimated propensities to train an unbiased learning-to-
+rank model for eBay search and compare it with two baseline mod-
+els - one which does not correct for position bias and one which
+uses EM-based estimates for bias correction. Our results show that
+both unbiased models signiﬁcantly outperform the “biased” base-
+line on our oﬄine evaluation metrics, with our model also outper-
+forming the EM method [23].
+Te main novel contributions of this work can be summarized
+as follows:
+• We present a new approach for directly estimating click
+propensities without any interventions in live search. Com-
+pared with other approaches in the literature [1, 23], our
+approach does not require multiple rankers in the system
+and large amounts of data for each pair of ranks from dif-
+ferent rankers. Moreover, our proposal gives direct es-
+timates of the propensity without having to model rele-
+vance. Tis makes our approach more robust and general.
+• Under a mild assumption we derive a simple likelihood
+function that depends on the propensities only. Tis al-
+lows for propensity estimation for much lower ranks. We
+also prove the validity of the method through simulations.
+• We estimate propensities up to rank 500 using our method
+for a large eCommerce search engine. Tis is a much lower
+rank than previous methods in the literature have been
+able to obtain (around rank 20). Tis may not be impor-
+tant for some search engines but is especially important
+in the eCommerce domain where people typically browse
+and purchase items from much lower ranks than for web
+search.
+• To the best of our knowledge this is the ﬁrst paper to do a
+detailed study of the unbiased learning-to-rank approach
+for eCommerce search.
+Te rest of the paper is organized as follows. In Section 2 we
+discuss some of the related work in the literature. In Section 3 we
+introduce our method for estimating click propensities. In Section
+4 we apply our method to eBay search logs and estimate propensi-
+ties for web and mobile search, and compare them with EM-based
+estimates. In Section 5 we train and evaluate unbiased learning-to-
+rank models for eBay search using our estimated propensities as
+well as the propensities estimated with the EM method [23], and
+show that the our model outperforms both baselines - one without
+position bias correction and one with bias correction using esti-
+mates from the EM method. We summarize our work in Section 6
+and discuss future directions for this research.
+We give a brief summary of the Unbiased Learning-to-Rank frame-
+work in Appendix A. Te derivation of our likelihood function
+is presented in Appendix B. In Appendix C we discuss a simple
+method for estimating propensities in the case when there is a
+large amount of data for each pair of ranks of interest. Finally,
+in Appendix D we apply our method to simulated data and show
+that we are able to obtain reliable estimates of the “true” simulated
+propensities.
+2
+RELATED WORK
+Implicit feedback such as clicks are commonly used to train user
+facing machine learned systems such as ranking or recommender
+systems. Clicks are preferred over human judged labels as they are
+available in plenty, are available readily and are collected in a nat-
+ural environment. However, such user behavior data can only be
+collected over the items shown to the users. Tis injects a presen-
+tation bias in the collected data. Tis aﬀects the machine learned
+systems as they are trained on user feedback data as positives and
+negatives. It is not feasible to present many choices to the user
+and it aﬀects the performance of these systems as we can not get
+an accurate estimate of positives and negatives for training with
+feedback available only on selective samples. Tis situation is ag-
+gravated by the fact that the feedback of the user not only depends
+on the presentation, it also depends on where the item was pre-
+sented. Tis is a subclass of the presentation bias called position
+bias. Joachims et al. [19] proved that if the collected user behavior
+data discounts the position bias accurately then the learned system
+will be the same as the one learned on true relevance signals.
+Several approaches have been proposed to de-bias the collected
+user behavior data. One of the most common approaches is the use
+of click models. Click models are used to make hypotheses about
+the user behavior and then the true relevance is estimated by op-
+timizing the likelihood of the collected clicks. Tere are several
+types of click models. One such model is a random click model
+(RCM) [10] where it is assumed that every document has the same
+probability of geting clicked and that probability is the model pa-
+rameter. In a rank based click through rate model (RCTR) it is
+
+================================================================================
+PAGE 3
+================================================================================
+
+Position Bias Estimation for Unbiased Learning-to-Rank in eCommerce Search
+SPIRE’19, October 7-9, 2019, Segovia, Spain
+assumed that the probability of every document being clicked de-
+pends on its rank. Terefore, the total number of model parame-
+ters is the total number of ranks in the ranking system. Another
+model is the document based CTR model (DCTR) [9] where the
+click through rates are estimated for each query-document pair. In
+this model the total number of model parameters is the total num-
+ber of query-document pairs. Tis model is prone to overﬁting as
+the number of parameters grows with the training data size. Most
+commonly used click models are the position based model (PBM)
+[9, 18] and the cascade model (CM) [9]. In PBM the hypothesis
+is that a document is only clicked if it is observed and the user
+found it atractive or relevant. In CM the hypothesis is that the
+user sequentially scans the whole document top to botom and
+clicks when the document is found to be relevant. In this model
+the top document is always observed and consecutive documents
+are only observed if the previous ones were observed and were not
+deemed relevant. In our proposed method we make a similar hy-
+pothesis such as the position based method where the observation
+probability depends on the rank and the probability of relevance
+only depends on the query-document pair. However, our approach
+is to learn the click propensities instead of learning the true rele-
+vance by optimizing the likelihood of the collected clicks. More
+advanced click models, such as the user browsing model (UBM)
+[10], the dependent click model (DCM) [13], the click chain model
+(CCM) [12], and the dynamic Bayesian network model (DBN) [7]
+are also proposed. Chuklin et al. [8] provides a comprehensive
+overview of click models.
+Click models are trained on the collected user behavior data. In-
+terleaving is another option that is deployed at the time of data
+collection. In interleaving diﬀerent rank lists can be interleaved
+together and presented to the user. By comparing the clicks on
+the swapped results one can learn the unbiased user preference.
+Diﬀerent methods for interleaving have been proposed. In the bal-
+anced interleave method [17] a new interleaved ranked list is gen-
+erated for every query. Te document constraint method [15] ac-
+counts for the relation between documents. Hofmann et al. [16]
+proposed a probabilistic interleaving method that addressed some
+of the drawbacks of the balanced interleave method and the docu-
+ment constraint method. One limitation of the interleaving method
+is that ofen the experimentation platform in eCommerce compa-
+nies is not tied to just search. It supports A/B testing for all teams,
+such as checkout and advertisements. Terefore, the interleaving
+ranked list may not be supported as it is pertinent only for search
+ranking.
+A more recent approach to address presentation bias is the unbi-
+ased learning-to-rank approach. In this click propensities are esti-
+mated and then the inverse propensities are used as weights in the
+loss function. Click propensities are estimated by presenting the
+same items at diﬀerent ranks to account for click biases without
+explicitly estimating the query-document relevance. Click propen-
+sity estimation can either be done randomly or in a more principled
+manner. Radlinski et al. [20] presented the FairPairs algorithm that
+randomly ﬂips pairs of results in the ranking presented to the user.
+Tey called it randomization with minimal invasion. Carterete
+et al. [5] also presented a minimally invasive algorithm for oﬄine
+evaluation. Joachims et al. [19] proposed randomized intervention
+to estimate the propensity model. Radlinski et al. [21], on the other
+hand, proposed alteration in ranking in a more informed manner
+using Multi-Armed Bandits. Te main drawback of randomization
+for propensity estimation is that it can cause bad user experience,
+book keeping overhead, and a potential loss in revenue. Wang et
+al. [23] proposed a method to estimate propensities without ran-
+domization using the EM algorithm. In most of the existing meth-
+ods, propensity estimation is done ﬁrst. Once the propensities are
+learned, an unbiased ranker is trained using the learned propensi-
+ties. Recently Ai et al. [2] proposed a dual learning algorithm that
+learns an unbiased ranker and the propensities together.
+3
+PROPENSITY ESTIMATION METHOD
+Te method proposed by Joachims et. al. [19] for estimating click
+propensities is running an experimental intervention in the live
+search engine, where the documents at two selected ranks are swapped.
+By comparing the click through rates at these ranks before and af-
+ter swapping one can easily estimate the ratios of propensities at
+these ranks (one only needs the ratio of propensities for remov-
+ing the position bias [19]). Here we propose a novel methodology
+for estimating click propensities without any intervention. For
+some search engines, especially in eCommerce, the same query-
+document pair may naturally appear more than once at diﬀerent
+ranks. Using the click data on such documents we can accurately
+estimate click propensities. It is not required that the same query-
+document pair should appear at diﬀerent ranks a large number of
+times.
+We model clicks by the following simple model (also used in
+[19]) - Te probability of a click on a given document is the product
+of the probability of observing the document and the probability of
+clicking on the document for the given query assuming that it has
+been observed. We assume that the probability of observing a doc-
+ument depends only on its rank and the probability of clicking on
+the document for a given query if it is observed depends only on
+the query and the document. Mathematically:
+p(c = 1|q,y) = p(o = 1|q,y)p(c = 1|q,y,o = 1)
+= p(o = 1|rank(y))p(c = 1|q,y,o = 1)
+= prank(y)p(c = 1|q,y,o = 1)
+(1)
+where q denotes a query, y denotes a document, c denotes a click (0
+or 1), o denotes observation (0 or 1), and pi denotes the propensity
+at rank i.
+Let us assume that our data D consists of N query-document
+pairsxj for j ∈[1, N ]. For a query-document pair xj we will denote
+the probability of clicking on the document afer observing it by zj.
+For each query-document pair xj we have a set of ranks rjk where
+the document has appeared for the query, and clickscjk denoting if
+the document was clicked or not (1 or 0) when it appeared at rank
+rjk, for k ∈[1,mj]. Here we assume that the query-document pair
+xj has appearedmj separate times. For now we do not assume that
+mj must be greater than 1 - it can be any positive integer.
+Te probability of a click for query-document pair xj where the
+document appeared at rank rjk is, according to (1) p(c = 1) =
+prjkzj. It follows that p(c = 0) = 1 −prjkzj. We can now introduce
+
+================================================================================
+PAGE 4
+================================================================================
+
+SPIRE’19, October 7-9, 2019, Segovia, Spain
+Grigor Aslanyan and Utkarsh Porwal
+the following likelihood function:
+L(pi,zj |D) =
+N
+Ö
+j=1
+mj
+Ö
+k=1
+h
+cjkprjkzj + (1 −cjk )(1 −prjkzj)
+i
+.
+(2)
+Here the parameters are the propensities pi and the “relevances”
+zj (relevance here means probability of clicking for a given query-
+document pair assuming that the document has been observed).
+Teoretically, the parameters can be estimated by maximizing the
+likelihood function above. However, this can be challenging due
+to the large number of parameters zj. In fact, we are not even in-
+terested in estimating the zj - we only need to estimate the propen-
+sities pi, and the zj are nuisance parameters.
+Te likelihood function above can be simpliﬁed under mild and
+generally applicable assumptions. Firstly, only query-document
+pairs that appeared at multiple diﬀerent ranks and got at least one
+click are of interest. Tis is because we need to compare click ac-
+tivities for the same query-document pair at diﬀerent ranks to be
+able to gain some useful information about propensities with the
+same “relevance”. Secondly, we make the assumption that overall
+click probabilities are not large (i.e. not close to 1). We discuss
+this assumption in detail in B. As we will see in Section 4 this is
+a reasonable assumption for eBay search. Tis assumption is gen-
+erally valid for lower ranks (below the top few), and in Appendix
+B we discuss how to make small modiﬁcations to the data in case
+the assumption is violated for topmost ranks. We also discuss al-
+ternative approaches for estimating the click propensities for cases
+when the our assumption might not work very well (our methodol-
+ogy of simulations in Appendix D can be used to verify the validity
+of the assumption).
+Te likelihood can then be simpliﬁed to take the following form:
+log L(pi |D) =
+N
+Õ
+j=1
+ 
+log(prjlj ) −log
+mj
+Õ
+k=1
+prjk
+!
+.
+(3)
+Te detailed derivation is presented in Appendix B. Note that
+the simpliﬁed likelihood function (3) only depends on the propen-
+sities, which is one of the most important contribution of this work.
+By maximizing the likelihood function above we can get an esti-
+mate of the propensities. Because the likelihood function depends
+on the propensities only we can estimate the propensities up to
+much lower ranks than previously done in the literature without
+having to rely on a large amount of data.
+4
+CLICK PROPENSITIES FOR EBAY SEARCH
+In this section we apply the methoddeveloped above on eBay search
+data to estimate propensities. For comparison, we also estimate the
+propensities using the EM method [23].
+We collected a small sample (0.2%) of queries for four months of
+eBay search traﬃc. For each query we keep the top 500 items (as
+mentioned before, we use the terms “item” and “document” inter-
+changeably). Tere are multiple sort types on eBay (such as Best
+Match, Price Low to High, Time Ending Soonest) and click propen-
+sities may diﬀer for diﬀerent sort types. In this paper we present
+our results on Best Match sort, and hence we keep only queries for
+that sort type. Furthermore, there are multiple diﬀerent platforms
+for search (such as a web browser or a mobile app) which can have
+diﬀerent propensities. We separate our dataset into two platforms -
+0.00
+0.25
+0.50
+0.75
+1.00
+0
+50
+100
+150
+200
+Rank
+Propensity
+Web Direct
+Web Interpolated
+EM
+0.00
+0.25
+0.50
+0.75
+1.00
+0
+50
+100
+150
+200
+Rank
+Propensity
+Web Direct
+Mobile Direct
+Mobile Interpolated
+Mobile EM
+Figure 1: Click propensity estimatedfor eBay search for web
+data (top) and mobile data (bottom). Te solid blue line is
+the direct estimation of propensities for each rank, the red
+dashed line is the estimation using interpolation, and the
+black dotted curve is the estimation using the EM method.
+For comparison, on the right side we also plot the propensi-
+ties for web data using interpolation in solid green, which is
+the same as the red dashed line from the top plot.
+web and mobile, and estimate click propensities for each platform
+separately. For web queries we estimate the propensities for list
+view with 50 items per page (the most common option).
+Next, we identify same query-document pairs and ﬁnd cases
+where the document appeared at multiple diﬀerent ranks. We ap-
+ply certain ﬁlters to ensure that the “relevance” of the document
+has not changed for the query between multiple appearances, and
+diﬀerent click probabilities are only due to diﬀerent ranks. Namely,
+we check that the price of the item has not changed and exclude
+auction items (since their relevance depends strongly on the cur-
+rent bid and the amount of time lef). We also keep the same query-
+document pairs from the same day only to make sure that season-
+ality eﬀects do not aﬀect the popularity of the item. For the query
+side we identify two queries to be the same if they have the same
+keywords, as well as the same category and aspect (such as color,
+size) constraints. We then keep only those query-document pairs
+that appeared at two diﬀerent ranks and got one click in one rank
+and no click in the other.2 We have also veriﬁed our assumption
+2Note that keeping only query-document pairs that appeared at two ranks exactly
+is in no way a requirement of our method. Te method is general and can be used
+for query-document pairs that appeared more than twice. Tis is just intended to
+simplify our analysis without a signiﬁcant loss in data, since it is rare for the same
+query-document pair to appear at more than two ranks.
+
+================================================================================
+PAGE 5
+================================================================================
+
+Position Bias Estimation for Unbiased Learning-to-Rank in eCommerce Search
+SPIRE’19, October 7-9, 2019, Segovia, Spain
+of not very large click probabilities for our dataset. Note that the
+validity of the assumption is also veriﬁed through simulations in
+Appendix D where the simulated data has similar click through
+rates to the actual eBay data.
+We ﬁrst estimate propensities for web queries. Our dataset con-
+sists of about 40,000 query-item pairs, each of which appeared at
+two diﬀerent ranks and received a click at one of the ranks. We
+use two methods for estimating propensities - direct and interpo-
+lation. In the direct method we treat the propensity at each rank as
+a separate parameter. We therefore get 500 diﬀerent parameters to
+estimate. In the interpolation method we ﬁx a few diﬀerent ranks
+and use the propensities at those ranks as our parameters to esti-
+mate. Te propensities for all the other ranks are computed as a
+linear interpolation in the log-log space, i.e. we approximate the
+log of the propensity as a linear function of the log of the rank. Tis
+results in the propensity being a power law of the rank. For the in-
+terpolation method our ﬁxed ranks are 1, 2, 4, 8, 20, 50, 100, 200,
+300, and 500. We choose a denser grid for higher ranks since there
+is more data and less noise for higher ranks, and the propensities
+can be estimated more accurately.
+Our resulting propensity for web search is shown in Fig. 1 (top).
+Te solid blue line shows the propensities estimated through the
+direct method, and the red dashed curve shows the propensities es-
+timated through interpolation. Even though we estimate propen-
+sities up to rank 500, we plot them only up to rank 200 so that
+the higher ranks can be seen more clearly. Te red dashed curve
+passes smoothly through the blue solid curve, which is reassuring.
+Note that the red dashed curve is not a ﬁt to the blue one. Te two
+are estimated directly from the data. For the blue curve the param-
+eters are all of the propensities at each rank, whereas for the red
+dashed curve we only parametrize the propensities at select ranks
+and interpolate in between. We then maximize the likelihood for
+each case to estimate the parameters. Te fact that the red dashed
+line appears to be a smooth ﬁt to the solid blue shows that the in-
+terpolation method is useful in obtaining a smooth and less noisy
+propensity curve which is still very close to the direct estimation.
+Te propensities estimated from eBay mobile search data are
+shown in Fig. 1 (botom). As in the top plot (web data), the blue
+solid curve shows direct estimation, and the red dashed curve is es-
+timation using interpolation. For comparison, we plot the propen-
+sities from web using interpolation in solid green. Te blue solid
+curve shows a certain periodicity - the propensities seem to drop
+sharply near rank 25, then go back up at rank 40, drop again around
+rank 65, then back at rank 80, and so on. In fact, this reﬂects the
+way results are loaded in mobile search - 40 at a time. Te blue
+curve seems to indicate that users observe the results at higher
+ranks with the usual decrease in interest, then they tend to scroll
+faster to the botom skipping the results towards the botom, then
+as the new batch is loaded they regain interest. Te red dashed
+curve matches the blue one reasonable well, but it fails to capture
+the periodic dips. Tis is due to our choice of knots for the linear
+spline. One can use the blue curve to choose new locations of the
+knots to be able to get a beter interpolation for the propensities.
+Te green solid curve matches fairly well with the blue one except
+for the dips. Tis means that the propensities for web and mobile
+are very similar, except for the periodic dips for mobile. Te web
+results are shown 50 items per page, but we have not found any
+periodic dips for web search. Perhaps this indicates that for web
+search users do not tend to scroll quickly towards the end of the
+page and then regain interest as a new page is loaded. Te smooth
+decline in propensities indicates that for web search users steadily
+lose interest as they scroll down, but the number of items per page
+does not aﬀect their behavior.
+We have also estimated propensities using the regression-based
+EM method by Wang. et. al. [23]. Te results are ploted with black
+doted lines in Figure 1. Te two methods are very diﬀerent and
+use diﬀerent kinds of data so it is hard to have a fair comparison.
+However, we have used datasets of similar sizes with similar num-
+bers of queries to make the comparison as fair as possible. For the
+regression method we have used gradient boosted decision trees
+[11] using our top 25 ranking features. Te estimates obtained
+with the EM method are in general higher than the estimates using
+our method. We have obtained similar periodicity paterns for mo-
+bile data from both methods which is reassuring. We do not have
+the ground truth for comparison since we have not performed any
+randomization experiments. However, our simulations in the next
+Section show that our method’s predictions are close to the ground
+truth. We have also used these estimates in Section 5 to train un-
+biased learning-to-rank models and have obtained beter oﬄine
+metrics using our estimates compared to the EM-based estimates.
+5
+UNBIASED LEARNING-TO-RANK MODELS
+In this section we study the improvement in ranking models by
+using the estimated click propensities for eBay search data. Pre-
+vious studies have consistently shown that unbiased learning-to-
+rank models signiﬁcantly improve ranking metrics compared to
+their biased counterparts. Speciﬁcally, Joachims et. al. [19] have
+shown that an unbiased learning-to-rank model signiﬁcantly im-
+proves the average rank of relevant results for simulated data. Fur-
+thermore, they have performed an online interleaving experiment
+on a live search engine for scientiﬁc articles, which resulted in a
+signiﬁcant improvement for the unbiased model. Wang et. al. [23]
+have shown an improvement in MRR (Mean Reciprocal Rank) for
+the unbiased learning-to-rank models for personal search.
+We train ranking models to check if unbiased ranking models
+show improvements over their biased counterparts and to compare
+our method of propensity estimation to the EM method. For our
+training data we collect a sample of about 40,000 queries which
+have received at least one click. Te sample is collected from four
+days of search logs. We train listwise ranking models using the
+LambdaMART algorithm [3]. We use the DCG metric (5) as our
+loss function. We deﬁne relij to be 1 if document j was clicked,
+and 0 otherwise. We train three models - one without position
+bias correction (baseline biased), one with position bias correction
+using propensity estimates from the EM method (baseline EM), and
+ﬁnally a model with position bias correction using propensity es-
+timates from our method (proposed method). All models use (5)
+as a loss function, with baseline biased using no position bias cor-
+rection and the other models using inverse-propensity weighted
+relevances as in (6). We use the propensities estimated for eBay
+web search as shown in Fig. 1 (top) - red dashed curve for proposed
+method and black doted curve for baseline EM. Our training and
+test data are also from web search (i.e. browser) only. We use 25
+
+================================================================================
+PAGE 6
+================================================================================
+
+SPIRE’19, October 7-9, 2019, Segovia, Spain
+Grigor Aslanyan and Utkarsh Porwal
+Table 1: AUC improvement of the proposed method com-
+pared to two baselines - baseline biased and baseline EM [23].
+Te validation set contains documents from a ﬁxed rank,
+shown in the ﬁrst column. Te next two columns show the
+improvements in AUC. Error bars are obtained using 1,000
+bootstrap samples of the test data - we show the mean and
+standard deviation of the improvement over the bootstrap
+samples.
+Rank
+Imp. over baseline biased
+Imp. over baseline EM
+1
+3.4 ± 1.0%
+1.0 ± 0.4%
+2
+2.4 ± 1.1%
+0.6 ± 0.4%
+4
+4.2 ± 1.2%
+0.7 ± 0.4%
+8
+3.3 ± 1.3%
+1.2 ± 0.5%
+16
+6.8 ± 1.7%
+1.1 ± 0.6%
+32
+0.8 ± 1.8%
+0.8 ± 0.7%
+features for all models, selected from our top ranking features. We
+use the same hyperparameters for all the models: the number of
+trees is 100 and the shrinkage is 0.1 (we have ﬁxed the number of
+trees and tuned the shrinkage for the baseline model, which is then
+applied to all models).3
+Our test data contains a sample of about 10,000 queries from
+four days of eBay search logs. Since the test data also has the same
+position bias as the training data we cannot rely on standard rank-
+ing metrics such as DCG, NDCG (Normalized Discounted Cumula-
+tive Gain), or MRR (Mean Reciprocal Rank). Another option would
+be to use inverse-propensity-weighted versions of these metrics to
+remove the presentation bias. However, the true propensities are
+unknown to us and we obviously cannot use estimated propensi-
+ties for evaluation since part of the evaluation is checking if our
+estimate of propensities is a good one. For that reason we choose
+a diﬀerent approach for evaluation. Namely, we ﬁx the rank of
+items in the test data, i.e. we select items from diﬀerent queries
+that appeared at a given ﬁxed rank. By selecting the items from a
+ﬁxed rank in the evaluation set we eﬀectively eliminate position
+bias since all of the items will be aﬀected by position bias the same
+way (the observation probability is the same for all the items since
+the rank is the same). Ten we compare the two ranking models
+as classiﬁers for those items, which means that we evaluate how
+well the models can distinguish items that were clicked from ones
+that were not. We use AUC (Area Under the Receiver Operating
+Characteristic Curve) as our evaluation metric.
+Te results are presented in Table 1, where we show results for
+ﬁxed ranks 1, 2, 4, 8, 16, and 32. To estimate statistical signiﬁcance
+of the improvements we have performed 1,000 bootstrap samples
+of the test data and computed the improvements on these sam-
+ples. In Table 1 we show the mean and standard deviation on the
+bootstrap samples (the distribution of the results on the bootstrap
+samples is close to Gaussian, as expected, so the mean and stan-
+dard deviation are enough to describe the full distribution). As
+we can see, for all ranks the proposed method outperforms both
+baselines. Both unbiased models signiﬁcantly outperform baseline
+biased. However, our proposed method outperforms baseline EM as
+well. Te improvements are statistically signiﬁcant for all ranks,
+3Note that these ranking models are signiﬁcantly diﬀerent from the eBay production
+ranker, the details of which are proprietary.
+except for rank 32, where the improvements are not as large. For
+ranks below 32 the improvements become minor.
+6
+SUMMARY AND FUTURE WORK
+In this work we have introduced a new method for estimating click
+propensities for eCommerce search without randomizing the re-
+sults during live search. Our method uses query-document pairs
+that appear more than once and at diﬀerent ranks. Although we
+have used eCommerce search as our main example, the method is
+general and can be applied to any search engine for which ranking
+naturally changes over time. Te clear advantage of our method
+over result randomization is that it does not aﬀect live search re-
+sults, which can have a negative impact on the engine as has been
+shown in the literature [23]. We have compared our method to the
+EM (Expectation Maximization) based method proposed in [23]
+and have shown that our proposed method outperforms the EM
+based method for eBay data. Tere is another approach proposed
+in parallel to our work [1] for direct estimation of propensities.
+However, our method has a few clear advantages, such as not re-
+lying on multiple rankers in the system and not requiring a large
+amount of data for each pair of ranks. Tis has allowed us to esti-
+mate propensities up to ranks that are much lower than previously
+computed in the literature. Our proposed approach is robust and
+we believe that it will ﬁnd widespread use for unbiased learning-
+to-rank modeling, especially in the eCommerce domain.
+We have used simulated data to show that our method can give
+accurate estimates of the true propensities. We have applied our
+method to eBay search results to separately estimate propensities
+for web and mobile search. We have also trained ranking models
+and compared the performance of the unbiased model using the
+estimated propensities to two baselines - one without bias correc-
+tion and one that corrects position bias using estimates from the
+EM method. Using a validation dataset of documents from a ﬁxed
+rank we have shown that our unbiased model outperforms both
+baselines in terms of the AUC metric.
+Te focusof this work is propensity estimation from query-document
+pairs that appear at multiple diﬀerent ranks. Importantly, we have
+addressed the case when the same query-document pair appears
+only a few number of times at diﬀerent ranks (can be as few as
+twice). Tis method can be generalized to use query-document
+pairs that appeared at a single rank only by incorporating appro-
+priate priors and using Gibbs sampling to estimate the posterior
+distribution for propensities. We plan to study this approach in a
+future work. We are also planning to estimate and compare propen-
+sities for diﬀerent classes of queries (such as queries for electronics
+versus fashion categories) and user demographics, as well as diﬀer-
+ent sort types, such as sort by price.
+A
+UNBIASED LEARNING-TO-RANK
+In this Appendix we give a summary of the unbiased learning to
+rank methodology from [19]. Note that our notation diﬀers from
+that of [19].
+First, let us assume that we have unbiased data. Te data con-
+sists of a sample Q of i.i.d. (independent and identically distributed)
+queries. Each query qi ∈Q comes with a set of documents Yi with
+their known relevances. We denote the documents in Yi by yij
+
+================================================================================
+PAGE 7
+================================================================================
+
+Position Bias Estimation for Unbiased Learning-to-Rank in eCommerce Search
+SPIRE’19, October 7-9, 2019, Segovia, Spain
+and their corresponding relevances by rij. We would like to train
+a LTR model which is a function F(q,y) that computes a score for
+a given query q and document y. Tese scores can then be used
+to rank the documents (higher scored documents will be ranked
+higher). Te model is trained to minimize a loss function for the
+training data. Te loss function will have smaller values for rank-
+ing functions which give higher ranks to relevant documents and
+lower ranks to irrelevant documents in the training data. Tere are
+multiple approaches to choosing a model F and a loss function.
+Tere are three main classes of LTR models - pointwise, pair-
+wise, and listwise [4, 14]. Pointwise LTR models use document
+level loss functions, regardless of the query. Pairwise models, on
+the other hand, use pairs of documents with desired orders (e.g.
+pairs containing one relevant and one irrelevant document). Te
+model tries to produce ranking scores that minimize the number
+of out-of-order pairs. Finally, listwise models take the whole query
+into account and will optimize for the ordering of the whole list.
+We assume that the loss function takes the form:
+∆(F) =
+Õ
+yij
+δ(yij |F)
+(4)
+where the sum is taken over all documents yij in the training set,
+and δ denotes a document level loss function. A simple example
+of a quadratic loss function would be δquad(yij |F) = (rij −F(yij))2,
+whererij is the relevance of documentyij. Another popular choice
+is the cross-entropy loss function if the relevances are binary (0 or
+1): δCE(yij |F) = −rij log F(yij) −(1 −rij) log(1 −F(yij)).
+Note that the form (4) does not restrict the loss function to be
+pointwise - it can also be pairwise or listwise. In fact, it has been
+shown in the literature that the unbiased learning-to-rank frame-
+work works beter for pairwise/listwise modelsthan pointwise ones
+[19, 23]. We will discuss the reasons behind this later in this Ap-
+pendix. A popular example of a listwise loss function (and one we
+will use later for our models) is the DCG (Discounted Cumulative
+Gain):
+DCG =
+Õ
+i,j
+relij
+log2(j + 1)
+(5)
+where i is the index of the query, j is the rank of a given document
+and relij is its relevance, and the sum is taken over all queries and
+all documents for each query.
+If we had data for a fair sample of queries and a fair sample of
+documents for these queries then minimizing the loss function (4)
+above would result in an unbiased model (this is known in the lit-
+erature as Empirical Risk Minimization [22]). However, the data is
+ofen biased. For example, if we use click logs to determine rele-
+vances then we will only have data for documents that the users
+have actually seen. Using only that data for training will introduce
+a bias since some documents are more likely to be seen by a user
+than others. For example, documents that were ranked highly for
+a given query are more likely to be seen and receive clicks than
+documents ranked at lower positions (position bias). If we only
+use the data for documents for which the relevances have been
+revealed to us (e.g. the user has seen the document and decided
+to click or not click) we will end up with a biased model. On the
+other hand, we have no way of including the data for which the
+relevances have not been revealed. Te Unbiased learning-to-rank
+methodology [19] introduces a modiﬁcation to the loss function (4)
+such that it becomes an unbiased estimator for the true loss even
+if the data is biased. Te requirement is that we should know the
+probabilities of observing the relevances for all of the documents
+in the data (in the context of this paper observing the relevance
+means that the user has examined the document and decided to
+click on it or not). In other words, for each document yij in the
+training data we know the probability p(yij) of the relevance of
+that document being observed. Tis probability is commonly re-
+ferred to as the propensity. If the propensities are known then an
+unbiased estimator of the loss function (4) is
+ˆ∆(F) =
+Õ
+yij
+o(yij)δ(yij |F)
+p(yij)
+=
+Õ
+yij:o(yij)=1
+δ(yij |F)
+p(yij) .
+(6)
+Here o(yij) denotes if the document yij has been observed (1 if it
+has been observed, 0 otherwise). Te document being observed
+is equivalent to the relevance being revealed to us. Te equation
+above only includes data that has been observed, so it can be used
+in practice. To show that (6) is an unbiased estimator of (4) we
+compute the expected value of (6):
+Eo(yij)[ˆ∆(F)] =
+Õ
+yij
+Eo(yij)
+o(yij)δ(yij |F)
+p(yij)
+
+=
+Õ
+yij
+p(yij)δ(yij |F)
+p(yij)
+=
+Õ
+yij
+δ(yij |F) = ∆(F) .
+(7)
+Te unbiased loss function (6) can be used if we know all of the
+observed documents, as well as their propensities. However, in
+practice it might be hard to know all of the observed documents.
+We know for sure that clicked documents have been observed, but
+we may not have information about documents that have not been
+clicked. For this reason it is more desirable to have a loss function
+that includes only “relevant” documents, such as clicked ones. Tis
+is why pairwise/listwise models work beter than pointwise ones
+for unbiased learning-to-rank [19, 23]. For example, the DCG loss
+function (5) only includes relevant documents, assuming relij = 0
+for irrelevant ones.
+B
+LIKELIHOOD FUNCTION SIMPLIFICATION
+Tere are multiple approaches that one can take to estimate the
+propensities depending on the data itself. Let us ﬁrst consider the
+query-document pairs that appeared only at one rank. Te param-
+eters pi and zj appear only as a product of each other in the likeli-
+hood function (2). Tese query-document pairs could be helpful in
+estimating the product of the propensity at the rank that they ap-
+peared at and the relevance zj but not each one individually. With
+zj unknown, this would not help to estimate the propensity. We
+should mention that in the presence of a reliable prior forzj and/or
+pi the likelihood function above can be used even for those query-
+document pairs that appeared only at one rank. In this case it
+would be more useful to take a Bayesian approach and estimate
+the posterior distribution for the propensities, for example using
+Gibbs sampling [6].
+From now on we will assume that the query-document pairs ap-
+pear at least at two diﬀerent ranks. Another extreme is the case
+when each query-document pair appears a large number of times
+at diﬀerent ranks. Tis will mean that we will get a large number
+
+================================================================================
+PAGE 8
+================================================================================
+
+SPIRE’19, October 7-9, 2019, Segovia, Spain
+Grigor Aslanyan and Utkarsh Porwal
+of query-document pairs at each rank. Tis case is explored below
+in Appendix C where we develop a simple and eﬀective method to
+estimate propensity ratio without the need to maximize the likeli-
+hood.
+Let us now consider the case when the data consists of a large
+number of query-document pairs that appeared a few times (can be
+as few as twice) at diﬀerent ranks, but the query-document pairs
+do not appear a large enough number of times to be able to use the
+method of Appendix C. In this case we will actually need to max-
+imize the likelihood above and somehow eliminate the nuisance
+parameters zj to get estimates for the pi. We will focus the rest of
+this work on this case. Also, the data we have collected from eBay
+search logs falls in this category, as discussed in Section 4.
+If a query-document pair appeared only a few times there is
+a good chance that it did not receive any clicks. Tese query-
+document pairs will not help in estimating the propensities by
+likelihood maximization because of the unknown parameter zj.
+Speciﬁcally, for such query-document pairs we will have the terms
+Îmj
+k=1(1 −prjkzj). If we use the maximum likelihood approach for
+estimating the parameters then the maximum will be reached by
+zj = 0 for which the terms above will be 1. So the query-document
+pairs without any clicks will not change the maximum likelihood
+estimate of the propensities. For that reason we will only keep
+query-document pairs that received at least one click. However,
+we cannot simply drop the terms from the likelihood function for
+query-document pairs that did not receive any clicks. Doing so
+would bias the data towards query-document pairs with a higher
+likelihood of click. Instead, we will replace the likelihood function
+above by a conditional probability. Speciﬁcally, the likelihood func-
+tion (2) computes the probability of the click data {cjk } obtained
+for that query-document pair. We need to replace that probabil-
+ity by a conditional probability - the probability of the click data
+{cjk } under the condition that there was at least one click received:
+Í
+k cjk > 0. Te likelihood function for the query-document pair
+xj will take the form:
+Lj(pi,zj |Dj) = P
+ 
+Dj |
+Õ
+k
+cjk > 0
+!
+=
+P(Dj ∩Í
+k cjk > 0)
+P(Í
+k cjk > 0)
+=
+P(Dj)
+P(Í
+k cjk > 0)
+=
+Îmj
+k=1
+h
+cjkprjkzj + (1 −cjk)(1 −prjkzj)
+i
+1 −Îmj
+k=1(1 −prjkzj)
+.
+(8)
+Here Lj denotes the likelihood function for the query-document
+pair xj, Dj = {cjk } denotes the click data for query-document pair
+j, and P denotes probability. Í
+k cjk > 0 simply means that there
+was at least one click. In the ﬁrst line above we have replaced
+the probability of data Dj by a conditional probability. Te second
+line uses the formula for conditional probability. Te probability
+of Dj and at least one click just equals to probability of Dj since we
+are only keeping query-document pairs that received at least one
+click. Tis is how the second equality of the second line is derived.
+Finally, in the last line we have explicitly writen out P(Dj) in the
+numerator as in (2) and the probability of at least one click in the
+denominator (the probability of no click is Îmj
+k=1(1−prjkzj) so the
+probability of at least one click is 1 minus that).
+Te full likelihoodis then the productof Lj for all query-document
+pairs:
+L(pi,zj |D) =
+N
+Ö
+j=1
+Í
+k cjk >0
+Îmj
+k=1
+h
+cjkprjkzj + (1 −cjk)(1 −prjkzj)
+i
+1 −Îmj
+k=1(1 −prjkzj)
+.
+(9)
+From now on we will assume by default that our dataset con-
+tains only query-document pairs that received at least one click
+and will omit the subscript Í
+k cjk > 0.
+Our last step will be to simplify the likelihood function (9). Typ-
+ically the click probabilities pizj are not very large (i.e. not close
+to 1). Tis is the probability that the query-document pair j will
+get a click when displayed at rank i. To simplify the likelihood for
+each query-document pair we will only keep terms linear in pizj
+and drop higher order terms like pi1zj1pi2zj2. We have veriﬁed this
+simplifying assumption for our data in Section 4. In general, we ex-
+pect this assumption to be valid for most search engines. It is cer-
+tainly a valid assumption for lower ranks since click through rates
+are typically much smaller for lower ranks. Since we are dropping
+product terms the largest ones would be between ranks 1 and 2. For
+most search engines the click through rates at rank 2 are around
+10% or below, which we believe is small enough to be able to safely
+ignore the product terms mentioned above (they would be at least
+10 times smaller than linear terms). We empirically show using
+simulations in Appendix D that this assumption works very well
+for data similar to eBay data. If for other search engines the click
+through rates are much larger for topmost ranks we suggest keep-
+ing only those query-document pairs that appeared at least once at
+a lower enough rank. Also, using the methodology of simulations
+from Appendix D one can verify how well this assumption works
+for their particular data.
+Under the simplifying assumption we get for the denominator
+in (9):
+1 −
+mj
+Ö
+k=1
+(1 −prjkzj) ≃1 −
+ 
+1 −
+mj
+Õ
+k=1
+prjkzj
+!
+= zj
+mj
+Õ
+k=1
+prjk .
+(10)
+Let us now simplify the numerator of (9). Firstly, since the click
+probabilities are not large and each query-document pair appears
+only a few times we can assume there is only one click per query-
+document pair4. We can assume cjlj = 1 and cjk = 0 for k , lj.
+Te numerator then simpliﬁes to
+mj
+Ö
+k=1
+h
+cjkprjkzj + (1 −cjk )(1 −prjkzj)
+i
+= prjlj zj
+mj
+Ö
+k=1
+k,lj
+(1 −prjkzj)
+≃prjlj zj .
+(11)
+4Tis is true for our data as discussed in Section 4. For the cases when most query-
+document pairs receive multiple clicks we suggest using a diﬀerent method, such as
+computing the ratios of propensities by computing the ratios of numbers of clicks as
+discussed in Appendix C.
+
+================================================================================
+PAGE 9
+================================================================================
+
+Position Bias Estimation for Unbiased Learning-to-Rank in eCommerce Search
+SPIRE’19, October 7-9, 2019, Segovia, Spain
+Using (10) and (11) the likelihood function (9) simpliﬁes to
+L(pi,zj |D) =
+N
+Ö
+j=1
+prjlj zj
+zj
+Ímj
+k=1 prjk
+=
+N
+Ö
+j=1
+prjlj
+Ímj
+k=1 prjk
+.
+(12)
+In the last step zj cancels out from the numerator and the de-
+nominator. Our assumption of small click probabilities, together
+with keeping only query-document pairs that received at least one
+click allowed us to simplify the likelihood function to be only a
+function of propensities. Now we can simply maximize the likeli-
+hood (12) to estimate the propensities.
+Eq. (12) makes it clear why we need to include the requirement
+that each query-document pair should appear more than once at
+diﬀerent ranks. If we have a query-document pair that appeared
+only once (or multiple times but always at the same rank) then the
+numerator and the denominator would cancel each other out in
+(12). For that reason we will keep only query-document pairs that
+appeared at two diﬀerent ranks at least.
+It is numerically beter to maximize the log-likelihood, which
+takes the form:
+log L(pi |D) =
+N
+Õ
+j=1
+ 
+log(prjlj ) −log
+mj
+Õ
+k=1
+prjk
+!
+.
+(13)
+C
+PROPENSITY RATIO ESTIMATION
+Here we consider the case when for two ﬁxed ranks i and j a large
+number of query-document pairs appear at both of these ranks.
+As mentioned in Section 3 one can simply compute the number of
+clicks from those query-document pairs for each rank and take the
+ratio of those numbers to estimate the ratio pi/pj. We prove that
+statement below.
+Let us assume that query-document pairs {xk,k = 1, . . . , K}
+appeared for both ranks i and j. We will ﬁrst assume that these
+query-document pairs appeared exactly once for each rank. We
+will later relax that assumption. Te probability of a click at rank
+i for query-document pair xk is pizk where zk is the “relevance”
+for query-document pair xk (i.e. the probability of a click under
+the assumption that it was observed). So the expected number of
+clicks Ni for rank i for all query-document pairs will be:
+E[Ni] =
+K
+Õ
+k=1
+pizk = pi
+K
+Õ
+k=1
+zk .
+Taking the ratio of the above for i and j5:
+E[Ni]
+E[Nj] =
+pi
+ÍK
+k=1 zk
+pj
+ÍK
+k=1 zk
+= pi
+pj
+.
+Replacing the expected values of Ni and Nj above by their actual
+observed values we can get an estimator for pi/pj.
+So far we have assumed that each query-document pair appears
+exactly once at each rank. Te above proof can be easily extended
+to the case when the same query-document pair appears multiple
+times at each rank. In this case instead of counting clicks directly
+5Note that here we are taking the ratio of expected values rather than the expected
+value of the ratio. While in general they are not the same, to the ﬁrst order approxima-
+tion they are the same. We have empirically veriﬁed through simulations that taking
+the ratio of the observed values Ni/Nj asymptotically approaches the ratio pi/pj as
+the total number of query-document pairs is increased.
+0.25
+0.50
+0.75
+1.00
+0
+50
+100
+150
+200
+Rank
+Propensity
+Estimation Direct
+Estimation Interpolated
+Truth
+Figure 2: Propensity estimated from simulated data. Te
+green solid curve shows the “true” propensity (14). Te blue
+solid curve is the estimated propensity using the direct es-
+timation method. Te red dashed curve is the estimation
+using interpolation.
+we will count clicks per impressions, i.e. for each query-document
+pair we will count the total number of clicks and divide by the
+total number of impressions. Te expected value for clicks per im-
+pressions is still the click probability pizk. Ten we will take the
+sum for clicks per impressions for each rank and take the ratio.
+Te derivation will remain exactly the same. Te only diﬀerence is
+that Ni and Nj will now denote the sum of clicks per impressions
+instead of the total number of clicks.
+D
+RESULTS ON SIMULATIONS
+In this Appendix we use simulated data to verify that the method
+of estimating propensities developed in Section 3 works well. For
+our simulations we choose the following propensity function as
+truth:
+psim
+i
+= min
+ 1
+logi , 1
+
+(14)
+which assigns propensity of 1 for ranks 1 and 2, and then decreases
+as the inverse of the log of the rank.
+Other than choosing our own version of propensities we simu-
+late the data to be as similar to the eBay dataset as possible. We
+generate a large number of query-document pairs and randomly
+choose a mean rank rankmean for each query-document pair uni-
+formly between 1 and 500. We randomly generate a click proba-
+bility z for that query-document pair depending on the mean rank
+rankmean. We choose the distribution from which the click prob-
+abilities are drawn such that the click through rates at each rank
+match closely with the click through rates for real data, taking into
+account the “true” propensities (14). We then generate two dif-
+ferent ranks drawn from N(rankmean, (rankmean/5)2). For each
+rank i we compute the probability of a click aszpsim
+i
+. Ten we keep
+only those query-document pairs which appeared at two diﬀerent
+ranks and got at least one click, in agreement with ourmethod used
+for real eBay data. Finally, we keep about 40,000 query-document
+pairs so that the simulated data is similar to the eBay web search
+data in size. Tis becomes the simulated data.
+Te estimated propensities on the simulated dataset are shown
+in Fig. 2. Te green solid curve shows the true propensity (14),
+
+================================================================================
+PAGE 10
+================================================================================
+
+SPIRE’19, October 7-9, 2019, Segovia, Spain
+Grigor Aslanyan and Utkarsh Porwal
+the blue solid curve shows the estimated propensity using the di-
+rect estimation method, and the red dashed curve is the estimated
+propensity using interpolation. As we can see, the estimations
+closely match with the truth. Furthermore, we can see that the
+interpolation method gives a beter result by reducing the noise
+in the estimate. Tese results show that the propensity estimation
+method developed in this paper works well.
+REFERENCES
+[1] Aman Agarwal, Ivan Zaitsev, Xuanhui Wang, Cheng Li, Marc Najork, and
+Torsten Joachims. 2019. Estimating Position Bias without Intrusive Interven-
+tions. In Proceedings of the Twelfh ACM International Conference on Web Search
+and Data Mining. ACM, 474–482.
+[2] Qingyao Ai, Keping Bi, Cheng Luo, Jiafeng Guo, and W Bruce Crof. 2018. Un-
+biased Learning to Rank with Unbiased Propensity Estimation. arXiv preprint
+arXiv:1804.05938 (2018).
+[3] Chris J.C. Burges. 2010. From RankNet to LambdaRank to LambdaMART: An
+Overview. Technical Report.
+[4] Zhe Cao, Tao Qin, Tie-Yan Liu, Ming-Feng Tsai, and Hang Li. 2007. Learning to
+Rank: From Pairwise Approach to Listwise Approach. In Proceedings of the 24th
+International Conference on Machine Learning (ICML ’07). ACM, New York, NY,
+USA, 129–136. htps://doi.org/10.1145/1273496.1273513
+[5] Ben Carterete and Praveen Chandar. 2018.
+Oﬄine Comparative Evalu-
+ation with Incremental, Minimally-Invasive Online Feedback. In Te 41st
+International ACM SIGIR Conference on Research &#38;
+Development in
+Information Retrieval (SIGIR ’18). ACM, New York, NY, USA, 705–714.
+htps://doi.org/10.1145/3209978.3210050
+[6] George
+Casella
+and
+Edward
+I.
+George.
+1992.
+Explaining
+the
+Gibbs
+Sampler.
+Te
+American
+Statistician
+46,
+3
+(1992),
+167–174.
+htp://www.jstor.org/stable/2685208
+[7] Olivier Chapelle and Ya Zhang. 2009. A dynamic bayesian network click model
+for web search ranking. In Proceedings of the 18th international conference on
+World wide web. ACM, 1–10.
+[8] Aleksandr Chuklin, Ilya Markov, and Maarten de Rijke. 2015. Click models for
+web search. Synthesis Lectures on Information Concepts, Retrieval, and Services
+7, 3 (2015), 1–115.
+[9] Nick Craswell, Onno Zoeter, Michael Taylor, and Bill Ramsey. 2008. An ex-
+perimental comparison of click position-bias models. In Proceedings of the 2008
+international conference on web search and data mining. ACM, 87–94.
+[10] Georges E Dupret and Benjamin Piwowarski. 2008. A user browsing model to
+predict search engine click data from past observations.. In Proceedings of the
+31st annual international ACM SIGIR conference on Research and development in
+information retrieval. ACM, 331–338.
+[11] Jerome H. Friedman. 2001.
+Greedy function approximation:
+A gra-
+dient boosting machine.
+Ann. Statist. 29,
+5 (10 2001),
+1189–1232.
+htps://doi.org/10.1214/aos/1013203451
+[12] Fan Guo, Chao Liu, Anitha Kannan, Tom Minka, Michael Taylor, Yi-Min Wang,
+and Christos Faloutsos. 2009. Click chain model in web search. In Proceedings
+of the 18th international conference on World wide web. ACM, 11–20.
+[13] Fan Guo, Chao Liu, and Yi Min Wang. 2009. Eﬃcient multiple-click models
+in web search. In Proceedings of the second acm international conference on web
+search and data mining. ACM, 124–131.
+[14] Li Hang. 2011. A Short Introduction to Learning to Rank.
+[15] Jing He, Chengxiang Zhai, and Xiaoming Li. 2009. Evaluation of methods for
+relative comparison of retrieval systems based on clickthroughs. In Proceedings
+of the 18th ACM conference on Information and knowledge management. ACM,
+2029–2032.
+[16] Katja Hofmann, Shimon Whiteson, and Maarten De Rijke. 2011. A probabilistic
+method for inferring preferences from clicks. In Proceedings of the 20th ACM
+international conference on Information and knowledge management. ACM, 249–
+258.
+[17] Torsten Joachims. 2003. Evaluating retrieval performance using clickthrough
+data.
+[18] Torsten Joachims, Laura Granka, Bing Pan, Helene Hembrooke, and Geri Gay.
+2005. Accurately Interpreting Clickthrough Data As Implicit Feedback. In Pro-
+ceedings of the 28th Annual International ACM SIGIR Conference on Research and
+Development in Information Retrieval (SIGIR ’05). ACM, New York, NY, USA, 154–
+161. htps://doi.org/10.1145/1076034.1076063
+[19] Torsten Joachims, Adith Swaminathan, and Tobias Schnabel. 2017. Unbiased
+Learning-to-Rank with Biased Feedback. In Proceedings of the Tenth ACM Inter-
+national Conference on Web Search and Data Mining (WSDM ’17). ACM, New
+York, NY, USA, 781–789. htps://doi.org/10.1145/3018661.3018699
+[20] Filip Radlinski and Torsten Joachims. 2006. Minimally invasive randomization
+for collecting unbiased preferences from clickthrough logs.
+[21] Filip Radlinski, Robert Kleinberg, and Torsten Joachims. 2008. Learning diverse
+rankings with multi-armed bandits. In Proceedings of the 25th international con-
+ference on Machine learning. ACM, 784–791.
+[22] Vladimir N. Vapnik. 1998. Statistical Learning Teory. Wiley-Interscience.
+[23] Xuanhui Wang, Nadav Golbandi, Michael Bendersky, Donald Metzler, and Marc
+Najork. 2018. Position Bias Estimation for Unbiased Learning to Rank in Per-
+sonal Search. In Proceedings of the Eleventh ACM International Conference on
+Web Search and Data Mining (WSDM ’18). ACM, New York, NY, USA, 610–618.
+htps://doi.org/10.1145/3159652.3159732

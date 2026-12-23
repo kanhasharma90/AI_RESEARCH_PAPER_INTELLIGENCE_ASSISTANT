@@ -1,0 +1,1979 @@
+PAPER ID: 1805.09496v6
+NUMBER OF PAGES: 13
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+1
+Intelligent Trainer for Model-Based Deep
+Reinforcement Learning
+Yuanlong Li, Member, IEEE, Linsen Dong, Student Member, IEEE, Xin Zhou, Member, IEEE,
+Yonggang Wen, Senior Member, IEEE, and Kyle Guan Member, IEEE
+Abstract—Model-based reinforcement learning (MBRL) has
+been proposed as a promising alternative solution to tackle
+the high sampling cost challenge in the canonical reinforcement
+learning (RL), by leveraging a learned model to generate synthe-
+sized data for policy training purpose. The MBRL framework,
+nevertheless, is inherently limited by the convoluted process of
+jointly learning control policy and conﬁguring hyper-parameters
+(e.g., global/local models, real and synthesized data, etc). The
+training process could be tedious and prohibitively costly. In this
+research, we propose an “reinforcement on reinforcement” (RoR)
+architecture to decompose the convoluted tasks into two layers of
+reinforcement learning. The inner layer is the canonical model-
+based RL training process environment (TPE), which learns the
+control policy for the underlying system and exposes interfaces
+to access states, actions and rewards. The outer layer presents
+an RL agent, called as AI trainer, to learn an optimal hyper-
+parameter conﬁguration for the inner TPE. This decomposition
+approach provides a desirable ﬂexibility to implement different
+trainer designs, called as “train the trainer”. In our research,
+we propose and optimize two alternative trainer designs: 1) a
+uni-head trainer and 2) a multi-head trainer. Our proposed RoR
+framework is evaluated for ﬁve tasks in the OpenAI gym (i.e.,
+Pendulum, Mountain Car, Reacher, Half Cheetah and Swimmer).
+Compared to three other baseline algorithms, our proposed
+Train-the-Trainer algorithm has a competitive performance in
+auto-tuning capability, with upto 56% expected sampling cost
+saving without knowing the best parameter setting in advance.
+The proposed trainer framework can be easily extended to other
+cases in which the hyper-parameter tuning is costly.
+Index Terms—Reinforcement learning, AutoML, Intelligent
+trainer, Ensemble algorithm.
+I. INTRODUCTION
+R
+Einforcement learning (RL) [1], owing to its ﬂexibility
+derived from data-driven nature, has recently regained
+tremendous momentum in research and industry applications.
+RL, in comparison to supervised and unsupervised learning,
+addresses how intelligent agents should take actions in an
+environment, aiming to maximize a chosen cumulative reward
+function. For example, an RL agent controlling a robot arm
+to grab an object will observe the current state of the arm,
+issue an action to the arm and after the action being taken,
+collect the reward, signifying whether the object has been
+grabbed or not, and new state information to train its pol-
+icy. This interaction between the agent and the environment
+Manuscript received... This work was supported in part by EIRP02 Grant
+from Singapore EMA, GDCR01 Grant from Singapore IMDA.
+Yuanlong Li, Xin Zhou, Yonggang Wen and Linsen Dong are with School
+of Computer Science and Engineering, Nanyang Technological University,
+Nanyang Avenue, Singapore 639798. Email: {liyuanl, ygwen}@ntu.edu.sg,
+LINSEN001@e.ntu.edu.sg
+Kyle Guan is with Bell Labs, Nokia. Email: kyle.guan@nokia.com.
+allows for progressively learning the best control policy in
+complex systems. Previously RL has been adopted to solve
+problems like robot arm control, maze solving and game
+playing, reducing the human intervention in system modeling.
+Recently, RL, in combination with the emerging deep learning
+techniques (so called the deep reinforcement learning - DRL)
+[2], has become a popular choice for large complex system
+control. This trend started with the huge success of AlphaGO.
+At the same time, researchers have also made breakthrough
+in complex system control in continuous domains, via DRL
+algorithms, for example, Deep Deterministic Policy Gradients
+(DDPG) [3] and Trust Region Policy Optimization (TRPO)
+[4]. As a result, the transformative nature of RL and DRL
+have been driving its regained popularity in both academia
+and industry.
+However, many practical industry applications face great
+challenges in adopting RL solutions, especially when it is
+costly to acquire data for policy training purpose. On the de-
+mand side, the performance of RL algorithms in general hinges
+upon a huge amount of operational data to train the control
+policy. On the supply side, acquiring a huge amount of training
+data from operational systems might be prohibitively costly,
+in resource usage and/or time consumption. For instance, in a
+robotic control problem [5], the DRL agent can learn to score
+a goal with high probability, only after about three million
+samples observed. As result, training with a real robot to do
+the task in this case may take millions seconds, rendering the
+system unacceptable in most application scenarios.
+To tackle this challenge with training data, researchers have
+previously proposed a model-based reinforcement learning
+(MBRL) [6]. In the MBRL framework, the data collected from
+the real-world systems are used to train a system dynamic
+model, which is in turn used to generate synthesized data
+for policy training. The generated data, together with the
+real world data, are used to train the target controller and
+search for sensible actions to maximize the accumulative
+reward. Generally, producing synthesized data in a cyber
+environment is relatively inexpensive, as such the MBRL has
+the advantage of low data sampling cost. This comparative
+advantage contributes to the fact that the MBRL has been a
+popular approach in robot arm training [7] and online tree
+search based planning [8]–[10].
+In real applications, the adoption of the MBRL framework
+is limited by the manual conﬁguration of some crucial pa-
+rameters. As illustrated in Figure 1, the data acquired from
+the physical environment would be used for two purposes,
+namely:
+arXiv:1805.09496v6  [cs.LG]  5 Jun 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+2
+Target 
+Controller
+Action
+State, Reward
+Modelling
+Real 
+Environment
+Cyber
+Environment
+State, Reward
+Action
+(a)
+Do local or global  
+sampling in 
+real/cyber ? - 
+hyparameter a0, a1
+No
+Yes
+Initialization
+Sampling in 
+Real 
+Environment
+Sampling in 
+Cyber
+Environment
+Update 
+Target 
+Controller
+Update 
+Cyber 
+Model
+Is  no. of 
+total real data samples
+ > N
+Stop
+Mixing potion of 
+the real/cyber data? 
+- hyparameter a2
+(b)
+Fig. 1. Illustration of MBRL algorithm using the model as a data source: (a)
+The data ﬂow of MBRL, where the cyber environment is used to generate
+synthetic training data for the target controller. (b) Typical training ﬂow of
+MBRL, in which we indicate the settings that are usually manually set.
+• System model generation. The model is trained to mimic
+the real system in that, given the current state and action
+to take, it predicts the next system state. The learned
+model can be trained/used in a global or local [9] manner.
+The global manner means that the model is trained or
+utilized to generate data samples from the whole state
+space and can favor global exploration. The local manner
+is to train or utilize the model to generate data samples
+in certain constrained subspace, and thus can reinforce
+local exploitation. In Fig. 1, parameters a0 and a1 control
+whether to go global or local in the training and sampling
+procedure of the system model.
+• Control policy training. The collected data from physical
+environment are also used in the training of the target
+controller, together with the cyber data generated from the
+learned model. In this case, the portion of the cyber data
+to use requires proper conﬁguration to achieve the desired
+outcome. As to be shown in the experimental results of
+this paper, the proper setting can vary from case to case:
+for certain cases using more cyber data can be helpful;
+while for other cases it may lead to serious performance
+degeneration. In Fig. 1 parameter a2 controls this setting.
+We refer these conﬁguration parameters introduced by the
+model as model-related hyper-parameter setting. In previous
+research, these parameters are manually tried in training stage,
+often resulting in additional time and/or resource cost1. It fol-
+lows that an autoML solution for MBRL is highly demanded.
+In this research, we propose an autoML solution for the
+MBRL framework, aiming to tackle the hyper-parameter set-
+ting challenge. Our proposed solution adopts a “reinforcement
+on reinforcement” (RoR) design architecture to learn the opti-
+mal model-related parameters and training/sampling settings
+in an online manner. Speciﬁcally, as illustrated in Fig. 2,
+1A naive approach to potentially solve this problem is to re-train the
+controller with different parameter settings with the collected data samples in
+the ﬁrst trial. Such solution will not incur additional sampling cost. However,
+the ”supervised” learning approach may not work well for the RL case, as the
+training performance of such a policy is largely determined by the data used
+in training. If the data used in training are sampled by an under-performed
+policy, they may lack of important samples that can lead to better performance,
+making the re-training useless.
+a0
+Target 
+Controller
+State, Reward
+Modelling
+Action
+Real 
+Environment
+Cyber
+Environment
+State, Reward
+Action
+TPE Actions 
+a0, a1, a2
+TPE Reward
+Intelligent
+Trainer
+Training Process Environment (TPE)
+a0
+a1
+a2
+Fig. 2. Illustration of “Reinforcement on Reinforcement” (RoR) framework.
+The inner box encapsulates a standard MBRL into a training processing
+environment (TPE) as the inner layer. In the outer box we introduce an
+intelligent trainer as the outer layer, controlling the optimization of the MBRL
+training in the TPE.
+we ﬁrst encapsulate the canonical model-based RL training
+process into a standard RL environment (Training Process
+Environment, TPE in Fig. 2) with exposed state, action and
+reward interfaces, as the inner RL layer. In the outer layer, we
+introduce an intelligent trainer, as an RL agent, to interact with
+the inner layer, and control the sampling and training process
+of the target controller in TPE. Such layered architecture
+is embedded with an inherent decomposition between the
+training process and the controlling of the training process
+in the inner layer, greatly liberating its applicability in more
+generalized RL scenarios. In comparison with the existing
+approaches that directly modify the training algorithm of the
+target controller [10], our design can work with different
+MBRL controllers and with different trainer designs. We call
+the latter as “train the trainer” design.
+Our research intends to optimize the “train the trainer”
+design for better learning efﬁciency in the outer layer of
+the RoR architecture, and validate our design over widely-
+accepted benchmark cases in the openAI gym. First, we
+propose two alternative trainer designs:
+• Uni-head trainer. This approach is to implement a single
+trainer, cast into a DQN controller, to learn in an online
+manner to optimize the sampling and training in the inner
+layer.
+• Multi-head trainer. This approach is to implement an
+ensemble trainer, comprising of multiple trainers that
+take independent actions in their training processes, and
+are ranked across themselves to provide a quantitative
+comparison of their respective actions.
+We implement both trainer designs in Tensorﬂow for ﬁve
+benchmark cases (i.e., Pendulum, Mountain Car, Reacher, Half
+Cheetah, and Swimmer) and evaluate their performance in
+learning the best control policy under external constraints.
+Our evaluation is compared against three baseline algorithms,
+including a model-free RL algorithm, a MBRL algorithm with
+randomly hyper-parameter settings and a MBRL algorithm
+with ﬁxed hyper-parameter settings. Our numerical investi-
+gations show that our proposed framework outperforms the
+aforementioned baseline algorithms in overall performance
+across different test cases supposing the best parameter set-
+tings are unknown. Speciﬁcally, our proposed framework can
+achieve the following results:
+• For the same learned policy quality, our proposed RoR
+framework can achieve an expected sampling cost saving
+
+================================================================================
+PAGE 3
+================================================================================
+
+3
+upto 56%, over the average cost of the three baseline
+algorithms.
+• Given the same sampling budget, our proposed RoR
+framework can achieve a policy quality on par with
+the best policy available, without the prior requirement
+of knowing the best parameter setting across all the
+benchmark cases.
+These evaluations suggest that our proposed RoR framework
+can be readily applied to emerging industrial applications, with
+cost concerns. For example, in data center room cooling con-
+trol application, we can use the trainer framework to properly
+utilize the computational ﬂuid dynamics (CFD) model with
+the real monitoring data to train an air cooling unit controller
+[11]. At the same time, it can shed new lights on model-
+based RL research by leveraging the RoR framework for
+autoML empowerment. Speciﬁcally, it can serve as a general
+framework that can work with different RL training algorithms
+and could also be a potential solution for other learning tasks in
+which online adaptive parameter setting is demanded. We have
+released the open-source code of our proposed RoR framework
+at [12], for the research community to further develop new
+applications and algorithms.
+The remainder of this paper is organized as follows. Section
+II provides a detailed description of the proposed trainer
+framework, including its key components, uni-head trainer
+design, and ensemble trainer design. Section IV presents the
+numerical evaluation results of the proposed framework. Sec-
+tion V brieﬂy reviews the related works. Section VI concludes
+the whole paper.
+II. ROR: REINFORCEMENT ON REINFORCEMENT
+ARCHITECTURE
+The overall architecture of the proposed intelligent trainer
+framework is shown in Fig. 2. The inner layer, i.e., the
+Training Process Environment (TPE) is a standard model-
+based DRL system utilizing the model as a data source to
+train the target controller. The training data are provided by
+the physical environment, which represents the real-world
+system, and the cyber environment, which is an emulator of the
+physical system. The emulator can be either knowledge-based
+or learning-based (e.g., a neural network prediction model).
+The outer layer, i.e., the intelligent trainer, is also an RL agent
+that controls and optimizes the sampling and training process
+of the target controller in the real and cyber environment via
+feedbacks and action outputs. Thus, the proposed framework
+can be considered as a “reinforcement on reinforcement”
+architecture. Such modularized design can easily work for
+different kinds of target controller training algorithms (such
+as DDPG, TRPO) and the extra layer of intelligent trainer can
+be any optimizer that can output the control action when given
+a TPE observation.
+In the following we ﬁrst present the inner layer of the pro-
+posed trainer framework to introduce how we encapsulate the
+standard training process of MBRL as an RL environment. We
+design the TPE with two goals. First, it should be formulated
+as a standard RL environment, such that any agent can interact
+with it. Second, the TPE shall expose the action interface
+to control the sampling and training settings of the MBRL,
+and the reward information which can encourage an agent to
+minimize the sampling cost in the real environment to train
+the target controller to a target performance. To achieve these
+goals, the TPE is designed with two major functions and three
+RL interfaces as following.
+A. Basic Functions of TPE
+The TPE has two major functions that can be executed to
+complete the entire training process of a general MBRL:
+• Initialization: execute initialization tasks for the MBRL
+training process. These tasks include initializing the real
+training environment, the cyber emulator, and the target
+controller.
+• Step(state, action): execute one step of training of the
+MBRL algorithm. This process includes sampling from
+the real and cyber environment, training the target con-
+troller, and training the dynamic model of cyber emulator.
+Note that in each step, we keep the number of real data
+samples to sample ﬁxed (Kr) while optimize the amount
+Kc of cyber data used in the training. We found that
+such design is more stable in implementation as it can
+provide a tractable evaluation of the policy by measuring
+the received reward from the real environment. With such
+setting, the TPE exposes action interfaces to determine
+how many cyber data to use and how to do the sampling,
+and reward information to encourage a trainer agent to
+train the target controller to a better performance.
+With the TPE, MBRL training process can be executed by
+calling repeatedly calling the Step function after the Initializa-
+tion. The detailed training algorithm used to train the target
+controller will be embedded in the Step function.
+B. RL Elements of TPE
+For the interaction between TPE and the intelligent trainer,
+we deﬁne three interfaces State, Action, and Reward of TPE as
+follows. To distinguish the RL components in different layers,
+in the following, superscript ξ is used to indicate variables in
+the target controller layer, while Ξ is used to indicate variables
+in the intelligent trainer layer.
+• State: The state is a vector that is exposed to an out-
+side agent who can use the state to access the training
+progress. Ideally one can put as much information as
+possible into the state design to measure the training
+progress. However, we found that using a constant (zero)
+to represent the TPE state can still work as such simple
+setting allows the trainer to learn a good action quickly.
+We also test other more informative state representation
+designs, such as using the last average sampling reward or
+the normalized sampling count. They can achieve better
+performance in certain cases. A comparative study of
+these different designs are provided in Section IV.
+• Action: the action interface comprises three controllable
+parameters that are exposed to an outside agent who can
+utilize these actions to control the training progress, as
+mentioned in Fig. 1. We represent these parameters as
+
+================================================================================
+PAGE 4
+================================================================================
+
+4
+probability values, all deﬁned in the range of [0, 1]. Such
+normalized action range can simplify the design of the
+trainer agent. Details of the three control parameters will
+be given subsequently.
+– Action a0 decides whether one should train the
+model into a local or global model, which is achieved
+by controlling the starting state of a new episode
+when the target controller samples from the real
+environment. A quality function Φ is deﬁned to select
+the starting points, controlled by a0:
+Φ(s) = a0 · Qξ(s, π(s)) + (1 −a0) · u[0,1],
+(1)
+where Qξ is the value produced by critic network of
+the target controller, π is the current policy, and u[0,1]
+is a random number drawn from [0, 1]. With this
+quality function, we keep sampling random starting
+points in the physical environment until a high-
+quality starting point is found, as shown in Algorithm
+1. In one way, when a0 approaches to one, initial
+states with a higher Q value are likely to be selected,
+which will generate more data with high Q value.
+When these data are used to train the model, the
+model will be more accurate in a high Q value
+subspace, beneﬁting the local exploitation in it. In
+the other way, when a0 approaches zero, the quality
+will be a random number and the starting point will
+be a random state to favor global exploration.
+– Action a1 decides whether one should utilize the
+model in a local or global manner, which is achieved
+by controlling the starting state of a new episode
+when the target agent samples from the cyber envi-
+ronment. The starting state of an episode also matters
+in the cyber environment. For example, we can select
+a starting state s from the real data buffer B. In
+this case, the subsequent sampling process will be
+a local search process similar to the imagination
+process used in [9] and is more likely to generate
+samples that are of high prediction accuracy as
+the model has explored nearby samples in the real
+environment. Alternatively, we can use a data point
+srand randomly selected from the state space to favor
+exploration. It thus can control the trade-off between
+exploitation and exploration during the sampling
+process. In our design, a1, with 0 ≤a1 ≤1,
+represents the probability of choosing starting state
+s0 from the real data buffer, as
+s0 =
+(
+s ∈B,
+if u[0,1] ≤a1
+srand,
+otherwise,
+(2)
+where u[0,1] is a uniformly distributed random num-
+ber drawn from [0, 1].
+– Action a2 decides how many cyber data are sampled
+and used in training. For the sampling part, a2 is
+set to the ratio of the number of real data sampled
+to the total data sampled (real and cyber) in this
+training step. Recall that in each step we sample a
+ﬁxed number Kr of real data samples. a2 controls
+the number Kc of cyber data to sample in each step
+by
+Kc = Kr · (1 −a2)
+a2
+.
+(3)
+The rationale of such design is to bound the action
+in the range [0, 1], which can ease the design of
+an agent that interplays with the TPE. The sampled
+data from the real environment are stored in a
+real memory buffer, while the cyber data sampled
+from the cyber environment are stored in the cyber
+memory buffer.
+For the training part, a2 is also used to set the
+probability of taking a mini-batch from the real
+data memory buffer in training the target controller.
+Naturally, 1 −a2 represents the probability to take
+a mini-batch from the cyber data buffer. With ﬁxed
+batch size, if we train with Tr batches of real data,
+then Tc batches of cyber data are used in this step:
+Tc = Tr · (1 −a2)
+a2
+.
+(4)
+Note that we use only one action to control both the
+sampling and training process to accommodate some
+DRL algorithms, such as TRPO, where the sampling
+and training process cannot be decoupled.
+• Reward: The reward interface is used to measure the
+performance of the target controller. Note that the only
+reliable information we can get from the training process
+is the reward data we collected when sampling from the
+real environment. These reward data can be manipulated
+into various reward deﬁnitions for the trainer; one design
+of the reward rΞ is
+rΞ = sign(¯rξ
+t+1 −¯rξ
+t ),
+(5)
+where ¯rξ
+t+1 and ¯rξ
+t are the respective average sampling
+reward of the target controller at step t + 1 and t from
+real environment. This means, as long as the reward
+is increasing, the current training action is considered
+acceptable. Although such a simple design allows the
+trainer to learn the settings quickly, it may not be effective
+in all practical cases, especially in the case where the
+cyber data does not degrade the performance but prolongs
+the convergence. A more effective order-based reward
+design is used in the ensemble trainer in Section III-B.
+Note that we can only utilize the reward information
+received when sampling from the real environment to
+measure the performance of the target controller. To avoid
+additional sampling cost, we have to rely on the original
+sampling process form the real environment, which is
+why we set the number of real data sampled in each step
+to be ﬁxed, as otherwise we may not receive a stable
+evaluation of the target controller.
+C. Problem Formulation
+Based on the deﬁned TPE environment, the problem to solve
+in this paper is formulated as follows. Given a target controller
+to train by a MBRL algorithm with a given maximum number
+
+================================================================================
+PAGE 5
+================================================================================
+
+5
+TPE 
+Entrance
+No
+Yes
+Initialization
+Sampling in 
+real 
+Environment
+Sampling in 
+cyber
+Environment
+Update 
+target 
+controller
+Update 
+cyber model
+Is  no. of 
+total real data samples
+ > N
+Stop
+Train the 
+Trainer 
+Trainer 
+generates 
+new 
+control 
+actions
+TPE Exit
+TPE 
+Step
+Fig. 3. Work ﬂow of the uni-head intelligent trainer. In the initialization, we
+create the corresponding TPE. After that, The training iterates until the total
+number of real data samples reaching the budget limit N.
+of samples to collect from the physical environment, we
+encapsulate it into the TPE deﬁned above, and aim to train
+a trainer in an online manner to maximize the accumulated
+reward received from this TPE:
+max
+πΞ
+tmax
+X
+t=1
+rΞ(t),
+(6)
+where πΞ is the control policy of the trainer, tmax is the
+maximum number of trainer steps when the real data sample
+budget is consumed.
+Note that the problem strictly demands online learning, as
+re-training from the beginning will incur additional sampling
+cost. In the following, we will propose different control policy
+designs and trainer learning methods to accomplish this online
+learning task.
+III. TTT: TRAINING THE TRAINER
+In this section we present the outer layer of the RoR
+architecture, the trainer designs, to tackle the above formulated
+problem. We ﬁrst propose the basic intelligent trainer, which
+utilizes a single DQN controller to do the online learning. Then
+we propose an enhanced trainer design with multiple trainers
+to better evaluate the trainer actions, which can even work in
+some tough situations.
+A. Intelligent Trainer
+We design an RL intelligent trainer to optimize control
+action a0, a1, and a2 of TPE in an online and on-policy
+manner. The interaction workﬂow of the trainer with the TPE
+is shown in Fig. 3. At each trainer step the trainer generates
+an action setting, with which the TPE advances for one time
+step. Such a process is equal to the MBRL training process
+with online parameter adaptation. Note that with such design,
+only one target controller is involved in training and all trainer
+actions are tested in a single streamline of training. This “uni-
+head” trainer needs to learn quickly with limited training time
+steps and samples. Several trainer learning algorithms, like
+DQN and REINFORCE, can be used to tackle this problem.
+In the following, we use a DQN controller to demonstrate the
+trainer design. A comparison of different trainer designs is
+given in Section IV-C.
+We implement a specialized DQN trainer that carries out
+discretized control actions with a relatively small-scale Q
+network. At each time step, the trainer evaluates all the actions
+with the Q network and selects the action with the highest Q
+value.
+The training of the DQN controller follows standard epsilon-
+greedy exploration [13] strategy. To enhance the training
+stability, the DQN controller is equipped with a memory, like
+the replay buffer in DDPG [3]. As such, the trainer can extract
+good actions from the noisy data received from TPE. During
+the experiment, we notice that samples from mere one single
+action could ﬂood the buffer. The homogeneity in actions
+could prolong or even halt the training of DQN. To solve this
+problem, for a given action we limit the total number of the
+samples to M/|A|, where M and |A| are the size of buffer
+and the size of the action set, respectively. If the number of
+samples for a given action exceeds this limit, a new sample
+will replace a randomly selected old one.
+The pseudo code of the uni-head intelligent trainer is shown
+in Algorithm 1, with the detailed implementation of the
+sampling reset procedure in the real/cyber environment shown
+in Algorithm 2.
+Algorithm 1 Sampling Reset Procedure
+1: if the current sampling environment is the real environ-
+ment then
+2:
+Initialize data set D = ∅, quality set G = ∅.
+3:
+for i = 1 : M1 do
+4:
+Generate one initial state s0 and compute its quality
+Φ(s0).
+5:
+Append s0 to D and append Φ(s0) to G.
+6:
+if i > M2 and Φ(s0) ≥max(G) then
+7:
+Break.
+8:
+end if
+9:
+end for
+10:
+Return the last state of D.
+11: else
+12:
+if u[0,1] < a1 then
+13:
+Randomly select a state s from the real data memory.
+14:
+Set the cyber environment to state s.
+15:
+Return s.
+16:
+else
+17:
+Randomly initialize the cyber environment.
+18:
+Return the current state of the cyber environment.
+19:
+end if
+20: end if
+
+================================================================================
+PAGE 6
+================================================================================
+
+6
+Algorithm 2 Intelligent Trainer Enhanced Model-Based DRL
+Training Algorithm
+1: Initialization: initialize the trainer agent (with a DQN
+network), the training process environment, and the target
+controller. Initialize real data memory and cyber data
+memory as an empty set. Sample a small data set of size
+o to initialize the cyber emulator and initialize the real
+environment.
+2: Set number of total samples generated from real environ-
+ment n = 0. Set the maximum number of samples allowed
+to use as N.
+3: //Training Process:
+4: while n < N do
+5:
+Generate action a from the trainer agent.
+6:
+//One step in TPE:
+7:
+Train the target controller if there is enough data in its
+memory buffer.
+8:
+Sample Kr data points from real environment according
+to the sampling reset Algorithm 1, and append the data
+to the real data memory.
+9:
+Sample Kc data points from the cyber environment ac-
+cording to the sampling reset Algorithm 1, and append
+the data to the cyber data memory.
+10:
+Train the dynamic model.
+11:
+Update n.
+12:
+Collect the state, action and reward data of TPE.
+13:
+Update the trainer agent.
+14: end while
+B. Ensemble Trainer
+In this subsection, we present a more robust trainer design
+that learns by comparison to overcome the learning deﬁciency
+of uni-head trainer in certain cases. The uni-head trainer,
+described previously, for some cases cannot adequately assess
+the quality of the action as all actions are tested in a single
+streamline. In other words, the actions could be correlated and
+their quality could become indistinguishable. Also, for actions
+that generate non-negative reward but could lead to slow
+convergence or locally optimal policy, the reward function
+design (6) is unable to accurately assess their quality. To
+address these issues, we propose an ensemble trainer which
+uses a multi-head training process, similar to the boosted DQN
+[14]. The design rationale is to diversify actions on different
+trainers without posting additional sampling cost, then evaluate
+the actions by ranking their performance.
+The proposed ensemble trainer consists of three different
+trainers with the work ﬂow shown in Fig. 4. For trainer 0,
+its actions are provided by the intelligent trainer; trainer 1, its
+actions are provided by a random trainer; trainer 2, it uses
+only real data, which means setting the three actions to 1,
+0, and 0 respectively. The settings in trainer 0 and 1 enable
+the exploitation and exploration of the action space. Trainer
+2 is a normal DRL training process without using the cyber
+data generated by the dynamic model. The reason we choose
+to ensemble these three distinct trainers is because they can
+provide sufﬁcient coverage of different trainer actions and
+Ensemble process
+Yes
+Compute order 
+based reward 
+and 
+accumulated 
+reward Ri , i=1, 
+2, and 3
+Weight transfer
+Compute 
+performance 
+skewness ratio; 
+Update pref
+Real data 
+memory sharing
+Initialization
+Is  no. of 
+total real data samples
+ > N
+Stop
+Train the 
+Trainer 0 
+(DQN 
+trainer)
+Trainer 2 
+(NoCyber) 
+generates 
+actions 
+Trainer 1 
+(Random) 
+generates 
+actions 
+Trainer 0 
+(DQN) 
+generates
+actions 
+TPE 2 
+Step
+with 
+reference 
+Sampling
+TPE 0 
+Step
+with 
+reference 
+Sampling
+TPE 1
+Step
+with 
+reference 
+Sampling
+No
+Fig. 4. Work ﬂow of the ensemble trainer, with the major changes made to
+the uni-head trainer highlighted in bold font. In the initialization, we create
+three different trainers and their corresponding TPEs. After that, The training
+iterates until the total number of real data samples reaching the budget limit
+N. In each training step of ensemble trainer, the original TPE step is revised to
+include the reference sampling mechanism and after the TPE step, we execute
+the designed ensemble process including memory sharing, order-based reward
+calculation and weight transfer.
+each of them can work well in different cases. Note that it
+is not a trivial task to have an effective ensemble trainer and
+at the same time not incurring additional real data cost, as
+the samples from different trainers can have different quality
+which may degenerate the ensemble’s overall performance. In
+the following, we propose solutions to solve this issue.
+1) Real-Data Memory Sharing: We introduce a memory-
+sharing scheme to solve the issue of insufﬁcient real data
+samples for each trainer, as we splitting the whole real data
+sample budget evenly to all three trainers in the ensemble.
+The even splitting is necessary for the evaluating of the target
+controllers of each trainer. It then follows that each trainer only
+has one-third of the real data samples in training compared
+with the original uni-head trainer. This will cause signiﬁcant
+performance degeneration as will be shown in Section IV.
+To address this issue, we devise a memory sharing process
+before the training of the target controller, as shown in Fig.
+4. The memory sharing scheme is a pseudo sampling process
+executed after each trainer has done its sampling process from
+real environment and saved these data into their own real
+memory buffer. Then each trainer will collect the new real
+data samples from the other trainers. As a result, at each step,
+each trainer receives Kr new data samples – the same amount
+of data as in the uni-head training. Note that with memory
+sharing, the real data from an underperformed target agent
+could degrade, even fail the ensemble performance. To solve
+this problem, we introduce next a reference sampling scheme.
+2) Reference Sampling: A reference sampling scheme is
+proposed to maintain the quality of the real data samples in-
+troduced by the memory-sharing mechanism. The idea behind
+
+================================================================================
+PAGE 7
+================================================================================
+
+7
+the reference sampling is to select the best trainer, then to
+use its target controller for other trainers to sample real data
+samples with a probability pref. In our algorithm, at the ﬁrst
+of every three steps, pref is forced to set to 0. As such this
+ﬁrst step, without reference sampling taking place, serves as
+an evaluation step for the trainer. In next two steps, pref is
+determined by the min function in the following equation.
+pref =
+(
+0,
+if
+mod (tΞ, 3) == 0
+min{
+φ−φmin
+φmax−φmin , 1},
+otherwise
+(7)
+where tΞ is the current step number of trainers, and φ is the
+skewness ratio, which measures the degree of the outperfor-
+mance of the best trainer; φmax and φmin are the estimated
+upper and lower bounds respectively. The details of φ are
+shown in the weight transfer procedure below. With such
+design, the better the performance of the best trainer, the higher
+pref will be used.
+3) Order-based Trainer Reward Calculation: The rewards
+of the trainers in the ensemble trainer are designed by ordering
+the performance of different trainers. After the training process
+of the target controllers of all trainers, for each trainer we
+calculate the average sampling reward of its corresponding
+target controller ¯rξ
+i as the raw reward of this trainer. Note that
+¯rξ
+i is different from the sign reward used in (6). Next, we sort
+the tuple (¯rξ
+0, ¯rξ
+1, ¯rξ
+2) in an ascending order. We then deﬁne the
+index of c · ¯rξ
+i in the sorted tuple as the reward ˆrΞ
+i of trainer
+i.
+The rationale is that if the action of a trainer is good for
+training, it should help the trainer to achieve better perfor-
+mance (measured by the average sampling reward).
+Note that with the above reward design, the trainers will
+generate three data samples at the trainer level in each step, and
+all these data will be used to update the intelligent trainer. Due
+to the reference sampling mechanism, the order information
+may not correctly measure the performance of the trainers. To
+solve this issue, we will throw away these samples when pref
+is not zero.
+4) Weight Transfer: After collection of the trainer reward
+data, we add a particular weight transfer mechanism to solve
+the issue that some target agent may fail due to unfavorable
+trainer actions. The rationale is that after collecting the reward
+information for a certain large number of steps, we can judge
+which trainer is currently the best one with high conﬁdence.
+In this case, we can transfer the best target agent to the other
+trainers, such that those trainers who fall behind can restart
+from a good position. In particular, after the trainer reward
+data are collected, we examine the number of steps nc that
+have been taken since the last weight transfer. If nc is larger
+than a threshold C, we compute an accumulative reward for
+each trainer in the last nc steps as :
+Ri(tΞ) =
+X
+j∈{nc−1,...,0}
+ˆrΞ
+i (tΞ −j),
+(8)
+where tΞ is the index of current trainer step. The trainer with
+maximum Ri will be set as the best trainer. We then examine
+if the DQN trainer is the best; if not, we will transfer the
+weight parameters of the target controller trained by the best
+trainer to the target controller trained by the DQN trainer.
+We also utilize the accumulated trainer reward to detect
+whether the best trainer is signiﬁcantly better than other
+trainers. We calculate a performance skewness ratio to measure
+the degree of the outperformance of the best trainer:
+φ = Rb −Rm
+Rb −Rw
+,
+(9)
+where Rb, Rm and Rw are the best, median and worst Ri of
+the three trainers, respectively. The skewness ratio is used to
+determine the pref as shown above.
+Algorithm 3 shows the operational ﬂow of the ensemble
+trainer. In summary, the ensemble trainer evaluates the quality
+of the actions by sorting the rewards received by target
+controllers. It can maintain the training quality by memory
+sharing scheme, without incurring additional sampling cost. It
+can maintain the sample quality by reference sampling. It can
+recover an underperformed trainer from poor actions. Though
+saving on the sampling cost, the ensemble trainer requires
+three times the training time. The increased training time can
+be partially reduced by the early stop of some underperformed
+trainers when necessary.
+IV. NUMERICAL EVALUATIONS
+In this section, we evaluate the proposed intelligent trainer
+and ensemble trainer for ﬁve different tasks (or cases) of
+OpenAI gym: Pendulum (V0), Mountain Car (Continuous V0),
+Reacher (V1), Half Cheetah ( [15]), and Swimmer (V1).
+A. Experiment Conﬁguration
+For the ﬁve test cases, different target controllers with
+promising published results are used: DDPG for Pendulum
+and Mountain Cars; TRPO for Reacher, Half Cheetah, and
+Swimmer. The well-tuned parameters of open-sourced codes
+[16] [17] are used for the hyper-parameters settings of the
+target controller (including Kr and Tr, as deﬁned in Section
+II. Simple neural networks with guideline provided in [25]
+are used for the cyber models. As our experiments have
+shown, it is very useful to normalize both input and output for
+the dynamic model. In this paper, we use the normalization
+method provided by [16], in which the mean and standard
+deviation of the data is updated during the training process.
+For hyperparamters M1 and M2 used in the reset procedure in
+Algorithm 1, we set M1 = 50 and M2 = 5 respectively, which
+indicates that we have maximum and minimum trial numbers
+50 and 5 respectively.
+B. Comparison of Uni-Head Intelligent Trainer with Baseline
+Algorithms
+Multiple variants of the uni-head intelligent trainer are
+compared with baseline algorithms. There are three baseline
+algorithms and four intelligent trainers. Their designs are
+summarized in Table I. The three baseline algorithms are:
+• The NoCyber trainer is a standard DRL training process
+without using cyber data.
+
+================================================================================
+PAGE 8
+================================================================================
+
+8
+TABLE I
+CONFIGURATIONS OF DIFFERENT ALGORITHMS.
+Baseline algorithms
+Intelligent trainers
+NoCyber
+Fixed
+Random
+DQN
+DQN-5 actions
+DQN-larger memory
+REINFORCE
+DQN-TPE V1
+DQN-TPE V2
+Trainer type
+None
+None
+None
+DQN
+DQN
+DQN
+REINFORCE
+DQN
+DQN
+Action
+(1, 0, 0)
+(0.6, 0.6, 0.6)
+ai ∈{0.2, 1.0}
+ai ∈{0.2, 1.0}
+ai ∈{0.2, 0.4, 0.6, 0.8, 1.0}
+ai ∈{0.2, 1.0}
+ai ∈{0.2, 1.0}
+ai ∈{0.2, 1.0}
+ai ∈{0.2, 1.0}
+Data source
+Real
+Real & Cyber
+Real & Cyber
+Real & Cyber
+Real & Cyber
+Real & Cyber
+Real & Cyber
+Real & Cyber
+Real & Cyber
+Memory size
+-
+-
+-
+32
+32
+2000
+-
+32
+32
+TPE state
+-
+-
+-
+Constant
+Constant
+Constant
+Constant
+Last sampling reward
+Real sample count
+Algorithm 3 Ensemble Trainer Algorithm
+1: Initialization: initialize the three trainer agents and the
+corresponding training process environments, along with
+the target controllers. Run the initialization process for
+each trainer. Initialize the best player to be NoDyna trainer
+and the probability to use best player to sample is pref.
+2: Set number of total samples generated from real environ-
+ment n = 0. Set maximum number of samples allowed to
+use as N.
+3: //Training Process:
+4: while n < N do
+5:
+for trainer i ∈0, 1, 2 do
+6:
+Generate action a from the trainer agent.
+7:
+//One step in TPE:
+8:
+Execute memory sharing procedure.
+9:
+Train the target controller if there is enough data in
+its memory buffer.
+10:
+Sample Kr/3 data points from real environment with
+reference sampling probability pref, and append the
+data to the real data memory.
+11:
+Sample data from cyber environment according to the
+trainer action, and append the data to the cyber data
+memory.
+12:
+Share the real data memory across all trainers.
+13:
+Train the dynamic model of the current trainer.
+14:
+Update n.
+15:
+Collect the state, action and raw reward data of TPE.
+16:
+end for
+17:
+Compute reward for each trainer from the raw reward
+data and calculate the accumulative reward Ri for
+trainers i = 0, 1, 2.
+18:
+Store TPE data of all three trainers into the DQN
+memory to train the intelligent trainer.
+19:
+Update the trainer agents.
+20:
+Execute Algorithm 4 to do performance skewness anal-
+ysis and weight transfer, update pref.
+21: end while
+• The Fixed trainer follows the standard MBRL, with all
+actions set to 0.6 throughout the training process.
+• The Random trainer outputs action 0.2 or 1.0 with equal
+probability. The same action values will be used by
+the DQN trainer. These values are picked such that
+an extensive amount of cyber data can be used in the
+training, for example, when a2 is set to 0.2, the amount
+of cyber data sampled is ﬁve-time the real data sampled.
+The value 0.2 is chosen without any tuning, i.e., it is not
+tuned to make DQN trainer work better. Our focus is not
+to ﬁnd out the best settings of these parameters (as it will
+Algorithm 4 Performance Skewness Analysis Procedure
+1: if nc > C then
+2:
+Compute accumulative reward of trainer i as Ri for
+i = 0, 1, 2.
+3:
+Update best trainer index as arg maxi(Ri).
+4:
+Compute the skewness ratio φ for the best player.
+5:
+Update best player reference probability pref according
+to (7).
+6:
+if DQN trainer is not the best trainer then
+7:
+Do weight transfer from the best trainer to DQN
+trainer.
+8:
+end if
+9:
+Reset nc = 0.
+10: end if
+TABLE II
+NUMBER OF TOTAL TPE STEPS FOR DIFFERENT TASKS.
+Pendulum
+Mountain
+Car
+Reacher
+Half
+Cheetah
+Swimmer
+TPE
+Steps
+1000
+30000
+1000
+400
+200
+vary in practice), but to ﬁgure out if the proposed trainer
+can select the better action among the predeﬁned action
+value set.
+We notice that, for some tasks, the total number of steps of
+the TPE is only 200, as shown in Table. II. To simplify the
+learning process, we discretize each dimension of the trainer
+action.
+The four intelligent trainers are:
+• DQN trainer. The trainer action chooses from two values
+of 0.2 and 1.0 like the Random trainer. That is, ai ∈
+{0.2, 1} for i = 0, 1, 2. The DQN controller is trained
+with a memory buffer of size 32. At each time steps,
+four randomly selected batches of batch size eight are
+used to update the controller. For exploration purpose,
+the epsilon-greedy method is used, with the ﬁrst 10% of
+the trainer steps for epsilon-greedy exploration by setting
+ﬁnal epsilon to 0.1. Note that the setting 0.6 used in Fixed
+trainer is the expected mean of the actions from intelligent
+trainer if the trainer predicts uniformly random actions.
+• DQN-5 actions. To test the effect of more action values
+in the action discretization, we introduce a second trainer,
+by selecting ﬁve values from {0.2, 0.4, 0.6, 0.8, 1}.
+• DQN-larger memory. To test the impact of larger trainer
+memory, we introduce a third intelligent trainer with
+memory size of 2000. In this case more trainer samples
+are stored and relatively older historical data are used in
+the training the DQN controller.
+
+================================================================================
+PAGE 9
+================================================================================
+
+9
+• REINFORCE. The fourth intelligent trainer is the same
+to DQN trainer except the DQN controller is replaced
+by a REINFORCE controller. REINFORCE algorithm
+requires data of multiple episodes to train, we manually
+set ﬁve steps (manually tuned) of TPE as an episode.
+The conﬁgurations for these algorithms are summarized in
+Table I.
+The test results of three baseline trainers and four intelligent
+trainers are shown in Fig. 5. We obtain the test results by
+periodically evaluating the target controller in an isolated
+test environment. This ensures that data collection from the
+test environment will not interfere with the training process.
+In other words, none of the data collected from the test
+environment is used in the training. We observe that:
+• The tasks of Pendulum, Mountain Car, and Reacher can
+beneﬁt from cyber data used in training. For tasks of
+Half Cheetah and Swimmer, NoCyber trainer performs
+signiﬁcantly better than trainers using cyber data. This
+indicates that using the cyber data may not be always
+beneﬁcial. Thus, the use of cyber model should be
+considered carefully.
+• In most tasks, the intelligent trainer performs better than
+the Fixed trainer. For example, DQN-5 actions performs
+better than Fixed trainer for the tasks of Mountain Car,
+Reacher, and Half Cheetah, and performs similarly for
+the tasks of Pendulum and Swimmer. This indicates the
+viability of the intelligent trainer.
+• For the tasks of Pendulum and Mountain Car, the Random
+trainer performs the best. This can be attributed to the fact
+that adding more noises would encourage exploration. For
+example, to achieve better performance, the Mountain
+Car requires more exploration to avoid local optimum
+that could lead the target agent to unfavorable searching
+directions. We also observe that the performance of DQN-
+5 actions is more stable than that of DQN, due to the
+increased dimension of action space that improves the
+training diversity. We argue that even the DQN trainer
+is no better than the Random trainer in these tasks, the
+DQN trainer is still learning something. The reason is
+that we are trying to learn a ﬁxed good action through
+DQN trainer, which means that the DQN trainer will not
+be able to provide the randomness which proves to be
+good in these tasks. Also we can observer that for the
+Half Cheetah task, the DQN trainer is much better than
+the Random trainer. This suggests that the DQN trainer
+can indeed learn in an online manner.
+• We further examine the effect of using cyber data when
+it seems not working. For the Half Cheetah, we examine
+the results of multiple independent runs and cyber data
+causes instability in performance, resulting in higher
+variance and low mean reward in ten independent tests.
+For Swimmer, the poor performance with cyber data is
+due to a special feature that the ﬁrst two dimensions
+are linearly correlated in its state deﬁnition. The trained
+cyber model in this case is unable to correctly identify
+this feature and predict the state transition. Our results
+show that even incorporating 10% cyber data in training,
+TABLE III
+ACCUMULATIVE REWARDS OF DIFFERENT TRAINER VARIANTS WHEN
+USING DIFFERENT TRAINER AND TPE DESIGNS.
+Variants
+Pendulum
+Mountain Car
+Reacher
+Half Cheetah
+Swimmer
+DQN
+-43323
+1434.59
+-7846
+696492
+4918
+DQN-5 actions
+-43204
+1493.88
+-7724
+985847
+2473
+DQN-larger memory
+-41329
+1615.98
+-7831
+1354488
+2142
+DQN-TPE V1
+-41869
+1849.96
+-7456
+868597
+1522
+DQN-TPE V2
+-46533
+1826.19
+-7478
+1172288
+2233
+severe performance degradation can occur. When cyber
+data are used, the target controller can be trapped by a
+local optimum that is difﬁcult to recover from. We resolve
+this issue by using ensemble trainer.
+To analyze the behavior of the trainer, we show in Fig.
+5(f) the actions taken by the DQN trainer for the tasks of
+Mountain Car, Reacher, and Swimmer during the training
+process. We observe that for Mountain Car, the mean value of
+a0 ﬂuctuates around 0.5. This agrees with our observation that
+for the Mountain Car, random baseline algorithm performs the
+best. For Reacher and Swimmer, the trainer quickly learns to
+use more of the real data, with the mean value of action a2
+eventually reaching to larger than 0.6. This again indicates
+the viability of the trainer. Note that for Swimmer, even the
+mean value of action a2 is larger than 0.6, the performance
+of the target controller is still very poor (Fig. 5) due to
+training process’ sensitivity to cyber data. This again veriﬁes
+the necessity of an ensemble trainer that can quickly recover
+from degraded performance during training.
+C. Sensitivity Analysis on Various Trainer and TPE Designs
+We compare the performances of different trainer and
+TPE designs to study the performance sensitivity against the
+implementation variations. In addition to previously mentioned
+DQN, DQN-5 actions, and DQN-large memory, we also test
+DQN trainers with two different TPE state designs, as also
+listed in Table I. DQN-TPE V1 adopts the last average
+sampling reward of the target controller as the state of TPE;
+DQN-TPE V2 adopts the ratio (a value in the range of [0,1])
+of the real samples used to the predeﬁned maximum number
+of real samples as the state of TPE. Table III presents the
+accumulative rewards for ﬁve test cases: Pendulum, Mountain
+Car, Reacher, Half Cheetah, and Swimmer.
+• For Mountain Car, Reacher and Half Cheetah, DQN-5
+actions, DQN-larger memory, DQN-TPE V1 and DQN-
+TPE V2 consistently outperform DQN. This indicates
+that for some applications, the intelligent trainer that uses
+more action selections, larger memory, or more informa-
+tive state representation can achieve better performance.
+The results hint that a smart design of trainer or TPE can
+compensate the situation of lack of training data.
+• For Swimmer, we observe that none of the tested variants
+of DQN or TPE can achieve satisfying performance. This
+is due to the fact that even a very small amount of cyber
+data can cause the target controller to be trapped in a
+local minimum that cannot be recovered.
+
+================================================================================
+PAGE 10
+================================================================================
+
+10
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Number of real data samples used
+1e4
+−1750
+−1500
+−1250
+−1000
+−750
+−500
+−250
+0
+Reward
+ 
+NoCyber
+Fixed
+Random
+DQN
+DQN-5 actions
+DQN-larger memory
+REINFORCE
+(a) Pendulum V0
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+Number of real data samples used
+1e4
+−75
+−50
+−25
+0
+25
+50
+75
+100
+125
+Reward
+ 
+NoCyber
+Fixed
+Random
+DQN
+DQN-5 actions
+DQN-larger memory
+REINFORCE
+(b) Mountain Car Continuous V0
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Number of real data samples used
+1e6
+−40
+−30
+−20
+−10
+Reward
+ 
+NoCyber
+Fixed
+Random
+DQN
+DQN-5 actions
+DQN-larger memory
+REINFORCE
+(c) Reacher V1
+0.0
+0.5
+1.0
+1.5
+2.0
+Number of real data samples used
+1e6
+−10000
+−7500
+−5000
+−2500
+0
+2500
+5000
+7500
+10000
+Reward
+ 
+NoCyber
+Fixed
+Random
+DQN
+DQN-5 actions
+DQN-larger memory
+REINFORCE
+(d) Half Cheetah
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Number of real data samples used
+1e6
+0
+50
+100
+150
+200
+250
+Reward
+ 
+NoCyber
+Fixed
+Random
+DQN
+DQN-5 actions
+DQN-larger memory
+REINFORCE
+(e) Swimmer V1
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+TPE steps (normalized into range [0, 1])
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Action value
+Mountain Car
+Reacher
+Swimmer
+(f) Trainer action a2
+Fig. 5. Accumulative rewards of different uni-head trainer designs for different tasks in (a)-(e). The curves show the average accumulative reward while the
+shaded region shows the standard deviation of the reward in ten independent runs. The proposed uni-head trainer shows its adaptability (better than the Fixed
+trainer) but may fail in certain cases like Swimmer. (f) shows the mean action a2 taken by DQN trainer on tasks of Mountain Car, Reacher, and Swimmer.
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Number of real data samples used
+1e4
+−1750
+−1500
+−1250
+−1000
+−750
+−500
+−250
+0
+Reward
+Ensemble
+NoCyber
+Random
+DQN
+(a) Pendulum V0
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+Number of real data samples used
+1e4
+−75
+−50
+−25
+0
+25
+50
+75
+100
+125
+Reward
+Ensemble
+NoCyber
+Random
+DQN
+(b) Mountain Car Continuous V0
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Number of real data samples used
+1e6
+−40
+−30
+−20
+−10
+Reward
+Ensemble
+NoCyber
+Random
+DQN
+(c) Reacher V1
+0.0
+0.5
+1.0
+1.5
+2.0
+Number of real data samples used
+1e6
+−10000
+−7500
+−5000
+−2500
+0
+2500
+5000
+7500
+Reward
+Ensemble
+NoCyber
+Random
+DQN
+(d) Half Cheetah
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Number of real data samples used
+1e6
+0
+50
+100
+150
+200
+250
+Reward
+Ensemble
+NoCyber
+Random
+DQN
+(e) Swimmer V1
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+TPE steps (normalized into range [0, 1])
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Action value
+Mountain Car
+Reacher
+Swimmer
+(f) Trainer action a2
+Fig. 6.
+Accumulative rewards of ensemble trainer for different tasks in (a)-(e). The proposed ensemble design shows close-to-optimal or even better
+performance on all cases. (f) shows the mean action a2 taken by the DQN trainer in the ensemble trainer for Mountain Car, Reacher, and Swimmer.
+
+================================================================================
+PAGE 11
+================================================================================
+
+11
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+Number of real data samples used
+1e4
+−75
+−50
+−25
+0
+25
+50
+75
+100
+125
+Reward
+DQN in ensemble
+RANDOM in ensemble
+NoCyber in ensemble
+(a) Mountain Car Continuous V0
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+Number of real data samples used
+1e6
+−40
+−30
+−20
+−10
+Reward
+DQN in ensemble
+RANDOM in ensemble
+NoCyber in ensemble
+(b) Reacher V1
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Number of real data samples used
+1e6
+−50
+0
+50
+100
+150
+200
+250
+Reward
+DQN in ensemble
+RANDOM in ensemble
+NoCyber in ensemble
+(c) Swimmer V1
+Fig. 7. Accumulative reward of different individual trainers of the ensemble trainer on (a) Mountain Car, (b) Reacher, and (c) Swimmer. Trainers’ performance
+are tending to fuse except certain extremely under-performed trainers.
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Number of real data samples used
+1e6
+0
+50
+100
+150
+200
+250
+Reward
+Ensemble
+Ensemble without memory sharing
+Ensemble without reference sampling
+Fig. 8. Accumulative rewards of ensemble trainer and its two variants: without
+memory sharing and without reference sampling for Swimmer. The proposed
+ensemble design shows signiﬁcant better performance.
+D. Mitigating Action Correlation with Multi-head Ensemble
+Trainer
+As discussed in Section III-B, the purpose of constructing
+an ensemble trainer is to overcome the action correlation
+problem in uni-head trainer. In this subsection, we provide
+evidence of the virtue of the ensemble design by comparing
+its performance with uni-head trainers. The ensemble trainer
+comprises a DQN trainer (with TPE state design V2), a
+Random Trainer, and a NoCyber trainer. Following the design
+in Section III-B, these three trainers jointly sample and train
+three independent target controllers. The target controller of
+the best trainer will be used in the test. For the step threshold
+C in weight transfer, it should be set to a TPE step count that
+a just sufﬁcient number of trajectories (at least one episode)
+has been sampled. For such reason we set C = 3 for all
+tasks except Mountain Car. For Mountain Car task, as in each
+TPE step, only one real sample is generated which is far from
+enough to evaluate the performance. We set to C = 100 for
+this task. The upper and lower bounds φmax and φmin are
+estimated in the experiments, we found that φmax = 0.7 and
+φmin = 0.5 work well for all cases.
+The results, as presented in Fig. 6, show that the ensemble
+trainer achieves overall good performance even in the cases
+the uni-head trainer fails. For the tasks of Pendulum, Mountain
+Car and Reacher, the ensemble trainer performs almost as well
+TABLE IV
+SAMPLING SAVING TO ACHIEVE CERTAIN PREDEFINED PERFORMANCE OF
+THE ENSEMBLE TRAINER. THE BASELINE COST IS THE EXPECTED COST OF
+THE THREE ALGORITHMS NOCYBER, RANDOM TRAINER AND DQN
+TRAINER.
+Pendulum
+Mountain Car
+Reacher
+Half Cheetah
+Swimmer
+Target reward
+-500
+75
+-10
+2500
+100
+Samples saving
+26%
+36%
+2%
+38%
+56%
+as the DQN or Random trainer. For the tasks of Swimmer
+and Half Cheetah, the ensemble trainer performs as well as
+the NoCyber trainer, even though the learning process makes
+it learn slower in the Half Cheetah task. With the proposed
+ensemble trainer, we are more likely to achieve sampling
+cost saving in practice as we it is hard to predict which
+kind of algorithm variant will deliver the best performance in
+advance. We compute the expected saving in Table IV with the
+ensemble trainer when assuming the baseline sampling cost is
+the average cost of the three uni-head trainers NoCyber, DQN
+trainer and Random trainer. Note that for tasks Mountain Car,
+Half Cheetah and Swimmer, the uni-head trainer may fail to
+achieve the predeﬁned performance target, in this case we set
+the cost as the maximum number of samples we tried in the
+experiment. That means the expected saving is actually larger
+than the number shown in Table IV.
+In Fig. 6 (f), we observe that the action a2 taken by the DQN
+varies signiﬁcantly from the uni-head case. For Swimmer case,
+the action a2 gradually converges to one which allows better
+performance. For Reacher case, we observe a phase transition
+in the middle, during which it changes from preferring fewer
+cyber data to more cyber data. This proves that when and
+how many cyber data should be utilized may be related to the
+training progress. For the Mountain Car task, we observe that
+it quickly converges to favor more cyber data which is helpful
+in this task. This proves that the proposed ensemble trainer
+can assess the control actions better than the uni-head trainer.
+In Fig. 7, we show the interactions of trainers in the
+ensemble by presenting individual results of the constituent
+trainers: DQN in ensemble, RANDOM in ensemble, and
+NoCyber in ensemble, for the tasks of Mountain Car, Reacher,
+and Swimmer (In the following of this paragraph, we omit the
+term of “in ensemble” for the sake of brevity). In all three
+
+================================================================================
+PAGE 12
+================================================================================
+
+12
+cases, we can observe that within the ensemble, the original
+good trainer (uni-head) still performs very good. For example,
+for the Mountain Car task, the Random trainer performs almost
+as good as the uni-head Random trainer. For task Swimmer, the
+DQN trainer can now perform as good as the NoCyber trainer,
+which proves that the weight transfer process is working as
+expected.
+To further examine the effect of memory sharing and
+reference sampling, in Fig. 8 we compare the performance
+of three different ensemble designs, for the task of Swimmer.
+All of them comprise the same three trainers: DQN, Random,
+and NoCyber, but differ in the incorporated schemes: ensem-
+ble trainer (with memory sharing and reference sampling);
+ensemble trainer without memory sharing (with reference
+sampling); ensemble trainer without reference sampling (with
+memory sharing). All these variants are with weight transfer.
+The results show that, without memory sharing, the ensemble
+performance degrades. This is because each of the three
+intelligent trainers uses only one-third of the original data
+samples (which is why the curve stops at 1/3 of the others
+in the x-axis). Without reference sampling, the ensemble
+performs very similar to the DQN trainer (Fig. 5). This is
+because without reference sampling, most of the real data
+samples are from underperformed target controllers of DQN
+and Random trainers. The data from underperformed target
+controllers deteriorates the learning process of the NoCyber
+trainer. The results indicate that memory sharing and reference
+sampling are essential for ensemble trainer.
+V. RELATED WORKS
+To build intelligent agents that can learn to accomplish
+various control tasks, researchers have been actively studying
+reinforcement learning for decades, such as [18]–[22]. With re-
+cent advancement of deep learning, DRL [2] has demonstrated
+its strength in various applications. For example, in [23] a
+DRL agent is proposed to solve ﬁnancial trading tasks; in [24]
+a neural RL agent is trained to mimic the human motor skill
+learning; in [25] an off-policy RL method is proposed to solve
+nonlinear and nonzero-sum games. Our research is particularly
+focused on model-based RL which can be utilized to reduce
+the sampling cost of RL, and we propose an AutoML method.
+In the following, we brieﬂy review the recent development of
+model-based RL and the AutoML studies.
+A. Model-based RL
+Despite the signiﬁcant performance improvement, the high
+sampling cost necessitated by RL has become a signiﬁcant
+issue in practice. To address this issue, MBRL is introduced to
+learn the system dynamics model, so as to reduce the data col-
+lection and sampling cost. In [7] the authors provided a MBRL
+for a robot controller that samples from both real physical
+environment and learned cyber emulator. In [26] the authors
+adapted a model, trained previously for other tasks, to train the
+controller for a new but similar task. This approach combines
+prior knowledge and the online adaptation of dynamic model,
+thus achieves better performance. In these approaches, the
+number of samples taken from the cyber environment to train
+the target controller is either predetermined or can only be
+adjusted manually, resulting in both sampling inefﬁciency and
+additional algorithm tuning cost. In [27] the authors proposed
+a model-assisted bootstrapped DDPG algorithm, which uses a
+variance ratio computed from the multiple heads of the critic
+network to decide whether the cyber data can be used or not.
+The method relies on the bootstrapped DQN design, which is
+not suitable to other cases.
+Instead of treating the cyber model as a data source for
+training, some approaches use cyber model to conduct pre-
+trial tree searches in applications, for which selecting the
+right action is highly critical [8] [9]. The cyber model can
+prevent selecting unfavorable actions and thus accelerates the
+learning of the optimal policy. In [10], the authors introduced a
+planning agent and a manager who decides whether to sample
+from the cyber engine or to take actions to minimize the
+training cost. Both approaches focuses on the tree search in
+action selection which is different to our design that we aim to
+select the proper data source in sampling. Some recent works
+investigate integrating model-based and model-free approaches
+in RL. In [28] the authors combined model-based and model-
+free approaches for Building Optimization and Control (BOC),
+where a simulator is used to train the agent, while a real-world
+test-bed is used to evaluate the agent’s performance. In [29]
+the model-based DRL is used to train a controller agent. The
+agent is then used to provide weight initialization for a model-
+free DRL approach, so as to reduce the training cost. Different
+to this approach, we focus on directly sample from the model
+to reduce sampling cost in the real environment.
+B. AutoML
+The method proposed in this paper is a typical AutoML
+[30] solution. AutoML aims to develop an algorithm that
+can automatically train a high performance machine learning
+model without human intervention, such as hyper-parameter
+tuning, model selection etc. AutoML has been proposed to
+solve various speciﬁc training tasks such as model compres-
+sion for mobile device [31], transfer learning [32], general
+neural network training [33].
+Note that most AutoML solutions are proposed to solve
+supervised learning cases, in which the dataset is usually pre-
+acquired. In our case, as the data will be collected by the target
+controller to train, it actually demands an AutoML solution
+more than a general supervised learning case.
+VI. CONCLUSION
+In this paper we propose an intelligent trainer for online
+model training and sampling settings learning for MBRL
+algorithm. The proposed approach treats the training process of
+MBRL as the target system to optimize, and use a trainer that
+monitors and optimizes the sampling and training process in
+MBRL. The proposed trainer solution can be used in practical
+applications to reduce the sampling cost while achieve close-
+to-optimal performance.
+For the future work, the proposed trainer framework can
+be further improved by adding more control actions to ease
+algorithm tuning cost. An even more advanced design is to use
+
+================================================================================
+PAGE 13
+================================================================================
+
+13
+one trainer to train different DRL controllers for multiple tasks,
+which can learn the common knowledge shared by different
+DRL algorithms for these tasks.
+REFERENCES
+[1] R. S. Sutton and A. G. Barto, Reinforcement learning: An introduction.
+MIT press, 2018.
+[2] V. Mnih, K. Kavukcuoglu, D. Silver, A. Graves, I. Antonoglou, D. Wier-
+stra, and M. Riedmiller, “Playing atari with deep reinforcement learn-
+ing,” arXiv preprint arXiv:1312.5602, 2013.
+[3] T. P. Lillicrap, J. J. Hunt, A. Pritzel, N. Heess, T. Erez, Y. Tassa,
+D. Silver, and D. Wierstra, “Continuous control with deep reinforcement
+learning,” arXiv preprint arXiv:1509.02971, 2015.
+[4] J. Schulman, S. Levine, P. Abbeel, M. Jordan, and P. Moritz, “Trust
+region policy optimization,” in International Conference on Machine
+Learning, 2015, pp. 1889–1897.
+[5] M. Hausknecht and P. Stone, “Deep reinforcement learning in param-
+eterized action space,” in Proceedings of the International Conference
+on Learning Representations (ICLR), May 2016.
+[6] R. S. Sutton, “Dyna, an integrated architecture for learning, planning,
+and reacting,” ACM SIGART Bulletin, vol. 2, no. 4, pp. 160–163, 1991.
+[7] M. P. Deisenroth, C. E. Rasmussen, and D. Fox, “Learning to control a
+low-cost manipulator using data-efﬁcient reinforcement learning,” 2011.
+[8] X. Guo, S. Singh, H. Lee, R. L. Lewis, and X. Wang, “Deep learning for
+real-time atari game play using ofﬂine monte-carlo tree search planning,”
+in Advances in neural information processing systems, 2014, pp. 3338–
+3346.
+[9] T. Weber, S. Racani`ere, D. P. Reichert, L. Buesing, A. Guez, D. J.
+Rezende, A. P. Badia, O. Vinyals, N. Heess, Y. Li et al., “Imagination-
+augmented agents for deep reinforcement learning,” arXiv preprint
+arXiv:1707.06203, 2017.
+[10] R. Pascanu, Y. Li, O. Vinyals, N. Heess, L. Buesing, S. Racani`ere,
+D. Reichert, T. Weber, D. Wierstra, and P. Battaglia, “Learning model-
+based planning from scratch,” arXiv preprint arXiv:1707.06170, 2017.
+[11] Y. Li, Y. Wen, K. Guan, and D. Tao, “Transforming cooling optimization
+for green data center via deep reinforcement learning,” arXiv preprint
+arXiv:1709.05077, 2017.
+[12] https://bitbucket.org/RLinRL/intelligenttrainerpublic,
+accessed:
+2018-
+05-06.
+[13] R. S. Sutton and A. G. Barto, Reinforcement learning: An introduction.
+MIT press Cambridge, 1998, vol. 1, no. 1.
+[14] I. Osband, C. Blundell, A. Pritzel, and B. Van Roy, “Deep exploration
+via bootstrapped DQN,” in Advances in neural information processing
+systems, 2016, pp. 4026–4034.
+[15] https://github.com/berkeleydeeprlcourse/homework/tree/master/hw4, ac-
+cessed: 2018-05-06.
+[16] https://github.com/pat-coady/trpo, accessed: 2018-05-06.
+[17] P. Dhariwal, C. Hesse, O. Klimov, A. Nichol, M. Plappert, A. Radford,
+J. Schulman, S. Sidor, and Y. Wu, “Openai baselines,” https://github.
+com/openai/baselines, 2017.
+[18] A. G. Barto, R. S. Sutton, and C. W. Anderson, “Neuronlike adaptive
+elements that can solve difﬁcult learning control problems,” IEEE
+transactions on systems, man, and cybernetics, no. 5, pp. 834–846, 1983.
+[19] F. L. Lewis and D. Liu, Reinforcement learning and approximate
+dynamic programming for feedback control. John Wiley & Sons, 2013,
+vol. 17.
+[20] D. Liu and Q. Wei, “Policy iteration adaptive dynamic programming
+algorithm for discrete-time nonlinear systems,” IEEE Transactions on
+Neural Networks and Learning Systems, vol. 25, no. 3, pp. 621–634,
+2014.
+[21] B. Luo, H.-N. Wu, and T. Huang, “Off-policy reinforcement learning
+for h infty control design,” IEEE transactions on cybernetics, vol. 45,
+no. 1, pp. 65–76, 2015.
+[22] D. Liu, X. Yang, D. Wang, and Q. Wei, “Reinforcement-learning-based
+robust controller design for continuous-time uncertain nonlinear systems
+subject to input constraints,” IEEE transactions on cybernetics, vol. 45,
+no. 7, pp. 1372–1385, 2015.
+[23] Y. Deng, F. Bao, Y. Kong, Z. Ren, and Q. Dai, “Deep direct rein-
+forcement learning for ﬁnancial signal representation and trading,” IEEE
+transactions on neural networks and learning systems, vol. 28, no. 3,
+pp. 653–664, 2017.
+[24] Y. Pan and H. Yu, “Biomimetic hybrid feedback feedforward neural-
+network learning control,” IEEE transactions on neural networks and
+learning systems, vol. 28, no. 6, pp. 1481–1487, 2017.
+[25] R. Song, F. L. Lewis, and Q. Wei, “Off-policy integral reinforcement
+learning method to solve nonlinear continuous-time multiplayer nonzero-
+sum games,” IEEE transactions on neural networks and learning sys-
+tems, vol. 28, no. 3, pp. 704–713, 2017.
+[26] S. Levine, N. Wagener, and P. Abbeel, “Learning contact-rich manip-
+ulation skills with guided policy search,” in Robotics and Automation
+(ICRA), 2015 IEEE International Conference on.
+IEEE, 2015, pp.
+156–163.
+[27] G. Kalweit and J. Boedecker, “Uncertainty-driven imagination for con-
+tinuous deep reinforcement learning,” in Conference on Robot Learning,
+2017, pp. 195–206.
+[28] S. Baldi, I. Michailidis, C. Ravanis, and E. B. Kosmatopoulos, “Model-
+based and model-free plug-and-play building energy efﬁcient control,”
+Applied Energy, vol. 154, pp. 829–841, 2015.
+[29] A. Nagabandi, G. Kahn, R. S. Fearing, and S. Levine, “Neural network
+dynamics for model-based deep reinforcement learning with model-free
+ﬁne-tuning,” arXiv preprint arXiv:1708.02596, 2017.
+[30] I. Guyon, I. Chaabane, H. J. Escalante, S. Escalera, D. Jajetic, J. R.
+Lloyd, N. Maci`a, B. Ray, L. Romaszko, M. Sebag et al., “A brief review
+of the chalearn automl challenge: any-time any-dataset learning without
+human intervention,” in Workshop on Automatic Machine Learning,
+2016, pp. 21–30.
+[31] Y. He, J. Lin, Z. Liu, H. Wang, L.-J. Li, and S. Han, “Amc: Automl for
+model compression and acceleration on mobile devices,” in Proceedings
+of the European Conference on Computer Vision (ECCV), 2018, pp.
+784–800.
+[32] C. Wong, N. Houlsby, Y. Lu, and A. Gesmundo, “Transfer learning with
+neural automl,” in Advances in Neural Information Processing Systems,
+2018, pp. 8356–8365.
+[33] Y.-H. Kim, B. Reddy, S. Yun, and C. Seo, “Nemo: Neuro-evolution
+with multiobjective optimization of deep neural network for speed and
+accuracy,” in ICML 2017 AutoML Workshop, 2017.

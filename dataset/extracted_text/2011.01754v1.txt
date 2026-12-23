@@ -1,0 +1,2003 @@
+PAPER ID: 2011.01754v1
+NUMBER OF PAGES: 14
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+1
+ControlVAE: Tuning, Analytical Properties, and
+Performance Analysis
+Huajie Shao∗, Zhisheng Xiao∗, Shuochao Yao, Dachun Sun, Aston Zhang,
+Shengzhong Liu, Tarek Abdelzaher, Fellow, ACM
+Abstract—This paper reviews the novel concept of controllable variational autoencoder (ControlVAE), discusses its parameter tuning
+to meet application needs, derives its key analytic properties, and offers useful extensions and applications. ControlVAE is a new
+variational autoencoder (VAE) framework that combines the automatic control theory with the basic VAE to stabilize the KL-divergence
+of VAE models to a speciﬁed value. It leverages a non-linear PI controller, a variant of the proportional-integral-derivative (PID) control, to
+dynamically tune the weight of the KL-divergence term in the evidence lower bound (ELBO) using the output KL-divergence as feedback.
+This allows us to precisely control the KL-divergence to a desired value (set point), which is effective in avoiding posterior collapse and
+learning disentangled representations. In order to improve the ELBO over the regular VAE, we provide simpliﬁed theoretical analysis
+to inform setting the set point of KL-divergence for ControlVAE. We observe that compared to other methods that seek to balance
+the two terms in VAE’s objective, ControlVAE leads to better learning dynamics. In particular, it can achieve a good trade-off between
+reconstruction quality and KL-divergence. We evaluate the proposed method on three tasks: image generation, language modeling and
+disentangled representation learning. The results show that ControlVAE can achieve much better reconstruction quality than the other
+methods for comparable disentanglement. On the language modeling task, ControlVAE can avoid posterior collapse (KL vanishing)
+and improve the diversity of generated text. Moreover, our method can change the optimization trajectory, improving the ELBO and the
+reconstruction quality for image generation.
+Index Terms—Variational autoencoders (VAEs), ControlVAE, PID controller, Disentangled representation learning, language modeling,
+image generation.
+!
+1
+INTRODUCTION
+A Variational Auto-encoder [1], [2] (VAE) is a type of genera-
+tive model that has been widely used in a variety of applica-
+tions, such as image generation [3], [4], dialog generation [5],
+[6], [7], and disentangled representation learning [8], [9]. A
+VAE is composed of an encoder that maps input data to a
+distribution of latent variables, and a decoder that maps a
+sampled latent code back to the data space. The encoder and
+decoder are trained jointly by minimizing the reconstruction
+loss between input data and output of the decoder, plus the
+KL-divergence between the latent distribution and a pre-
+deﬁned prior, such as the unit Gaussian.
+The two terms in the objective have contrasting effects:
+the reconstruction term improves the reconstruction quality
+while neglecting the structure of the latent space; the KL-
+divergence term regularizes the latent space, possibly at the
+cost of some overlapping between latent variables, hence
+resulting in a more noisy encoding. In practice, depending
+on the tasks, we often want to ﬁnd a desirable position in
+•
+Huajie Shao, Shuochao, Dachun Sun, Shengzhong Liu, Tianshi Wang and
+Tarek Abdelzaher are with Department of Computer Science, University
+of Illinois at Urbana-Champaign, Urbana, IL 61801.
+E-mail: {hshao5, syao9, dsun18, sl29, tianshi3, zaher}@illinois.edu
+•
+Zhisheng Xiao is with Committee on Computational and Applied Mathe-
+matics at the University of Chicago, Chicago 60637.
+E-mail: zxiao@uchicago.edu
+•
+Aston Zhang is with Amazon Web Services, CA.
+E-mail: astonz@amazon.com
+∗The ﬁrst two authors contribute equally.
+Manuscript received **, 2020;
+such a trade-off. For example, in text or image generation,
+the goal is to generate diverse and new text or images, as
+opposed to reproducing one of the training samples. If KL-
+divergence is too low, the output samples have very limited
+diversity (known as the KL-vanishing or posterior collapse
+problem
+[10]). To increase output diversity, it becomes
+advantageous to artiﬁcially increase the KL-divergence. Con-
+versely, in disentangled representation learning [11], we
+want to ensure independence among latent variables. In
+this context, artiﬁcially decreasing KL-divergence is desirable
+(e.g., by increasing its weight in a VAE’s objective function,
+which is known as the β-VAE), as it imposes a stricter
+information bottleneck that forces the learned latent factors
+to be more independent (i.e., non-redundant), leading to a
+better disentangling.
+The above examples suggest that a useful extension of
+VAEs is one that allows users to explicitly control the KL-
+divergence term in the objective. Accordingly, much theoret-
+ical analysis was done to justify putting more emphasis on
+one of the two terms in the VAE’s objective function, rather
+than treating them equally [12], [13], [14], [15], [16]. In this
+paper, we develop a systematic method method to control the
+KL-divergence. Previous solutions mainly assign a ﬁxed or
+learnable weight for the KL term [8], [14], [16], [17], [18]
+to manipulate the value of KL-divergence. However, they
+cannot accurately control the value of the KL-divergence or
+achieve a good trade-off with reconstruction error. To ad-
+dress this issue, we propose a novel controllable variational
+autoencoder, ControlVAE, that leverages automatic control
+to control the trade-off between reconstruction accuracy and
+arXiv:2011.01754v1  [cs.LG]  31 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+2
+∑
++
+Controller
+−
+#(%)
+Desired
+KL
+'((%)
+)(%)
+*+(,|.) log(2(3|4) −
+)(%)'((5 4 3 ||2 4 )
+VAE objective
+3
+3
+4
+Encoder
+Decoder
+5(4|3)
+2(3|4)
+VAE
+Feedback
+Fig. 1. Framework of ControlVAE. It combines a controller with the basic
+VAE framework to stabilize the KL divergence to a speciﬁed value via
+automatically tuning the weight β(t) in the objective.
+KL-divergence as shown in Fig. 1. Speciﬁcally, a non-linear
+PI controller is designed that stabilizes the value of KL-
+divergence via dynamically tuning the weight of the KL
+term during training. The reason why we adopt PI control
+algorithm instead of machine learning methods, such as
+Bayesian optimization, is that our method is an on-line dy-
+namic tuning approach that only needs one-round training,
+while Bayesian optimization is an off-line proﬁling method
+that requires to train model multiple rounds with different
+weights.
+This paper is an extension of work originally presented
+in ICML2020 [19]. This work is different from the prior
+paper in several respects. First, in order to determine its
+set point of KL-divergence that improves ELBO over reg-
+ular VAE, we offer an analytic proof of this result. Then
+we further verify these analytical results empirically via
+conducting a new set of experiments on the task of image
+generation. In addition, we present the connection between
+ControlVAE and the existing VAE models as well as the
+constrained optimization of the KL term using Lagrange
+multiplier. In order to further improve its disentanglement
+ability, we explore a new variation of ControlVAE, called
+Control-FactorVAE, to improve the learning of disentangled
+representations. Since the prior metric, mutual information
+gap (MIG), is merely used to measure the overall score
+for disentanglement, we adopt another new robust MIG
+(RMIG) [20] to measure the disentanglment score of each
+generating factor. Finally, we conduct ablation studies to
+explore the effect of hyper-parameters on the performance
+of ControlVAE.
+We apply our proposed methods to three different tasks:
+language modeling, disentangling, and image generation.
+Evaluation results on benchmark datasets demonstrate that
+ControlVAE is able to achieve an adjustable trade-off between
+reconstruction error and KL-divergence. It can signiﬁcantly
+reduce the reconstruction error while achieving comparable
+disentanglement. We also show that ControlVAE is able to
+improve the ELBO and reconstruction quality on the task
+of image generation. For language modeling, it completely
+avoids the posterior collapse (KL vanishing) and improves
+the diversity of generated data.
+2
+PRELIMINARIES
+The objective function of VAEs consists of two terms: log-
+likelihood and KL-divergence. The ﬁrst term tries to recon-
+struct the input data, while KL-divergence has the desirable
+effect of keeping the representation of input data sufﬁciently
+diverse. In particular, KL-divergence can affect both the
+reconstruction quality and diversity of generated data. If
+the KL-divergence is too high, it would affect the accuracy
+of generated samples. If it is too low, output diversity is
+reduced, which may be a problem in some applications such
+as language modeling [10] (where it is known as the KL-
+vanishing problem).
+To mitigate KL vanishing, one promising way is to add
+an extra hyperparameter β(0 ≤β ≤1) in the VAE objective
+function to control the KL-divergence via increasing β from
+0 until to 1 with sigmoid function or cyclic function [21].
+These methods, however, blindly change β without sam-
+pling the actual KL-divergence during model training. Us-
+ing a similar methodology, researchers recently developed
+a new β-VAE (β > 1) [8], [16] to learn the disentangled
+representations by controlling the value of KL-divergence.
+However, β-VAE suffers from high reconstruction errors [9],
+because it adds a very large β in the VAE objective so that
+the model tends to focus disproportionately on optimizing
+the KL term. In addition, its hyperparameter is ﬁxed during
+model training, missing the chance of balancing the recon-
+struction error and KL-divergence.
+The core technical challenge responsible for the above
+application problems lies in the difﬁculty to tune the weight
+of the KL-divergence term during model training. Inspired
+by control systems, we ﬁx this problem using feedback
+control. Our controllable variational autoencoder is illus-
+trated in Fig. 1. It samples the output KL-divergence at each
+training step t, and feeds it into an algorithm that tunes the
+hyperparameter, β(t), accordingly, aiming to stabilize KL-
+divergence at a desired value, called set point. We further
+design a non-linear PI controller, a variant of the PID control
+algorithm [22], to tune the hyperparameter β(t). The advan-
+tage of PID control algorithm over Bayesian optimization
+is that it is a on-line dynamic tuning method that only
+needs one-round training, which has very low computa-
+tional complexity. Next, we introduce the background of
+PID algorithm in detail.
+PID control is the basic and most prevalent form of
+feedback control in a large variety of industrial [22] and
+software performance control [23] applications. The general
+model of PID controller is deﬁned by
+β(t) = Kpe(t) + Ki
+Z t
+0
+e(τ)dτ + Kd
+de(t)
+dt ,
+(1)
+where β(t) is the output of the controller; e(t) is the error
+between the actual value and the desired value at time t;
+Kp, Ki and Kd denote the coefﬁcients for the P term, I term
+and D term, respectively.
+The basic idea of the PID algorithm is to calculate an
+error, e(t), between a set point (in this case, the desired KL-
+divergence) and the current value of the controlled variable
+(in this case, the actual KL-divergence), then apply a correc-
+tion in a direction that reduces that error. The correction is
+applied to some intermediate directly accessible variable (in
+
+================================================================================
+PAGE 3
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+3
+our case, β(t)) that inﬂuences the value of the variable we
+ultimately want to control (KL-divergence). In general, the
+correction computed by the controller is the weighted sum
+of three terms; one changes with error (P), one changes with
+the integral of error (I), and one changes with the derivative
+of error (D). In a nonlinear controller, the changes can be
+described by nonlinear functions. Note that, since derivatives
+essentially compute the slope of a signal, when the signal is
+noisy, the slope often responds more to variations induced
+by noise. Hence, following established best practices in
+control of noisy systems, we do not use the derivative (D)
+term in our speciﬁc controller. Next, we introduce VAEs and
+our objective in more detail.
+2.1
+The Variational Autoencoder (VAE)
+The VAE [1], [2] has been one of the most popular types of
+generative models. It assumes a latent variable z with a prior
+p(z), and a conditional distribution pθ(x|z), to model the ob-
+served variable x. The generative model, denoted by pθ(x),
+can be expressed as pθ(x) =
+R
+Z pθ(x|z)p(z)dz. However,
+direct computation of this integral is often intractable, hence
+variational inference is used to derive a lower bound on
+log pθ(x). This leads to the evidence lower bound (ELBO):
+log pθ(x) ≥log pθ(x) −KL(qφ(z|x)∥pθ(z|x))
+= Eqφ(z|x)[log pθ(x|z)] −KL(qφ(z|x)||p(z))
+= Lrecon + LKL ≜Lvae,
+(2)
+where pθ(x|z) is a probabilistic decoder parameterized by a
+neural network to generate data x given the latent variable
+z, and the posterior distribution of latent variable z given
+data x is approximated by the variational posterior, qφ(z|x),
+which is parameterized by an encoder network. The VAE is
+trained by maximizing Lvae, which consists of a reconstruc-
+tion term and a KL term, over the training data.
+However, plain VAEs cannot balance reconstruction er-
+ror and KL-divergence, making them unsuitable to be ap-
+plied to some speciﬁc tasks. For example, VAEs often suffer
+from KL vanishing in language modeling [10], [21], meaning
+that the KL-divergence becomes nearly zero during opti-
+mization.
+2.2
+β-VAE
+The β-VAE [8], [24] is an extension to the basic VAE frame-
+work, often used as an unsupervised method for learning a
+disentangled representation of the data generative factors. A
+disentangled representation, according to the literature [25],
+is deﬁned as one where single latent units are sensitive to
+changes in single generative factors, while being relatively
+invariant to changes in other factors. Compared to the orig-
+inal VAE, β-VAE adds an extra hyperparameter β(β > 1) as
+a weight of KL-divergence in the original VAE objective (2).
+It can be expressed by
+Lβ = Eqφ(z|x)[log pθ(x|z)] −βKL(qφ(z|x)||p(z)).
+(3)
+In order to discover more disentangled factors, researchers
+further put a constraint on total information capacity, C,
+to control the capacity of the information bottleneck (KL-
+divergence) [16]. Then Lagrangian method is adopted to
+solve the following optimization problem.
+Lβ = Eqφ(z|x)[log pθ(x|z)] −β|KL(qφ(z|x)||p(z)) −C|,
+(4)
+where β is a large hyperparameter (e.g., 100).
+However, one drawback of β-VAE is that it obtains good
+disentangling at the cost of reconstruction quality. When the
+weight β is large, the optimization algorithm tends to opti-
+mize the second term in (4), leading to a high reconstruction
+error.
+2.3
+FactorVAE
+FactorVAE augments the VAE objective with an extra term
+that directly encourages independence in the latent code
+distribution. The objective of FactorVAE is given by
+Lf =Eqφ(z|x)[log pθ(x|z)] −KL(qφ(z|x)||p(z))
+−γKL(q(z)||¯q(z)),
+(5)
+where q(z) is the distribution of representation for the entire
+input data, and ¯q(z) = Qd
+j=1 q(zj) is deﬁned to be the
+product of the marginal distribution of each latent variable
+zj. The third term is called Total Correlation (TC) [26],
+which measures the independence among different ran-
+dom variables. Note that KL(q(z)||¯q(z) = 0 if and only
+if each zj is independent under q(z). In addition, γ is a
+hyperparameter that represents the weight on the penalty
+of total correlation term. Since FactorVAE directly penalizes
+the total correlation term without constraining the mutual
+information between x and z, it has better reconstruction
+quality than β-VAE. However, as the weight γ is ﬁxed, we
+still cannot explicitly control the value of TC term to ensure
+it is small enough after training.
+The above background suggests that a common chal-
+lenge in applying VAEs (and their extensions) lies in ap-
+propriate weight allocation among the reconstruction ac-
+curacy and KL-divergence in the VAEs objective function.
+As mentioned earlier, we solve this using a nonlinear PI
+controller that manipulates the value of the non-negative
+hyperparameter, β(t). This algorithm is described next.
+3
+THE CONTROLVAE ALGORITHM
+During
+model
+training,
+we
+sample
+the
+output
+KL-
+divergence, which we denote by ˆvkl(t), at training step t.
+The sampled KL-divergence is then compared to the set
+point, vkl, and the difference, e(t) = vkl −ˆvkl(t), then used
+as the feedback to a controller to calculate the hyperparam-
+eter β(t). ControlVAE can be expressed by the following
+variational lower bound:
+L = Eqφ(z|x)[log pθ(x|z)] −β(t)KL(qφ(z|x)||p(z)).
+(6)
+When KL-divergence drops below the set point, the
+controller counteracts this change by reducing the hyper-
+parameter β(t) (to reduce penalty for KL-divergence in the
+objective function (6)). The reduced weight, β(t), allows KL-
+divergence to grow, thus approaching the set point again.
+Conversely, when KL-divergence grows above the set point,
+the controller increases β(t) (up to a certain value), thereby
+increasing the penalty for KL-divergence and forcing it to
+decrease. This effect is achieved by computing β(t) using
+Equation (7), below, which is an instance of nonlinear PI
+control:
+β(t) =
+Kp
+1 + exp(e(t)) −Ki
+t
+X
+j=0
+e(j) + βmin,
+(7)
+
+================================================================================
+PAGE 4
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+4
+∑
++
+"#
+1 + exp(* + )
+−". /
+012
+3
+* 4
+∑
++
++
+5(+)
+Objective
+−
+*(+)
+Desired
+KL Value
+"6(+)
+Feedback
+P
+I
+Fig. 2. The block diagram of PI controller. It uses the output KL-
+divergence at training step t as the feedback to the PI algorithm to
+compute β(t).
+where Kp and Ki are the constants. The ﬁrst term (on the
+right hand side) ranges between 0 and Kp thanks to the
+exponential function exp(.). Note that when error is large
+and positive (KL-diverge is below set point), the ﬁrst term
+approaches 0, leading to a lower β(t) that encourages KL-
+divergence to grow. Conversely, when error is large and
+negative (KL-divergence above set point), the ﬁrst term
+approaches its maximum (which is Kp), leading to a higher
+β(t) that encourages KL-divergence to shrink.
+The second term of the controller sums (integrates) past
+errors with a sampling period T (one training step in this
+paper). This creates a progressively stronger correction (un-
+til the sign of the error changes). The negative sign ensures
+that while errors remain positive (i.e., when KL-divergence
+is below set point), this term continues to decrease, whereas
+while errors remain negative (i.e., when KL-divergence is
+above set point), this term continues to increase. In both
+cases, the change forces β(t) in a direction that helps KL-
+divergence approach the set point. In particular, note that
+when the error becomes zero, the second term (and thus the
+entire right hand side) stops changing, allowing controller
+output, β(t), to stay at the same value that hopefully caused
+the zero error in the ﬁrst place. This allows the controller
+to “lock in” the value of β(t) that meets the KL-divergence
+set point. Finally, βmin is an application-speciﬁc constant. It
+effectively shifts the range within which β(t) is allowed to
+vary. This PI controller is illustrated in Fig. 2.
+3.1
+The Controllable FactorVAE Algorithm
+For disentangled representation learning, the total correla-
+tion (TC) term of FactorVAE may collapse to 0, leading to
+bad disentanglement. To deal with this issue, we propose a
+novel controllable FactorVAE, Control-FactorVAE, to stabi-
+lize the TC to a small value based on the actual value of TC
+during model training. Similar to ControlVAE, the objective
+function of Control-FactorVAE is expressed as
+Lf = Eqφ(z|x)[log pθ(x|z)] −KL(qφ(z|x)||p(z))
+−β(t)KL(q(z)||¯q(z)),
+(8)
+where β(t) is the output of the above designed PI controller
+using the output TC as feedback.
+3.2
+PI Parameter Tuning for ControlVAE
+One challenge of applying the PI control algorithm lies how
+to tune its parameters, Kp and Ki effectively. While optimal
+tuning of nonlinear controllers is non-trivial, in this paper
+we follow a very simple rule: tune these constants to ensure
+that reactions to errors are sufﬁciently smooth to allow
+gradual convergence. Let us ﬁrst consider the coefﬁcient
+Kp. Observe that the maximum (positive) error occurs when
+actual KL-divergence is close to zero. In this case, if vkl
+is the set point on KL-divergence, then the error, e(t), is
+approximated by e(t) ≈vkl −0 = vkl. When KL-divergence
+is too small, the VAE does not learn useful information from
+input data [21]. We need to assign β(t) a very small non-
+negative value, so that KL-divergence is encouraged to grow
+(when the resulting objective function is optimized). In other
+words, temporarily ignoring other terms in Equation (7), the
+contribution of the ﬁrst term alone should be sufﬁciently
+small:
+Kp
+1 + exp(vkl) ≤ϵ,
+(9)
+where ϵ is a small constant (e.g., 10−3 in our implemen-
+tation). The above (9) can also be rewritten as Kp
+≤
+(1 + exp(vkl))ϵ. Empirically, we ﬁnd that Kp = 0.01 leads
+to good performance and satisﬁes the above constraint.
+Conversely, when the actual KL-divergence is much
+larger than the desired value vkl, the error e(t) becomes
+a large negative value. As a result, the ﬁrst term in (7)
+becomes close to a constant, Kp. If the resulting larger value
+of β(t) is not enough to cause KL-divergence to shrink, one
+needs to gradually continue to increase β(t). This is the
+job of second term. The negative sign in front of that term
+ensures that when negative errors continue to accumulate,
+the positive output β(t) continues to increase. Since it takes
+lots of steps to train deep VAE models, the increase per
+step should be very small, favoring smaller values of Ki.
+Empirically we found that a value Ki between 10−3 and
+10−4 stabilizes the training. Note that, Ki should not be too
+small either, because it would then unnecessarily slow down
+the convergence.
+3.3
+Set Point Guidelines for ControlVAE
+The choice of desired value of KL-divergence (set point)
+is largely application speciﬁc. In general, when βmin ≤
+β(t) ≤βmax, the upper bound of expected KL-divergence
+is the value of KL-divergence as ControlVAE converges
+when β(t) = βmin, denoted by Vmax. Similarly, its lower
+bound, Vmin, can be deﬁned as the KL-divergence pro-
+duced by ControlVAE when β(t) = βmax. For feedback
+control to be most effective (i.e., not run against the above
+limits), the KL-divergence set point should vary in the
+range of [Vmin, Vmax]. Since ControlVAE is an end-to-end
+learning model, users can customize the desired value of
+KL-divergence (using KL-divergence of the original VAE as
+a reference) to meet their demand with respect to different
+applications. For instance, if some users prefer to improve
+the diversity of text generation and image generation, they
+can slightly increase the KL-divergence produced by the
+original VAE. Otherwise they can reduce the KL-divergence
+if they want to improve the generation accuracy.
+In this paper, we provide a simpliﬁed theoretical analysis
+about how to choose the set point if our goal is to improve
+the ELBO or the reconstruction accuracy over the basic VAE.
+Let d (d > 0) denote the optimal range of KL-divergence
+between ControlVAE and the basic VAE, and KLvae denote
+
+================================================================================
+PAGE 5
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+5
+the value of KL-divergence as the basic VAE converges.
+Then the KL-divergence of ControlVAE can be denoted by
+KLcvae = KLvae + d.
+(10)
+Therefore, the ELBO of the ControlVAE can be written as
+Lcvae = Eqφ(z|x)[log pθ(x|z)] −(KLvae + d)
+(11)
+In order to achieve a higher ELBO for ControlVAE, we
+want
+Lcvae −Lvae =
+Eqφ(z|x)[log pθ(x|z)] −Eqφ′(z0|x)[log pθ′(x|z0)] −d ≥0,
+(12)
+where z and z0 denote the latent variable of ControlVAE
+and the original VAE, respectively. Since the KL term mainly
+affects the encoder parameters, to simplify analysis, we may
+assume that θ ≈θ′.
+In order to obtain the range d, our next step is to
+bound the difference of reconstruction accuracy between
+ControlVAE and the basic VAE, Eqφ(z|x)[log pθ(x|z)] −
+Eqφ(z0|x)[log pθ(x|z0)]. Assuming the decoder to be Lips-
+chitz continuous [27], we have the following theorem.
+Theorem 1. Given the KL-divergence, KLvae, of the original
+VAE as it converges, we have
+Eqφ(z|x)[log pθ(x|z)]−Eqφ(z0|x)[log pθ(x|z0)] ≤
+p
+4(2KLvae + d).
+(13)
+Proof: please see it in Appendix A.
+Based on the above Theorem 1 and Eq. (12), we have
+0 ≤d ≤
+q
+4(2KLvae + d),
+(14)
+From the above equation, we can derive the range d:
+0 ≤d ≤2 + 2
+p
+2KLvae + 1.
+(15)
+Therefore, if we choose d in the above range, we can im-
+prove the ELBO of ControlVAE.
+3.4
+Summary of the PI Control Algorithm
+We summarize the proposed PI control algorithm in Algo-
+rithm 1. Our PI algorithm updates the hyperparameter, β(t),
+with the feedback from sampled KL-divergence at training
+step t. Line 6 computes the error between the desired KL-
+divergence, vkl(t), and the sampled ˆvkl(t). Line 7 to 9
+calculate the P term and I term for the PI algorithm, re-
+spectively. Note that, Line 10 and 11 is a popular constraint
+in PID/PI design, called anti-windup [28], [29]. It effectively
+disables the integral term of the controller when controller
+output gets out of range, not to exacerbate the out-of-range
+deviation. Line 13 is the calculated hyperparameter β(t) by
+PI algorithm in (7). Finally, Line 14 to 19 aim to limit β(t) to
+a certain range, [βmin, βmax].
+3.5
+Connection to Other Models
+We are going to illustrate the connection between Con-
+trolVAE and some other existing VAE models.
+Algorithm 1 PI algorithm.
+1: Input: desired KL vkl, coefﬁcients Kp, Ki, max/min
+value βmax, βmin, iterations N
+2: Output: hyperparameter β(t) at training step t
+3: Initialization: I(0) = 0, β(0) = 0
+4: for t = 1 to N do
+5:
+Sample KL-divergence, ˆvkl(t)
+6:
+e(t) ←vkl −ˆvkl(t)
+7:
+P(t) ←
+Kp
+1+exp(e(t))
+8:
+if βmin ≤β(t −1) ≤βmax then
+9:
+I(t) ←I(t −1) −Kie(t)
+10:
+else
+11:
+I(t) ←I(t −1)
+// Anti-windup
+12:
+end if
+13:
+β(t) ←P(t) + I(t) + βmin
+14:
+if β(t) > βmax then
+15:
+β(t) ←βmax
+16:
+end if
+17:
+if β(t) < βmin then
+18:
+β(t) ←βmin
+19:
+end if
+20:
+Return β(t)
+21: end for
+3.5.1
+Connection to Lagrange Multiplier
+The goal of ControlVAE is to dynamically tune the weight
+on KL term to stabilize the KL-divergence to a desired value,
+vkl. Inspired by literature [12], we can also formulate it as a
+constrained optimization problem
+max
+φ,θ
+Eqφ(z|x)[log pθ(x|z)]
+s.t.
+KL(qφ(z|x)||p(z)) −vkl = 0
+(16)
+The Lagrangian of this optimization problem is
+Lm = Eqφ(z|x)[log pθ(x|z)] −λ(KL(qφ(z|x)||p(z)) −vkl),
+(17)
+where λ is the Lagrange multiplier.
+The above problem could be solved by classic gradient
+descent-ascent. In particular, the gradient with respect to
+the Lagrange multiplier λ at the i-th iteration is given by
+dλ(i) = ∂Lm
+∂λ
+= vkl −KL(qφ(z|x)||p(z)) = e(i),
+(18)
+where e(i) is the error between the desired KL-divergence
+and the actual one, as deﬁned in Section 3. At training step
+i, we can update λ as follows:
+λ(i) = λ(i −1) −αdλ(i)
+= λ(i −1) −αe(i)
+(19)
+where α is the learning rate.
+After training the above model with t iterations, the hyper-
+parameter, λ, can be expressed by
+λ(t) = λ(0) −α
+t
+X
+i=0
+e(i).
+(20)
+When λ is initialized with 0, the above Eq. (20) becomes
+λ(t) = −α
+t
+X
+i=0
+e(i).
+(21)
+
+================================================================================
+PAGE 6
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+6
+It can be observed from the above formula that λ(t) is the
+same as I term of the designed PI algorithm in Eq.(7) when
+α = Ki. Thus, the optimization problem using Lagrange
+multiplier can be seen as a special case of ControlVAE. We
+also conduct experiments to compare the performance of
+ControlVAE with Lagrange multiplier method in Section 4.
+3.5.2
+Connection to VAE and β-VAE
+For the basic VAE, we have β = 1 on the KL term in the
+VAE objective. After model training, the KL-divergence of
+the basic VAE converges to a value, KLvae. When we set the
+target KL-divergence, vkl, to KLvae, ControlVAE becomes
+the basic VAE as the weight β(t) converges to 1 at the end
+of model training. For the β-VAE, it assigns a large and
+ﬁxed weight to the KL term. As long as we ﬁx the output
+of PI controller as a large value, ControlVAE then becomes
+β-VAE.
+3.6
+Applications of ControlVAE
+As a preliminary demonstration of the general applicability
+of the above approach and as an illustration of its customiz-
+ability, we apply ControlVAE to three different applications
+stated below.
+• Disentangling: We then apply the ControlVAE model
+to achieve a better trade-off between reconstruction
+quality and disentangling. As mentioned in Section 2.2,
+β-VAE (β > 1) assigns a large hyperparameter to the
+objective function to control the KL-divergence (infor-
+mation bottleneck), which, however, leads to a large
+reconstruction error. To mitigate this issue, we adopt
+ControlVAE to automatically adjust the hyperparam-
+eter β(t) based on the output KL-divergence during
+model training. Using the similar methodology in [16],
+we train a single model by gradually increasing KL-
+divergence from 0.5 to a desired value C with a step
+function α for every K training steps. Since β(t) > 1,
+we set βmin to 1 for the PI algorithm in (7). Following
+the PI tuning method above, the coefﬁcients Kp and Ki
+are set to 0.01 and 0.001, respectively.
+• Image generation: In this paper, we try to leverage
+ControlVAE to manipulate (slightly increase) the value
+of KL-divergence to improve the ELBO and reconstruc-
+tion quality over the basic VAE for image generation.
+Different from the original VAE (β(t) = 1), we extend
+the range of the hyperparameter, β(t), from 0 to 1 in
+our controlVAE model. Given a desired KL-divergence,
+controlVAE can automatically tune β(t) within that
+range. For this task, we use the same PI control al-
+gorithm and hyperparameters as the above language
+modeling.
+• Language modeling: We ﬁrst apply ControlVAE to
+solve the KL vanishing problem meanwhile improve
+the diversity of generated data. As mentioned in Sec-
+tion 2.1, the VAE models often suffer from KL vanishing
+in language modeling. The existing methods cannot
+completely solve the KL vanishing problem or explicitly
+manipulate the value of KL-divergence. In this paper,
+we adopt ControlVAE to control KL-divergence to a
+speciﬁed value to avoid KL vanishing using the output
+KL-divergence. Following PI tuning strategy in Sec-
+tion 3.2, we set Kp, Ki of the PI algorithm in (7) to
+0.01 and 0.0001, respectively. In addition, βmin is set to
+0 and the maximum value of β(t) is limited to 1.
+4
+EXPERIMENTS
+We evaluate the performance of ControlVAE on benchmark
+datasets in the three different applications mentioned above.
+4.1
+Datasets
+The datasets used for our experiments are introduced below.
+• Disentangling: 1) 2D Shapes [30]: it has 737, 280 binary
+64 × 64 images of 2D shapes with ﬁve ground truth
+factors (number of values): shape(3), scale(6), orienta-
+tion(40), x-position(32), y-position(32) [9].
+• Image generation: 1) CelebA(cropped version) [31]: It
+has 202, 599 RGB 128×128×3 images of celebrity faces.
+The data is split into 192, 599 and 10, 000 images for
+training and testing.
+• Language modeling: 1) Penn Tree Bank (PTB) [32]:
+it consists of 42, 068 training sentences, 3, 370 valida-
+tion sentences and 3, 761 testing sentences. 2) Switch-
+board(SW) [33]: it has 2400 two-sided telephone con-
+versations with manually transcribed speech and align-
+ment. The data is randomly split into 2316, 60 and 62
+dialog for training, validation and testing.
+4.2
+Model Conﬁgurations
+The detailed model conﬁgurations and hyperparameter set-
+tings for each model is presented in Appendix B.
+4.3
+Evaluation on Disentangled Representations
+First of all, we evaluate the performance of ControlVAE
+and Control-FactorVAE on the learning of disentangled
+representations using 2D Shapes data. We compare it with
+two baselines: FactorVAE [9] and β-VAE [16].
+Fig. 3 (a) and (b) shows the comparison of reconstruc-
+tion error and the hyperparameter β(t) (using 5 random
+seeds) for different models. We can observe from Fig. 3 (a)
+that ControlVAE (KL=16,18) has lower reconstruction error
+and variance than the other methods. This is because our
+ControlVAE automatically adjusts the hyperparameter, β(t),
+to stabilize the KL-divergence, while β-VAE and FactorVAE
+keep the hyperparameter unchanged during model training.
+In addition, the newly proposed Control-FactorVAE has
+slightly lower reconstruction error than the two baselines.
+Speciﬁcally, for ControlVAE (KL=18), the hyperparameter
+β(t) is large in the beginning in order to obtain good
+disentangling, and then it gradually drops to around 1.8 to
+improve reconstruction quality as the training converges, as
+shown in Fig. 3(b). In contrast, β-VAE (β = 100) and Factor-
+VAE have a large and ﬁxed weight on the KL-divergence
+in the objective so that its optimization algorithm tends
+to optimize the KL-divergence term, leading to a large
+reconstruction error. What is more, Fig. 3(c) illustrates an
+example of KL-divergence per factor in the latent code
+as training progresses and the total information capacity
+(KL-divergence) increases from 0.5 until to 18. We can see
+
+================================================================================
+PAGE 7
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+7
+0K
+200K
+400K
+600K
+800K 1000K 1200K
+Training steps
+20
+40
+60
+80
+100
+120
+140
+Reconstruction Loss
+beta-VAE-100
+Control-FactorVAE
+ControlVAE-KL-18
+ControlVAE-KL-16
+FactorVAE-10
+(a) Reconstruction loss
+0K
+200K
+400K
+600K
+800K 1000K 1200K
+Training steps
+0
+20
+40
+60
+80
+100
+Hyperparameter (t)
+beta-VAE-100
+Control-FactorVAE
+ControlVAE-KL-18
+ControlVAE-KL-16
+FactorVAE-10
+(b) β(t)
+0K
+200K
+400K
+600K
+800K
+1000K
+Training steps
+0
+3
+6
+9
+12
+15
+18
+KL Divergence
+z1
+z2 (y)
+z3 (Scale)
+z4 (Shape)
+z5
+z6 (x)
+z7 (Orientation)
+z8
+z9
+z10
+total KL
+(c) Disentangled factors
+Fig. 3. (a) (b) shows the comparison of reconstruction error and β(t) using 2D Shapes data over 5 random seeds. ControlVAE (KL=16, 18) and
+Control-FactorVAE have lower reconstruction errors and variance compared to the other methods. (c) shows an example about the disentangled
+factors in the latent variable as the total KL-divergence increases from 0.5 to 18 for ControlVAE (KL=18). Each curve with positive KL-divergence
+(except black one) represents one disentangled factor by ControlVAE.
+that ControlVAE disentangles all the ﬁve generative factors,
+starting from positional latents (x and y) to scale, followed
+by orientation and then shape.
+Next, we use two disentanglement metrics, mutual in-
+formation gap (MIG) [24] and robust MIG (RMIG) [20], to
+evaluate the disentanglement of different models. Table 1
+illustrates the comparison of MIG score for different meth-
+ods. It can be observed that ControlVAE (KL=16) has a
+comparable MIG but lower variance than FactorVAE and
+Control-FactorVAE. Here it is worth noting that FactorVAE
+and Control-FactorVAE add a Total Correlation (TC) term in
+the objective while ControlVAE does not. Besides, Control-
+FactorVAE (TC=0.3) and FactorVAE have comparable MIG
+scores, because they have the approximately equal weights
+after the models converge during training. We use MIG
+to measure average disentanglement score of four disen-
+tangled factors (scale, rotation, x position and y position),
+and we adopt RMIG, which is a robust version of MIG,
+to measure the score of each disentangled factor, as shown
+in Table 2. We can observe that Control-FactorVAE has the
+highest average RMIG score among them, because it can
+better disentangle the shape and scale factors. In addition,
+Control-FactorVAE, ControlVAE and FactorVAE have com-
+parable RMIG score on average. For the performance of each
+single factor, ControlVAE (KL=16) has a better disentangle-
+ment than the other methods in terms of positional x and y
+while FactorVAE disentangles the orientation well.
+Since there does not exist an exactly accurate metric
+to measure disentanglement, we also show the qualitative
+results of different models in Fig. 4. We can observe that
+ControlVAE and Control-FactorVAE can discover all the
+ﬁve generative factors: positional latent (x and y), scale,
+orientation and shape. However, β-VAE (β = 100) disen-
+tangles four generative factors except for entangling the
+scale and shape together (in the third row), while FactorVAE
+(γ = 10) does not disentangle position y very well in Fig. 4.
+Based on the above experimental results, we can conclude
+that ControlVAE and Control-FactorVAE achieve a better
+reconstruction quality than the baselines for the comparable
+disentanglement.
+4.4
+Evaluation on ELBO and Reconstruction
+We also demonstrate that ControlVAE can change the opti-
+mization trajectory to improve the ELBO and the reconstruc-
+tion quality over the basic VAE for image generation task.
+Here we follow the set point guidelines in Section 3.3 to
+choose the set point of KL-divergence, KL=145, to conduct
+experiments. We compare our method with the following
+baselines.
+• Lagrange
+multiplier
+(LM): it formulates the KL-
+divergence in the VAE objective as a constrained opti-
+mization problem using Lagrangian multiplier as men-
+tioned in Section 3.5.
+• β-VAE [16]: it assigns a large weight on the KL term to
+force the value of KL-divergence to be stabilized to a
+speciﬁed value.
+• VAE: It is a basic VAE model which consists of re-
+construction term and KL-divergence term without any
+weight or constraint.
+Fig. 5 (a) and (b) show the comparison of reconstruction
+error and ELBO under different set points of KL-divergence
+on CIFAR-10 dataset using 5 different random seeds during
+model training. We can observe from it that ControlVAE-
+KL (KL=145) has the highest ELBO and lowest reconstruc-
+tion error among them. This is because ControlVAE can
+achieve a good trade-off between reconstruction quality and
+KL-divergence to improve the optimization trajectory. The
+ELBO of Lagrange multiplier (LM) is slightly lower than the
+ControlVAE, because it suffers from local minima caused
+by the non-linear term. Moreover, ControlVAE outperforms
+β-VAE (β=30) in [16], because it uses dynamic learning to
+stabilize the KL-divergence while the latter assigns a large
+and ﬁxed hyper-parameter to the KL term. We also compare
+the stability performance of different method as illustrated
+in Fig. 5 (c). It can be observed that ControlVAE and β-VAE
+can stabilize the KL-divergence to a target value, while LM
+has a bias to its target value. In other words, LM is unable
+to precisely control the KL divergence to a speciﬁed value.
+We further use FID [34] and ELBO to evaluate the
+performance of ControlVAE using testing datasets, CIFAR-
+10 and CelebA, as illustrated in Table 3 and 4. It can be
+observed from them that ControlVAE outperforms the other
+methods in terms of FID and ELBO in the testing. Therefore,
+ControlVAE can improve the optimization trajectory and the
+
+================================================================================
+PAGE 8
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+8
+TABLE 1
+Performance comparison of different methods using MIG score, averaged over 5 random seeds. The higher is better. ControlVAE (KL=16) has a
+comparable MIG score but lower variance than the FactorVAE with the default parameters.
+Metric
+ControlVAE (KL=16)
+ControlVAE (KL=18)
+Control-FactorVAE
+β-VAE (β = 100)
+FactorVAE (γ = 10)
+MIG
+0.5628 ± 0.0222
+0.5432 ± 0.0281
+0.5620 ±0.0348
+0.5138 ± 0.0371
+0.5625 ± 0.0443
+TABLE 2
+Comparison of RMIG for different methods averaged over 5 random seeds. The higher is better. Control-FactorVAE has a higher RMIG score than
+the other methods.
+Metric
+pos. x
+pos. y
+Shape
+Scale
+Orientation
+RMIG
+ControlVAE (KL=16)
+0.7490
+0.7413
+0.0958
+0.6288
+0.1037
+0.4637
+ControlVAE (KL=18)
+0.7229
+0.7221
+0.0701
+0.6404
+0.0582
+0.4427
+Control-FactorVAE
+0.7273
+0.7442
+0.1467
+0.6996
+0.0680
+0.4772
+β-VAE (β = 100)
+0.7112
+0.7014
+0.1325
+0.5386
+0.0819
+0.4331
+FactorVAE (γ = 10)
+0.7482
+0.7276
+0.1383
+0.6262
+0.1412
+0.4763
+ControlVAE (KL=16)
+!-VAE (! = 100)
+x
+y
+scale
+orient
+shape
+FactorVAE (! = 10)
+x
+y
+scale
+orient
+shape
+Control-FactorVAE (TC=0.3)
+Fig. 4. Rows: latent traversals ordered by the value of KL-divergence with the prior in a descending order. Following work [16], we initialize the latent
+representation from a seed image, and then traverse a single latent dimension in a range of [−3, 3], while keeping the remaining latent dimensions
+ﬁxed. ControlVAE and Control-FactorVAE can disentangle all the ﬁve generative factors for 2D Shapes data, while β-VAE entangles the scale and
+shape (in 3rd row) and FactorVAE does not disentangle y position very well.
+reconstruction quality for image generation via choosing the
+desired value of KL-divergence from our derived set points.
+4.5
+Evaluation on Language Modeling
+Finally, we compare the performance of ControlVAE with
+the following baselines for mitigating KL vanishing in text
+generation [10].
+TABLE 3
+Performance comparison for different methods using ELBO and FID on
+CIFAR-10 data set averaged over 5 random seeds.
+Methods/metric
+ELBO
+FID
+VAE (KL=118)
+-372.10 ± 0.64
+135.25 ± 0.31
+ControlVAE (KL=145)
+-365.18 ± 0.37
+122.36 ± 0.33
+LM (KL=145)
+-366.87 ± 0.90
+124.76 ± 0.58
+β-VAE (KL=145)
+-388.82 ± 0.76
+134.05 ± 0.54
+
+================================================================================
+PAGE 9
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+9
+0K
+100K
+200K
+300K
+400K
+Training steps
+600
+550
+500
+450
+400
+350
+ELBO
+beta-VAE
+VAE
+LM
+ControlVAE
+300K
+350K
+400K
+380
+378
+376
+374
+372
+370
+(a) ELBO
+0K
+100K
+200K
+300K
+400K
+Training steps
+200
+225
+250
+275
+300
+325
+350
+375
+Reconstruction Loss
+beta-VAE
+VAE
+LM
+ControlVAE
+300K
+350K
+400K
+226
+228
+230
+232
+234
+(b) Reconstruction loss
+0K
+100K
+200K
+300K
+400K
+Training steps
+110
+115
+120
+125
+130
+135
+140
+145
+KL Divergence
+beta-VAE
+VAE
+LM
+ControlVAE
+(c) KL-divergence
+Fig. 5. Performance comparison for different methods on the CIFAR-10 averaged over 5 random seeds. Fig.(a)(b) shows that ControlVAE has a
+higher ELBO and lower reconstruction loss than the other methods given the desired KL-divergence 145. Fig.(c) illustrates that ControlVAE is able to
+stabilize the KL-divergence to the target value, 145, while Lagrange multiplier (LM) method has a bias so that it cannot stabilize the KL-divergence.
+TABLE 4
+Performance comparison for different methods using ELBO and FID on
+CelebA data set using 5 random seeds.
+Methods/metric
+ELBO
+FID
+VAE (KL=127)
+-472.21 ± 0.52
+89.33 ± 0.51
+ControlVAE (KL=155)
+-468.93 ± 0.71
+86.91 ± 0.49
+LM (KL=155)
+-469.09 ± 0.85
+87.01 ± 0.37
+β-VAE (KL=155)
+-494.06 ± 0.80
+90.27 ± 0.40
+• Cost annealing [10]: This method gradually increases
+the hyperparameter on KL-divergence from 0 until to 1
+after N training steps using sigmoid function.
+• Cyclical annealing [21]: This method splits the training
+process into M cycles and each increases the hyperpa-
+rameter from 0 until to 1 using a linear function.
+Fig. 6 illustrates the comparison results of KL diver-
+gence, reconstruction loss and hyperparamter, β(t), for
+different methods on the PTB dataset. Note that, here
+ControlVAE-KL-v means we set the KL-divergence to a
+desired value v (e.g., 3) for our PI controller following the
+set point guidelines in Section 3.3. Cost-annealing-v means
+we gradually increase the hyperparameter, β(t), from 0
+until to 1 after v steps using sigmoid function. We observe
+from Fig. 6(a) that ControlVAE (KL=1.5, 3) and Cyclical
+annealing (4, 8 cycles) can avert the KL vanishing. However,
+our ControlVAE is able to stabilize the KL-divergence while
+cyclical annealing could not. Moreover, our method has a
+lower reconstruction loss than the cyclical annealing in Fig. 6
+(b). Cost annealing method still suffers from KL vanishing,
+because we use the Transformer [35] as the decoder, which
+can predict the current data based on previous ground-
+truth data. In addition, we can observe from Fig. 6 (c) that
+ControlVAE improves the ELBO over the baselines, which
+means it can change the optimization trajectory. Fig. 6 (d)
+illustrates the tuning result of β(t) by ControlVAE compared
+with other methods. We can discover that our β(t) gradually
+converges to around a certain value. Note that, here β(t) of
+ControlVAE does not converge to 1 because we slightly in-
+crease the value of KL-divergence (produced by the original
+VAE) in order to improve the diversity of generated data.
+In order to further demonstrate ControlVAE can improve
+the diversity of generated text, we apply it to dialog-
+response generation using the Switchboard(SW) dataset.
+Following [36], we adopt a conditional VAE [36] that gen-
+erates dialog conditioned on the previous response. We use
+metric Dis-n [37] and self-BLEU [38] (with 1000 sampled
+results) to measure the diversity of generated data, and
+perplexity (PPL) [39] to measure how well the probability
+distribution predicts a sample. Table 5 illustrates the com-
+parison results for different approaches. We can observe
+that ControlVAE has more distinct grams and lower self-
+BLEU than the baselines when the desired KL-divergence
+is set to 35 and 25. In addition, it has lower PPL than
+the other methods. Thus, we can conclude that ControlVAE
+can improve the diversity of generated data and generation
+performance. We also illustrate some examples of generated
+dialog by ControlVAE in Appendix C.
+5
+ABLATION STUDIES
+In this section, we conduct ablation studies to study the
+impact of hyper-parameters on the performance of the pro-
+posed ControlVAE.
+5.1
+Effect of Set Points of KL-divergence on Disentan-
+glement
+We ﬁrst study the inﬂuence of different target values, C,
+of KL-divergence on the disentanglement representation
+learning. We change the target KL-divergence C from 16
+to 19 with step 1 while keeping the other parameters un-
+changed. Table 6 illustrates the RMIG score of ﬁve disen-
+tangled factors and the overall score. We can observe from
+it that ControlVAE has the highest RMIG score on average
+when KL = 16, since it disentangles three factors: position
+x, y and shape, better than the other KL values. In addition,
+when the target KL-divergence is too large (e.g., KL = 19),
+it may hurt the performance of disentanglement. This is
+because when the KL-divergence is increased, multiple la-
+tent factors may transmit through the information channels
+together.
+5.2
+Effect of Step Value on Disentanglement
+For disentanglement representation learning, ControlVAE
+uses an annealing method to increase the target KL-
+divergence C with step s every K = 5, 000 iterations.
+
+================================================================================
+PAGE 10
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+10
+0K
+20K
+40K
+60K
+80K
+Training steps
+0
+5
+10
+15
+20
+KL divergence
+ControlVAE-KL-1.5
+ControlVAE-KL-3
+Cost-anneal-10K
+Cost-anneal-20K
+Cyclical-anneal-4
+Cyclical-anneal-8
+(a) KL divergence
+0K
+20K
+40K
+60K
+80K
+Training steps
+2.2
+2.4
+2.6
+2.8
+3.0
+3.2
+3.4
+3.6
+Reconstruction Loss
+ControlVAE-KL-1.5
+ControlVAE-KL-3
+Cost-anneal-10K
+Cost-anneal-20K
+Cyclical-anneal-4
+Cyclical-anneal-8
+(b) Reconstruction loss
+0K
+20K
+40K
+60K
+80K
+Training steps
+100
+95
+90
+85
+80
+75
+70
+ELBO
+ControlVAE-KL-1.5
+ControlVAE-KL-3
+Cost-anneal-10K
+Cost-anneal-20K
+Cyclical-anneal-4
+Cyclical-anneal-8
+(c) ELBO
+0K
+20K
+40K
+60K
+80K
+Training steps
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Hyperparameter β(t)
+ControlVAE-KL-1.5
+ControlVAE-KL-3
+Cost-anneal-10K
+Cost-anneal-20K
+Cyclical-anneal-4
+Cyclical-anneal-8
+(d) β(t)
+Fig. 6. Performance comparison for different methods on the PTB data. (a) shows that ControlVAE and Cyclical annealing (4, 8 cycles) can avert
+KL vanishing, while Cost annealing still suffers from KL vanishing after 20K and 50K training steps. Moreover, ControlVAE can control the KL-
+divergence and also has lower reconstruction errors than the other methods in (b). Fig. (c) illustrates that ControlVAE has higher ELBO than the
+baselines.
+TABLE 5
+Performance comparison for different methods on dialog-generation using SW data over 5 random seeds. Dis-n: higher is better. PPL: lower is
+better, and self-BLEU lower is better.
+Methods/metric
+Dis-1
+Dis-2
+self-BLEU-2
+self-BLEU-3
+PPL
+ControlVAE-KL-35
+6.27K ± 41
+95.86K ± 1.02K
+0.663 ± 0.012
+0.447 ± 0.013
+8.81 ± 0.05
+ControlVAE-KL-25
+6.10K ± 60
+83.15K ± 4.00K
+0.698 ± 0.006
+0.495 ± 0.014
+12.47 ± 0.07
+Cost anneal-KL-17
+5.71K ± 87
+69.60K ± 1.53K
+0.721 ± 0.010
+0.536 ± 0.008
+16.82 ± 0.11
+Cyclical (KL = 21.5)
+5.79K ± 81
+71.63K ± 2.04K
+0.710 ± 0.007
+0.524 ± 0.008
+17.81 ± 0.33
+TABLE 6
+RMIG score for different target KL-divergence averaged over 5 random
+seeds. The higher is better.
+Metric
+KL=16
+KL=17
+KL=18
+KL=19
+pos. x
+0.7490
+0.7477
+0.7229
+0.7136
+pos. y
+0.7413
+0.7324
+0.7221
+0.7074
+Shape
+0.0958
+0.0795
+0.0701
+0.0721
+Scale
+0.6288
+0.6206
+0.6404
+0.6035
+Orientation
+0.0178
+0.0177
+0.0582
+0.0126
+RMIG
+0.4637
+0.4396
+0.4427
+0.4218
+Hence, we try to learn how the step value, s, impacts the
+disentanglement. Table 7 shows the comparison results of
+RMIG under different step values. It can be seen that when
+the step value s = 0.15, ControlVAE has the best disen-
+tanglement performance. Besides, it can better disentangle
+the position x factor and orientation when s = 0.05 and
+s = 0.2, respectively. We also ﬁnd that the RMIG score of
+ControlVAE may decrease if the step value is too large, due
+to the fact that multiple factors would be entangled together
+with a large KL-divergence (information bottleneck).
+
+================================================================================
+PAGE 11
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+11
+TABLE 7
+RMIG score for different step values averaged over 5 random seeds.
+The higher is better.
+Metric
+s = 0.05
+s = 0.1
+s = 0.15
+s = 0.2
+pos. x
+0.7520
+0.7391
+0.7490
+0.7210
+pos. y
+0.7317
+0.7405
+0.7413
+0.7205
+Shape
+0.0749
+0.0488
+0.0958
+0.0340
+Scale
+0.5695
+0.5916
+0.6288
+0.6159
+Orientation
+0.0551
+0.0467
+0.0178
+0.0608
+RMIG
+0.4366
+0.433
+0.4637
+0.4304
+5.3
+Effect of Batch Size on ELBO
+Next, we study how the batch size of model training in-
+ﬂuences the ELBO on the image generation task. In our
+experiment, we change batch size from 50 to 150 to evaluate
+the performance of ControlVAE on the CIFAR10 data set.
+Table 8 illustrates the ELBO of ControlVAE under different
+batch sizes. It can be observed from this table that the ELBO
+of ControlVAE is higher when trained with a large bath size
+than that with small batch size, 50. The main reason is that
+the output KL divergence is not very stable when the bath
+size is small during model training. Hence, we need to use
+a large batch size, such as 100, to train our model.
+TABLE 8
+ELBO of ControlVAE under different batch sizes averaged over 5
+random seeds. The higher is better.
+Metric
+batch =50
+batch =100
+batch =150
+ELBO
+-375.99 ± 1.82
+-368.18 ± 1.00
+-370.23 ± 0.82
+5.4
+Effect of Embedding Size on ELBO
+We also study the inﬂuence of embedding size of latent
+space, z, on the ELBO for image generation task. In this
+paper, the embedding size, 100, 200, and 500 are used to
+conduct experiments on the CIFAR10 data set. In Table 9,
+we can see that when the embedding size of latent variable
+z is set to 200, ControlVAE has the highest ELBO.
+TABLE 9
+ELBO comparison under different embedding sizes of latent variable
+over 5 random seeds. The higher is better.
+Metric
+z = 100
+z = 200
+z = 500
+ELBO
+-365.18 ± 0.37
+-361.80 ± 0.86
+-364.17 ± 1.25
+6
+RELATED WORK
+There are many work involving a trade-off between re-
+construction and KL-divergence for VAEs applications. For
+disentangled representation learning, researchers proposed
+β-VAE (β > 1) [8], [16] that assigns a large and ﬁxed hyper-
+parameter, β, to put more emphasis on the KL divergence to
+encourage disentangled latent representations. It, however,
+sacriﬁce the reconstruction quality in order to obtain better
+disentangling. Then some follow-up work [9], [24] further
+factorize the KL-divergence term to improve the reconstruc-
+tion quality. However, these methods still assign a ﬁxed
+and large hyperparameter to the decomposed terms in the
+objective, resulting in high reconstruction error. In contrast,
+ControlVAE dynamically tunes β during optimization to
+achieve better disentangling and reconstruction quality.
+In order to improve the sample generation quality of
+VAEs [14], [15], [17], [40], [41], some researchers tried to
+reduce the weight of KL-divergence to make the decoder
+produce sharper outputs. Though they can obtain impres-
+sive sample quality, they suffer severely from the trade-off
+in the way that the latent distribution is far away from
+the prior. Recent studies adopted a constrained optimiza-
+tion for reconstruction error [12], [13] to achieve the trade-
+off between reconstruction error and KL-divergence. They
+may suffer from posterior collapse if the inference network
+fails to cover the latent space while our can totally avert
+posterior collapse. Moreover, different from their work, we
+try to optimize KL-divergence (information bottleneck) as a
+constraint. Our method and theirs complement each other
+for different applications.
+In language modeling, VAE often suffers from KL van-
+ishing, due to a powerful decoder, such as Transformer [35]
+and LSTM. To remedy this issue, one popular way is to
+add a hyperparameter β on the KL term [10], [21], and then
+gradually increases it from 0 until 1. However, the existing
+methods [10], [21], [42], such as KL cost annealing and cycli-
+cal annealing, cannot totally solve KL vanishing or explicitly
+control the value of KL-divergence since they blindly change
+β without observing the actual KL-divergence during model
+training. Conversely, our approach can avert KL vanishing
+and stabilize the KL-divergence to a desired value.
+7
+CONCLUSION
+In this paper, we proposed a general controllable VAE
+framework, ControlVAE, that combines automatic control
+with the basic VAE framework to improve the performance
+of the VAE models. A novel non-linear PI controller was de-
+signed to control the value of KL divergence during model
+training. We also developed a new variant of ControlVAE,
+Control-FactorVAE, to improve the disentanglement. In ad-
+dition, simpliﬁed theoretical analysis was provided to help
+choose the set points of KL-divergence for our method.
+Then we presented the connections between ControlVAE
+and other models. The evaluation results showed that Con-
+trolVAE is able to improve the ELBO over the basic VAE
+by changing its optimization trajectory on the task of image
+generation. For disentangled representation learning, it sig-
+niﬁcantly improves the reconstruction quality while achiev-
+ing a comparable disentanglement with the best baselines.
+We also demonstrated that ControlVAE can totally avert the
+KL-vanishing (posterior collapse) problem and control the
+diversity of generated data for language modeling.
+ACKNOWLEDGEMENTS
+Research reported in this paper was sponsored in part by
+DARPA award W911NF-17-C-0099, DTRA award HDTRA1-
+18-1-0026, and the Army Research Laboratory under Coop-
+erative Agreements W911NF-09-2-0053 and W911NF-17-2-
+0196.
+
+================================================================================
+PAGE 12
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+12
+REFERENCES
+[1]
+D. P. Kingma and M. Welling, “Auto-encoding variational bayes,”
+arXiv preprint arXiv:1312.6114, 2013.
+[2]
+D. J. Rezende, S. Mohamed, and D. Wierstra, “Stochastic back-
+propagation and approximate inference in deep generative mod-
+els,” arXiv preprint arXiv:1401.4082, 2014.
+[3]
+X. Yan, J. Yang, K. Sohn, and H. Lee, “Attribute2image: Con-
+ditional image generation from visual attributes,” in European
+Conference on Computer Vision.
+Springer, 2016, pp. 776–791.
+[4]
+M.-Y. Liu, T. Breuel, and J. Kautz, “Unsupervised image-to-image
+translation networks,” in Advances in neural information processing
+systems, 2017, pp. 700–708.
+[5]
+A. Zhang, Z. C. Lipton, M. Li, and A. J. Smola, Dive into Deep
+Learning, 2020, https://d2l.ai.
+[6]
+W. Wang, Z. Gan, H. Xu, R. Zhang, G. Wang, D. Shen, C. Chen,
+and L. Carin, “Topic-guided variational autoencoders for text
+generation,” arXiv preprint arXiv:1903.07137, 2019.
+[7]
+Z. Hu, Z. Yang, X. Liang, R. Salakhutdinov, and E. P. Xing,
+“Toward controlled generation of text,” in Proceedings of the 34th
+International Conference on Machine Learning-Volume 70. JMLR. org,
+2017, pp. 1587–1596.
+[8]
+I. Higgins, L. Matthey, A. Pal, C. Burgess, X. Glorot, M. Botvinick,
+S. Mohamed, and A. Lerchner, “beta-vae: Learning basic visual
+concepts with a constrained variational framework.” ICLR, vol. 2,
+no. 5, p. 6, 2017.
+[9]
+H. Kim and A. Mnih, “Disentangling by factorising,” in Interna-
+tional Conference on Machine Learning, 2018, pp. 2654–2663.
+[10] S. R. Bowman, L. Vilnis, O. Vinyals, A. M. Dai, R. Jozefowicz, and
+S. Bengio, “Generating sentences from a continuous space,” arXiv
+preprint arXiv:1511.06349, 2015.
+[11] E. L. Denton et al., “Unsupervised learning of disentangled repre-
+sentations from video,” in Advances in neural information processing
+systems, 2017, pp. 4414–4423.
+[12] D. J. Rezende and F. Viola, “Taming vaes,” arXiv preprint
+arXiv:1810.00597, 2018.
+[13] A. Klushyn, N. Chen, R. Kurle, B. Cseke, and P. van der Smagt,
+“Learning hierarchical priors in vaes,” in Advances in Neural Infor-
+mation Processing Systems, 2019, pp. 2866–2875.
+[14] A. A. Alemi, B. Poole, I. Fischer, J. V. Dillon, R. A. Saurous, and
+K. Murphy, “Fixing a broken elbo,” arXiv preprint arXiv:1711.00464,
+2017.
+[15] S. Zhao, J. Song, and S. Ermon, “Infovae: Balancing learning and
+inference in variational autoencoders,” in Proceedings of the AAAI
+Conference on Artiﬁcial Intelligence, vol. 33, 2019, pp. 5885–5892.
+[16] C. P. Burgess, I. Higgins, A. Pal, L. Matthey, N. Watters, G. Des-
+jardins, and A. Lerchner, “Understanding disentangling in beta-
+vae,” arXiv preprint arXiv:1804.03599, 2018.
+[17] B. Dai and D. Wipf, “Diagnosing and enhancing vae models,”
+arXiv preprint arXiv:1903.05789, 2019.
+[18] A. Asperti and M. Trentin, “Balancing reconstruction error and
+kullback-leibler divergence in variational autoencoders,” arXiv
+preprint arXiv:2002.07514, 2020.
+[19] H. Shao, S. Yao, D. Sun, A. Zhang, S. Liu, D. Liu, J. Wang,
+and T. Abdelzaher, “Controlvae: Controllable variational autoen-
+coder,” Proceedings of the 37th International Conference on Machine
+Learning (ICML), 2020.
+[20] K. Do and T. Tran, “Theory and evaluation metrics for learning
+disentangled representations.” in ICLR, 2020.
+[21] X. Liu, J. Gao, A. Celikyilmaz, L. Carin et al., “Cyclical annealing
+schedule: A simple approach to mitigating kl vanishing,” arXiv
+preprint arXiv:1903.10145, 2019.
+[22] K. J. ˚Astr¨om, T. H¨agglund, and K. J. Astrom, Advanced PID con-
+trol.
+ISA-The Instrumentation, Systems, and Automation Society
+Research Triangle . . . , 2006, vol. 461.
+[23] J. L. Hellerstein, Y. Diao, S. Parekh, and D. M. Tilbury, Feedback
+control of computing systems.
+John Wiley & Sons, 2004.
+[24] T. Q. Chen, X. Li, R. B. Grosse, and D. K. Duvenaud, “Isolating
+sources of disentanglement in variational autoencoders,” in Ad-
+vances in Neural Information Processing Systems, 2018, pp. 2610–2620.
+[25] Y. Bengio, A. Courville, and P. Vincent, “Representation learning:
+A review and new perspectives,” IEEE transactions on pattern
+analysis and machine intelligence, vol. 35, no. 8, pp. 1798–1828, 2013.
+[26] S. Watanabe, “Information theoretical analysis of multivariate
+correlation,” IBM Journal of research and development, vol. 4, no. 1,
+pp. 66–82, 1960.
+[27] A. Virmaux and K. Scaman, “Lipschitz regularity of deep neural
+networks: analysis and efﬁcient estimation,” in Advances in Neural
+Information Processing Systems, 2018, pp. 3835–3844.
+[28] A. T. Azar and F. E. Serrano, “Design and modeling of anti wind
+up pid controllers,” in Complex system modelling and control through
+intelligent soft computations.
+Springer, 2015, pp. 1–44.
+[29] Y. Peng, D. Vrancic, and R. Hanus, “Anti-windup, bumpless, and
+conditioned transfer techniques for pid controllers,” IEEE Control
+systems magazine, vol. 16, no. 4, pp. 48–57, 1996.
+[30] L. Matthey, I. Higgins, D. Hassabis, and A. Lerchner, “dsprites:
+Disentanglement
+testing
+sprites
+dataset,”
+URL
+https://github.
+com/deepmind/dsprites-dataset/.[Accessed on: 2018-05-08], 2017.
+[31] Z. Liu, P. Luo, X. Wang, and X. Tang, “Deep learning face attributes
+in the wild,” in Proceedings of the IEEE international conference on
+computer vision, 2015, pp. 3730–3738.
+[32] M. Marcus, B. Santorini, and M. A. Marcinkiewicz, “Building a
+large annotated corpus of english: The penn treebank,” Technical
+report, 1993.
+[33] J. Godfrey and E. Holliman, “Switchboard-1 release 2-linguistic
+data consortium,” SWITCHBOARD: A User’s Manual, 1997.
+[34] M. Lucic, K. Kurach, M. Michalski, S. Gelly, and O. Bousquet,
+“Are gans created equal? a large-scale study,” in Advances in neural
+information processing systems, 2018, pp. 700–709.
+[35] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N.
+Gomez, Ł. Kaiser, and I. Polosukhin, “Attention is all you need,”
+in Advances in neural information processing systems, 2017, pp. 5998–
+6008.
+[36] T. Zhao, R. Zhao, and M. Eskenazi, “Learning discourse-level
+diversity for neural dialog models using conditional variational
+autoencoders,” arXiv preprint arXiv:1703.10960, 2017.
+[37] J. Xu, X. Ren, J. Lin, and X. Sun, “Dp-gan: Diversity-promoting
+generative adversarial network for generating informative and
+diversiﬁed text,” arXiv preprint arXiv:1802.01345, 2018.
+[38] Y. Zhu, S. Lu, L. Zheng, J. Guo, W. Zhang, J. Wang, and Y. Yu,
+“Texygen: A benchmarking platform for text generation models,”
+in The 41st International ACM SIGIR Conference on Research &
+Development in Information Retrieval, 2018, pp. 1097–1100.
+[39] F. Jelinek, R. L. Mercer, L. R. Bahl, and J. K. Baker, “Perplexity—a
+measure of the difﬁculty of speech recognition tasks,” The Journal
+of the Acoustical Society of America, vol. 62, no. S1, pp. S63–S63, 1977.
+[40] Z. Xiao, Q. Yan, Y. Chen, and Y. Amit, “Generative latent ﬂow: A
+framework for non-adversarial image generation,” arXiv preprint
+arXiv:1905.10485, 2019.
+[41] P. Ghosh, M. S. Sajjadi, A. Vergari, M. Black, and B. Sch¨olkopf,
+“From variational to deterministic autoencoders,” arXiv preprint
+arXiv:1903.12436, 2019.
+[42] Z. Yang, Z. Hu, R. Salakhutdinov, and T. Berg-Kirkpatrick, “Im-
+proved variational autoencoders for text modeling using dilated
+convolutions,” in Proceedings of the 34th International Conference on
+Machine Learning-Volume 70.
+JMLR. org, 2017, pp. 3881–3890.
+[43] T. Miyato, T. Kataoka, M. Koyama, and Y. Yoshida, “Spectral
+normalization for generative adversarial networks,” arXiv preprint
+arXiv:1802.05957, 2018.
+[44] Z. Hu, H. Shi, B. Tan, W. Wang, Z. Yang, T. Zhao, J. He, L. Qin,
+D. Wang et al., “Texar: A modularized, versatile, and extensible
+toolkit for text generation,” in ACL 2019, System Demonstrations,
+2019.
+
+================================================================================
+PAGE 13
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+13
+APPENDIX A
+PROOF OF THEOREM 1
+We are going to prove the Theorem 1 below.
+Proof. Assuming the decoder to be k-Lipschitz continuous,
+we have
+Eqφ(z|x)[log pθ(x|z)]−Eqφ′ (z0|x)[log pθ(x|z0)] ≤k∥E[z]−E[z0]∥,
+(22)
+where k is the Lipschitz constant, and we can assume
+k = 1 for simplicity, since this is achievable if spectral
+normalization [43] is used.
+Our next step is to compute the bound of ∥E[z]−E[z0]∥.
+Both z and z0 follow Gaussian distributions with diagonal
+covariance, q(z0|x) ≡N(µ1, σ1) and q(z|x) ≡N(µ2, σ2),
+respectively. Namely, they can be denoted by z0 = µ1 +ϵσ1
+and z = µ2 +ϵσ2, where ϵ ∈N(0, I). The prior distribution
+is always unit Gaussian: p(z) ∼N(0, I). According to [1],
+the KL-divergence term of the basic VAE can be expressed
+as
+KLvae = 1
+2
+N
+X
+n=1
+ µ2
+1,n + σ2
+1,n −1 −log σ2
+1,n
+
+(23)
+It is easy to prove that σ2
+1,n −1 −log σ2
+1,n ≥0:
+Proof. Let σ2
+1,n be x, then we need to prove x−1−log x ≥0.
+Let g(x) = x −1 −log x. When x = 1, g(x) can get the
+minimal value, g(1) = 0. Thus, we can obtain σ2
+1,n −1 −
+log σ2
+1,n ≥0.
+Therefore, Eq. (23) can be expressed as
+KLvae ≥1
+2
+N
+X
+n=1
+µ2
+1,n = 1
+2||µ1||2
+(24)
+Similarly, for the KL-divergence of ControlVAE, we have
+KLcvae = KLvae + d ≥1
+2
+N
+X
+n=1
+µ2
+2,n = 1
+2||µ2||2.
+(25)
+Adding Eq. (24) to (25), we can have
+||µ1||2 + ||µ2||2 ≤4KLvae + 2d
+(26)
+According to norm squared inequality, we can have
+||µ1 −µ2||2 ≤2||µ1||2 + 2||µ2||2 ≤8KLvae + 4d
+(27)
+Since µ1 and µ2 denote the mean of latent variables z0 and
+z, we have
+||E[z0] −E[z]|| = ||µ1 −µ2|| ≤
+q
+4(2KLvae + d).
+(28)
+Hence, based on (22) and (28), we can get the following
+bound
+Eqφ(z|x)[log pθ(x|z)]−Eqφ(z0|x)[log pθ(x|z0)] ≤
+q
+4(2KLvae + d).
+(29)
+APPENDIX B
+MODEL CONFIGURATIONS AND HYPERPARAMETER
+SETTINGS
+We summarize the detailed model conﬁgurations and hy-
+perparameter settings for ControlVAE in the following three
+applications: language modeling, disentanglement repre-
+sentation learning and image generation.
+B.1
+Experimental Details for Disentangling
+Following the same model architecture of β-VAE [8], we
+adopt a convolutional layer and deconvolutional layer for
+our experiments. We use Adam optimizer with β1 = 0.90,
+β2 = 0.99 and a learning rate tuned from 10−4. We set
+Kp and Ki for PI algorithm to 0.01 and 0.001, respec-
+tively. For the step function, we set the step, s, to 0.15
+per K = 5, 000 training steps as the information capacity
+(desired KL- divergence) increases from 0.5 until 18 for 2D
+Shape data. ControlVAE uses the same encoder and decoder
+architecture as β-VAE except for plugging in PI control
+algorithm, illustrated in Table 10.
+TABLE 10
+Encoder and decoder architecture for disentangled representation
+learning on 2D Shapes data.
+Encoder
+Decoder
+Input 64 × 64 binary image
+Input ∈R10
+4 × 4 conv. 32 ReLU. stride 2
+FC. 256 ReLU.
+4 × 4 conv. 32 ReLU. stride 2
+4 × 4 upconv. 256 ReLU.
+4 × 4 conv. 64 ReLU. stride 2
+4 × 4 upconv. 64 ReLU. stride 2.
+4 × 4 conv. 64 ReLU. stride 2
+4 × 4 upconv. 64 ReLU. stride 2
+4 × 4 conv. 256 ReLU.
+4 × 4 upconv. 32 ReLU. stride 2
+FC 256. FC. 2 × 10
+4 × 4 upconv. 32 ReLU. stride 2
+B.2
+Experimental Details for Image Generation
+Similar to the architecture of β-VAE, we use a convolu-
+tional layer with batch normalization as the encoder and
+a deconvolutional layer with batch normalization for our
+experiments. We use Adam optimizer with β1 = 0.90,
+β2 = 0.99 and a learning rate 10−4 for CelebA data. The
+size of latent variable is set to 500, because we ﬁnd it has a
+better reconstruction quality than 200 and 400. In addition,
+we set the desired value of KL-divergence to 170 (same as
+the original VAE), 180, and 200. For PI control algorithm, we
+set Kp and Ki to 0.01 and 0.0001, respectively. We also use
+the same encoder and decoder architecture as β-VAE above
+except that we add the batch normalization to improve the
+stability of model training, as shown in Table 11.
+TABLE 11
+Encoder and decoder architecture for image generation on CelebA
+data.
+Encoder
+Decoder
+Input 128 × 128 × 3 RGB image
+Input ∈R500
+4 × 4 conv. 32 ReLU. stride 2
+FC. 256 ReLU.
+4 × 4 conv. 32 ReLU. stride 2
+4 × 4 upconv. 256 ReLU. stride 2
+4 × 4 conv. 64 ReLU. stride 2
+4 × 4 upconv. 64 ReLU. stride 2.
+4 × 4 conv. 64 ReLU. stride 2
+4 × 4 upconv. 64 ReLU. stride 2
+4 × 4 conv. 256 ReLU. stride 2
+4 × 4 upconv. 32 ReLU. stride 2
+FC 4096. FC.2 × 500
+4 × 4 upconv. 32 ReLU. stride 2
+
+================================================================================
+PAGE 14
+================================================================================
+
+IEEE TRANSACTIONS ON PATTERN ANALYSIS AND MACHINE INTELLIGENCE, VOL. **, NO. *, JULY 2020
+14
+B.3
+Experimental Details for Language Modeling
+For text generation on PTB data, we build the ControlVAE
+model on the basic VAE model, as in [10]. We use one-layer
+LSTM as the encoder and a three-layer Transformer with
+eight heads as the decoder and a Multi-Layer Perceptron
+(MLP) to learn the latent variable z. The maximum sequence
+length for LSTM and Transformer is set to 100, respectively.
+And the size of latent variable is set to 64. Then we set the di-
+mension of word embedding to 256 and the batch size to 32.
+In addition, the dropout is 0.2 for LSTM and Transformer.
+Adam optimization with the learning rate 0.001 is used
+during training. Following the tuning guidelines above, we
+set the coefﬁcients Kp and Ki of P term and I term to 0.01
+and 0.0001, respectively. Finally, We adopt the source code
+on Texar platform to implement experiments [44].
+For dialog-response generation, we follow the model
+architecture and hyperparameters of the basic conditional
+VAE in [36]. We use one-layer Bi-directional GRU as the
+encoder and one-layer GRU as the decoder and two fully-
+connected layers to learn the latent variable. In the experi-
+ment, the size of both latent variable and word embeddings
+is set to 200. The maximum length of input/output sequence
+for GRU is set to 40 with batch size 30. In addition, Adam
+with initial learning rate 0.001 is used. In addition, we set
+the same Kp and Ki of PI algorithm as text generation
+above. The model architectures of ControlVAE for these two
+NLP tasks are illustrated in Table 12, 13.
+TABLE 12
+Encoder and decoder architecture for text generation on PTB data.
+Encoder
+Decoder
+Input n words ×256
+Input ∈R64, n × 256
+1-layer LSTM
+FC 64 × 256
+FC 64 × 2
+3-layer Transformer 8 heads
+TABLE 13
+Encoder and decoder architecture for dialog generation on Switchboard
+(SW) data.
+Encoder
+Decoder
+Input n words ×200
+Input ∈R200
+1-layer bi-GRU
+FC 200 × 400
+FC 200 × 2
+1-layer GRU
+FC 200 × 2
+APPENDIX C
+EXAMPLES
+OF
+GENERATED
+DIALOG
+BY
+CON-
+TROLVAE
+In this section, we show an example to compare the diver-
+sity and relevance of generated dialog by different methods,
+as illustrated in Table 14. Alice begins with the open-ended
+conversation on choosing a college. Our model tries to
+predict the response from Bob. The ground truth response is
+“um - hum”. We can observe from Table 14 that ControlVAE
+(KL=25, 35) can generate diverse and relevant response
+compared with the ground truth. In addition, while cyclical
+annealing can generate diverse text, some of them are not
+very relevant to the ground-truth response.
+TABLE 14
+Examples of generated dialog for different methods. Our model tries to
+predict the response from Bob. The response generated by ControlVAE
+(KL=25,35) are relevant and diverse compared with the ground truth.
+However, some of reponse generated by cost annealing and cyclical
+annealing are not very relevant to the ground-truth data
+Context: (Alice) and a lot of the students in that home
+town sometimes ⟨unk ⟩the idea of staying and going to
+school across the street so to speak
+Topic: Choosing a college
+Target: (Bob) um - hum
+ControlVAE-KL-25
+ControlVAE-KL-35
+yeah
+uh - huh
+um - hum
+yeah
+oh that’s right um - hum
+oh yeah oh absolutely
+yes
+right
+right
+um - hum
+Cost annealing (KL=17)
+Cyclical anneal (KL=21.5)
+oh yeah
+yeah that’s true do you do
+you do it
+uh - huh
+yeah
+right
+um - hum
+uh - huh and i think we have
+to be together
+yeah that’s a good idea
+oh well that’s neat yeah well
+yeah i see it too,it’s a neat
+place

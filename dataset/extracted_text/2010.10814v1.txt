@@ -1,0 +1,922 @@
+PAPER ID: 2010.10814v1
+NUMBER OF PAGES: 21
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Improving Generalization in Reinforcement Learning
+with Mixture Regularization
+Kaixin Wang1
+Bingyi Kang1
+Jie Shao2
+Jiashi Feng1
+1National University of Singapore
+2ByteDance AI Lab
+{kaixin.wang, kang}@u.nus.edu, shaojie.mail@bytedance.com, elefjia@nus.edu.sg
+Abstract
+Deep reinforcement learning (RL) agents trained in a limited set of environments
+tend to suffer overﬁtting and fail to generalize to unseen testing environments.
+To improve their generalizability, data augmentation approaches (e.g. cutout and
+random convolution) are previously explored to increase the data diversity. How-
+ever, we ﬁnd these approaches only locally perturb the observations regardless
+of the training environments, showing limited effectiveness on enhancing the
+data diversity and the generalization performance. In this work, we introduce
+a simple approach, named mixreg, which trains agents on a mixture of observa-
+tions from different training environments and imposes linearity constraints on
+the observation interpolations and the supervision (e.g. associated reward) inter-
+polations. Mixreg increases the data diversity more effectively and helps learn
+smoother policies. We verify its effectiveness on improving generalization by
+conducting extensive experiments on the large-scale Procgen benchmark. Results
+show mixreg outperforms the well-established baselines on unseen testing envi-
+ronments by a large margin. Mixreg is simple, effective and general. It can be
+applied to both policy-based and value-based RL algorithms. Code is available at
+https://github.com/kaixin96/mixreg.
+1
+Introduction
+Deep Reinforcement Learning (RL) has brought signiﬁcant progress in learning policies to tackle
+various challenging tasks, such as board games like Go [19, 21], Chess and Shogi [20], video
+games like Atari [15, 1] and StarCraft [27], and robotics control tasks [14]. Despite its outstanding
+performance, deep RL agents tend to suffer poor generalization to unseen environments [31, 23, 29, 3,
+2, 30]. For example, in video games, agents trained with a small set of levels struggle to make progress
+in unseen levels of the same game [2]; in robotics control, agents trained in simulation environments
+of low diversity generalize poorly to the realistic environments [26]. Such a generalization gap has
+become a major obstacle for deploying deep RL in real applications.
+One of the main causes for this generalization gap is the limited diversity of training environments [29,
+3, 2]. Motivated by this, some works propose to improve RL agents’ generalizability by diversifying
+the training data via data augmentation techniques [3, 13, 12, 11]. However, these approaches merely
+augment the observations individually with image processing techniques, such as random crop, patch
+cutout [4] and random convolutions [13]. As shown in Figure 1 (left), such techniques are performing
+local perturbation within the state feature space, which only incrementally increases the training data
+diversity and thus leads to limited generalization performance gain. This is evidenced by our ﬁndings
+that these augmentation techniques fail to improve generalization performance of the RL agents when
+evaluated on a large-scale benchmark (see Section 4.1).
+In this work, we introduce mixreg that trains the RL agent on a mixture of observations collected
+from different training environments. Inspired by the success of mixup [32] in supervised learning,
+34th Conference on Neural Information Processing Systems (NeurIPS 2020), Vancouver, Canada.
+arXiv:2010.10814v1  [cs.LG]  21 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+Figure 1: Left: Previous data augmentation techniques (e.g. cutout) only apply local perturbations
+over the observation (s →saug); they independently augment each observation regardless of training
+environments and achieve limited data diversity increment. Right: Our mixreg method smoothly
+interpolates observations from different training environments (si, sj →smix) thus producing more
+diverse data.
+per training step, mixreg generates augmented observations by convexly combining two observations
+randomly sampled from the collected batch, and trains the RL agent on them with their interpolated
+supervision signal (e.g. the associated rewards or state values). In this way, the generated observations
+are widely distributed between the diverse observations and can effectively increase the training data
+diversity, as shown in Figure 1 (right). Moreover, mixreg imposes piece-wise linearity regularization
+to the learned policy and value functions w.r.t. the states. Such regularization encourages the agent to
+learn a smoother policy with better generalization performance. Notably, mixreg is a general scheme
+and can be applied to both policy-based and value-based RL algorithms.
+We evaluate mixreg on the recently introduced Procgen Benchmark [2]. We compare mixreg with three
+best-performing data augmentation techniques (i.e. cutout-color, random crop, random convolution)
+in [12], and two regularization techniques (i.e. batch normalization [10] and ℓ2 regularization)
+adopted in previous works [3, 6]. We ﬁnd that mixreg boosts the generalization performance of the
+RL agent more signiﬁcantly, surpassing the baselines by a large margin. Moreover, when combined
+with other methods such as ℓ2 regularization, mixreg brings further improvement. We also verify the
+effectiveness of mixreg for both policy-based and value-based algorithms. Additionally, we conduct
+several analytical experiments to study and provide better understanding on its effectiveness.
+This work makes the following contributions.
+• We are among the ﬁrst to study how to effectively increase training data diversity to improve
+RL generalization. Different from data augmentation techniques as commonly adopted in
+recent works, we propose to look into mixing observations from different environments.
+• We introduce mixreg, a simple and effective approach for improving RL generalization by
+learning smooth policy over mixed observations. Mixreg can be easily deployed for both
+policy and value-based RL algorithms.
+• On the recent large-scale Procgen benchmark, mixreg outperforms many well-established
+baselines by large margins. It also serves as a strong baseline for future studies.
+2
+Background
+Reinforcement learning
+We denote an RL task (usually corresponding to an environment) as
+K = (M, P0) where M = (S, A, P, R) is a Markov Decision Process (MDP) with state space S,
+action space A, transition probability function P and the immediate reward function R. P(s, a, s′)
+denotes the probability of transferring from state s to s′ after action a is taken, while P0 represents
+the distribution on the initial states S0 ⊂S. A policy is deﬁned as a mapping π : S →A that returns
+an action a given a state s. The goal of RL is to ﬁnd an optimal policy π∗which maximizes the
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+expected cumulative reward:
+π∗= arg max
+π∈Π Eτ∼Dπ
+T
+X
+t=0
+γtRt,
+(1)
+where Π is the set of policies, τ denotes a trajectory (s0, a0, s1, a1, . . . , sT ), γ ∈(0, 1] is the discount
+factor, and Dπ denotes the distribution of τ under policy π. RL algorithms can be categorized into
+policy-based and value-based ones, which will be brieﬂy reviewed in the following. In Section 3, we
+will present how to augment them with our proposed mixreg.
+Policy gradient
+Policy gradient methods maximizes the objective in Eqn. (1) by directly conducting
+gradient ascent w.r.t. the policy based on the estimated policy gradient [25]. In particular, at each
+update, policy gradient maximizes the following surrogate objective, whose gradient is the policy
+gradient estimator:
+LPG(θ) = ˆEt [log πθ(at|st)At] ,
+(2)
+where At is the estimated advantage function at timestep t, θ denotes the trainable parameters of
+the policy. Here ˆEt[·] denotes the empirical average over a collected batch of transitions. A learned
+state-value function V (s) is often used to reduce the variance of advantage estimation. In this work,
+we use Proximal Policy Optimization (PPO) [18] for its strong performance and direct comparison
+with previous works. Details about PPO are given in the supplementary material.
+Deep Q-learning
+Deep Q-learning methods approximate the optimal policy by ﬁrst learning an
+estimate of the expected discounted return (or value function) and then constructing the policy from
+the learned value function [15]. More speciﬁcally, at each update, Q-learning minimizes the following
+loss function
+LDQN(θ) = ˆEt
+
+Rt + γ max
+a′ Q¯θ(s′
+t, a′) −Qθ(st, at)
+2
+,
+(3)
+where Q represents the state-action value function with learnable parameters θ. ¯θ denotes network
+parameters used to compute the value target. Following [2], we use a Deep Q-Network (DQN) variant
+Rainbow [8], which combines six extensions of the DQN algorithm. Details about Rainbow can be
+found in the supplementary material.
+3
+Method
+3.1
+Generalization in RL
+To assess the generalization ability of an RL agent, we consider a distribution of environments p(K).
+The agent is trained on a ﬁxed set of n environments Ktrain = {K1, · · · , Kn} (e.g. n different levels
+of a video game) with Ki ∼p(K) and then tested on environments drawn from p(K). Following [2],
+we use agents’ zero-shot performance on testing environments to measure the generalization:
+Eτ∼Dtest
+ˆπ
+T
+X
+t=0
+γtRt
+(4)
+where ˆπ is the policy learned on training environments while Dtest
+ˆπ
+denotes the distribution of τ from
+the testing environments. The above performance depends on the difference between training and
+testing environments, which is the main cause of generalization gap. When n is small, the training
+data diversity is also small and cannot fully represent the whole distribution p, leading to large training-
+testing difference. Consequently, the trained agent tends to overﬁt to the training environments and
+yield poor performance on the testing environments, showing large generalization gap. The difference
+may come from the environment visual changes [2, 3, 7, 30], dynamical changes [16] or structural
+changes [28]. In this work, we focus on tackling the visual changes. However, the proposed method
+is general and can be applied for other kinds of changes.
+3.2
+Mixture regularization
+Inspired by the success of mixup in supervised learning [32], we introduce mixture regularization
+(mixreg) to increase the diversity of limited training data and thus minimize the generalization gap.
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+Figure 2: Visualization of the learned state-value functions V (s) in PPO for 6 game environments
+from Procgen (from left to right). For each game, we plot the value predictions V (s) for observation
+s within the convex hull of three randomly selected observations from the testing environments. With
+mixreg (mixing s and y together), the learned value function (bottom) is smoother than the one
+learned with mixing observations s only.
+Speciﬁcally, mixreg generates each augmented observation ˜s by convexly combining two observations
+si, sj randomly drawn from a collection of transitions:
+˜s = λsi + (1 −λ)sj,
+(5)
+where λ is drawn from a beta distribution Beta(α, α) with α ∈(0, ∞). This is equivalent to sampling
+a new observation from the convex hull of two distinct observations. Thus, the augmented observation
+˜s can smoothly interpolate between the two observations from different training environments,
+effectively increasing the training data diversity. The supervision signal (e.g. reward) associated with
+the observation of larger mixing weight is used as the supervision signal for ˜s.
+However, only mixing the observations following Eq. 5 may not always be effective on lifting the
+generalization performance of the learned agent (see Section 4.3), possibly because the supervision
+signal associated with the original observation si or sj is not proper for the interpolated observation
+˜s. Therefore we further introduce regularization over the supervision signal in a similar interpolation
+form. Speciﬁcally, let yi denote the associated supervision signal for the state si, which can be the
+reward or state value. Mixreg introduces the following mixture regularization:
+˜y = λyi + (1 −λ)yj.
+(6)
+As the virtual observation ˜s may largely deviate from si, sj, such interpolation would provide a
+proper supervision signal for ˜s. Incorporating ˜s, ˜y would increase the training data diversity and
+regularize the learning process. From Eqns. (5), (6), mixreg imposes linearity regularization between
+the observation and corresponding supervision, which helps learn a smooth policy and value function.
+Figure 2 visualizes different learned value functions. We can see that interpolating the supervision
+signals indeed helps learn smoother value functions compared to only mixing states. Additional
+results are provided in the supplementary material.
+3.3
+Application to policy gradient and deep Q-learning
+Mixreg can be applied to both policy gradient and deep Q-learning algorithms. In the case of policy
+gradient, with the interpolated observation and supervision ˜s, ˜y, the objective changes from (2) to
+˜LPG(θ) = ˆEi,j
+h
+log πθ(˜a|˜s) ˜A
+i
+,
+(7)
+where ˜A = λAi + (1 −λ)Aj, and ˜a is ai if λ ≥0.5 or aj otherwise.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+Figure 3: Testing performance of different methods on 500 level generalization. Left: Testing perfor-
+mance on individual environments. Right: Mean normalized score averaged over all environments.
+Similarly, for DQN, the vanilla objective in Eq. (3) becomes
+˜LDQN(θ) = ˆEi,j
+
+˜R + γ max
+a′
+˜Q¯θ(a′) −Qθ(˜s, ˜a)
+2
+,
+(8)
+where ˜R = λRi + (1 −λ)Rj, ˜Q¯θ(a′) = λQ¯θ(s′
+i, a′) + (1 −λ)Q¯θ(s′
+j, a′), and ˜a is ai if λ ≥0.5 or
+aj otherwise. To be speciﬁc, during the optimization phase of an RL algorithm, we ﬁrst sample a
+mixing coefﬁcient λ for each collected transition and then mix each transition with another randomly
+drawn from the same batch. The optimization is performed on the augmented transitions. The above
+two objectives Eqns. (7), (8) give the basic formulation of applying mixreg in policy-based and
+value-based RL algorithms. Details about applying mixreg to PPO and Rainbow are given in the
+supplementary material.
+4
+Experiments
+In this section, we aim at answering three questions. 1) Is mixreg able to improve generalization in
+terms of testing performance in new environments? 2) Is mixreg applicable to different reinforcement
+learning algorithms and model sizes? 3) How does mixreg take effect for boosting RL generalization?
+We conduct experiments on the large-scale Procgen Benchmark [2] to answer each one of them.
+The Procgen Benchmark presents a suite of 16 procedurally generated game-like environments
+where visual changes exist between training and testing levels. For most of our experiments, we
+choose 6 environments (Caveflyer, Climber, Dodgeball, Fruitbot, Jumper, Starpilot) with
+large generalization gaps. More explanations on such choice are provided in the supplementary
+material. For RL algorithms, we use Proximal Policy Optimization (PPO) [18] for most experiments
+considering its strong performance and for fair comparison with previous works. We also use
+Rainbow [8] to show the applicability of mixreg to value-based RL algorithms. Following [2], we
+use the convolutional network architecture proposed in IMPALA [5]. Results are averaged over 3
+runs and the standard deviations are plotted as shaded areas. For some experiments, we additionally
+compute the mean normalized scores over different games following [2], in order to report a single
+score across the 6 environments. Hyperparameters, full training curves and other implementation
+details are provided in the supplementary material.
+4.1
+Can mixreg improve generalization performance of RL agents?
+Following [2], we adopt the “500 level generalization” as our main evaluation protocol. Speciﬁcally,
+an agent is trained on a limited set of 500 levels, and evaluated w.r.t. its zero-shot performance
+averaged over unseen levels at testing. Unseen levels typically have different background images or
+different layouts, which are easy for humans to adapt to but challenging for RL agents.
+We compare the proposed mixreg with cutout-color, random crop and random convolution that
+achieve high performance gain in [12], and ℓ2 regularization and batch normalization that outperform
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+Figure 4: Training and testing performance of combining mixreg with ℓ2 regularization, random crop
+and cutout-color on 500 level generalization, in Starpilot.
+Figure 5: Training and testing performance as a function of the number of training levels. Circles
+represent individual runs.
+other regularization techniques according to [3]. We also include network randomization [13] for
+comparison, which is the predecessor to random convolution. Results are plotted in Figure 3. We can
+see mixreg outperforms PPO baseline by a large margin and offers more consistent performance boost
+than ℓ2 regularization and batch normalization. The data augmentation methods (cutout-color, random
+crop and random convolution) perform worse, in some environments even worse than PPO baseline.
+This is possibly because data augmentation via local perturbation does not effectively increase the
+training diversity but creates additional discrepancy between training and testing. We also evaluate
+mixreg on other 10 environments in Procgen and the results are included in the supplementary material.
+Moreover, on environments where other augmentation or regularization methods outperform the
+PPO baseline, such as Starpilot, combining our mixreg with them can further improve testing
+performance and reduce the generalization gap, as shown in Figure 17.
+Following [2], we further evaluate generalization performance regarding different numbers of training
+levels to better validate effectiveness of our method. We plot the results in Figure 5. In comparison
+with the PPO baseline, our method signiﬁcantly improves the agents’ zero-shot performance in testing
+environments across different numbers of training levels. Mixreg requires fewer training levels to
+reach the same testing performance as the PPO baseline, demonstrating its effectiveness in increasing
+the training data diversity. Moreover, we can observe in Figure 5 that the performance of the PPO
+baseline often drops ﬁrst, implying overﬁtting on the limited training levels. In comparison, our
+mixreg is less prone to overﬁtting, showing good regularization effects.
+4.2
+Is mixreg widely applicable?
+Scaling model size
+Increasing the model size is shown to signiﬁcantly improve generalization [2].
+A natural question is whether the proposed mixreg brings improvement across different model sizes.
+Thus we evaluate how mixreg performs with networks of varying sizes. Following [2] we scale
+the number of convolutional channels at each layer by 2 or 4. The generalization performance on
+each environment is shown in Figure 6. Across different model sizes, our method exhibits great
+performance gain compared to the PPO baseline. On environments with little improvement observed
+in ﬁnal testing performance, such as Fruitbot, mixreg is still more sample-efﬁcient than the baseline.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+Figure 6: Training and testing performance w.r.t. different model sizes on 500 level generalization.
+Figure 7: Training and testing performance of Rainbow with mixreg on 500 level generalization.
+Figure 8: Ablation results of whether interpolating supervision signals.
+Applying to value-based RL algorithm
+In Section 3 we have discussed the application of mixreg
+to the value-based RL algorithm. Here we conduct experiments to evaluate its effectiveness. Follow-
+ing [2], we use Rainbow [8] and test how much improvement mixreg can bring. We also include a
+variant using ℓ2 regularization for comparison. Results in Figure 7 demonstrate that mixreg is also
+applicable to the value-based RL algorithm and yields signiﬁcant improvement on generalization.
+4.3
+How does mixreg beneﬁt generalization performance?
+Beneﬁts of mixing supervision
+When using data augmentation to increase data diversity, a natural
+choice is to only augment the input observations. However, our proposed mixreg also involves mixing
+the associated supervision signal (Eqn. (6)). To investigate the beneﬁts of mixing supervision, we
+conduct an ablation experiment to see how well it performs with only mixing the observations. From
+the results in Figure 8, we can see in some games only mixing the observations does not bring any
+performance improvement over the baseline. The mixing of the supervision signals is necessary to
+effectively increase the training diversity and important for improving policy generalizability.
+Beneﬁting representation learning
+It is found that applying regularization to DQN helps learn
+representations more amenable to ﬁne-tuning [6]. To see how the mixreg serves as regularization to
+improve the learned representation, we conduct two ﬁnetuning experiments. First, we ﬁx the feature
+extraction part in the network and ﬁnetune the policy head and value head on the testing levels for
+60M timesteps. As shown in Figure 9 (top), when ﬁnetuned on testing environments, the policy
+learned with mixreg achieves much higher performance. Secondly, we ﬁnetune the entire model
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+Figure 9: Performance of ﬁnetuning trained policies on testing levels with representation ﬁxed (Top)
+or learnable (Bottom).
+on the testing levels and compare the learned policy to the one trained from scratch. As shown in
+Figure 9 (bottom), mixreg signiﬁcantly improves the sample efﬁciency when the trained policy is
+ﬁnetuned in the new environments. The above results demonstrate that mixreg can help learn more
+adaptable representation.
+5
+Related works
+Generalization in RL draws increasing attention in recent years. Some works [3, 29, 2] show the
+generalization gap comes from the limited diversity of training environments. This provides a
+direction to minimize the generalization gap via increasing the training diversity. Cobbe et al. [3] ﬁnd
+augmenting the observations with cutout [4] helps improve generalization. Lee et al. [13] propose
+to use a randomized convolutional layer for randomly perturbing the input observations. Apart
+from cutout and random convolution, Laskin et al. [12] further evaluate a wide spectrum of data
+augmentations on improving generalization. Concurrently, Kostrikov et al. [11] propose DrQ to apply
+data augmentations in model-free RL algorithms. Rather than ﬁnding the best augmentation for all
+tasks, Raileanu et al. [17] propose to automatically select an appropriate augmentation for each given
+task. In addition to increasing training diversity, regularization techniques such as ℓ2 regularization,
+dropout [24] and batch normalization [10] also help improve RL agents’ generalizability [6, 3, 9]. Our
+work follows the direction of increasing training diversity but proposes a more effective approach than
+prior data augmentation techniques. It can be combined with other methods such as ℓ2 regularization
+to yield further improvement.
+Our work is also related to mixup [32] in supervised learning. Mixup establishes a linear relationship
+between the interpolation of the features and that of the class labels, increasing the generalization and
+robustness of the trained classiﬁcation model. The authors of [32] argued the interpolation principle
+seems like a reasonable inductive bias that can be possibly extended to RL. Inspired by this, our work
+investigates on whether enforcing a linear relationship between interpolations of observations and
+supervision signals helps improve generalization in RL and how it affects the learned policy. To the
+best of our knowledge, only one existing work [22] applies mixup in RL but their aim is distinct from
+ours. They uses mixup regularization for learning a reward function while our target is improving
+generalization.
+6
+Conclusion
+In this work, we propose to enhance generalization in RL from the aspect of increasing the training
+data diversity. We ﬁnd that existing data augmentation techniques are not suitable as they only
+perform local perturbation without sufﬁcient diversity. We then consider exploiting the mixture of
+observations from different training environments. We introduce a simple approach mixreg which
+trains the policy model on the mixture of observations with the correspondingly mixed supervision
+signals. We demonstrate that our mixreg is much more effective than well-established baselines on
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+the large-scale Procgen benchmark. Furthermore, we analyze why our mixreg works well and ﬁnd,
+besides its effectiveness on increasing data diversity, there are other two contributing factors: mixreg
+helps learn smooth policies; mixreg helps learn better observation representations. In future, we will
+explore more ﬂexible and expressive mixing schemes for observations and supervisions. We are also
+interested in exploring how it will perform in other domains.
+Acknowledgements
+Jiashi Feng was partially supported by AISG-100E-2019-035, MOE2017-T2-2-151, CRP20-2017-
+0006 and NUS_ECRA_FY17_P08.
+Broader Impact
+Reinforcement learning has been applied to various domains for learning decision-making agents,
+including games, intelligent control, robotics, ﬁnance and data analytics. Reinforcement learning
+tends to suffer poor generalization performance when the trained agent is deployed in a new environ-
+ment. This work proposes a simple data augmentation based solution that substantially improves RL
+agents’ generalization performance. This work would have following positive inﬂuences in this ﬁeld.
+The proposed method is simple and easy to deploy, and would improve generalization performance
+and robustness of RL agents in various environments. This will be inspiring for following research
+works, and also beneﬁt deployment of RL agents in practice and help develop trustworthy agents.
+On the ﬂip-over side, the effectiveness of the proposed method is only veriﬁed in the game domain.
+It remains unclear how it will perform in other domains like ﬁnance, where the data have different
+modalities. Improper deployment of the proposed method may even worsen the performance of the
+RL agents trained with the proposed method and hurt the quality of output decisions.
+References
+[1] Badia, A. P., Piot, B., Kapturowski, S., Sprechmann, P., Vitvitskyi, A., Guo, D., and Blundell, C.
+(2020). Agent57: Outperforming the atari human benchmark. arXiv preprint arXiv:2003.13350.
+[2] Cobbe, K., Hesse, C., Hilton, J., and Schulman, J. (2019). Leveraging procedural generation to
+benchmark reinforcement learning. arXiv preprint arXiv:1912.01588.
+[3] Cobbe, K., Klimov, O., Hesse, C., Kim, T., and Schulman, J. (2018). Quantifying generalization
+in reinforcement learning. arXiv preprint arXiv:1812.02341.
+[4] DeVries, T. and Taylor, G. W. (2017). Improved regularization of convolutional neural networks
+with cutout. arXiv preprint arXiv:1708.04552.
+[5] Espeholt, L., Soyer, H., Munos, R., Simonyan, K., Mnih, V., Ward, T., Doron, Y., Firoiu, V.,
+Harley, T., Dunning, I., et al. (2018). Impala: Scalable distributed deep-rl with importance
+weighted actor-learner architectures. arXiv preprint arXiv:1802.01561.
+[6] Farebrother, J., Machado, M. C., and Bowling, M. (2018). Generalization and regularization in
+dqn. arXiv preprint arXiv:1810.00123.
+[7] Gamrian, S. and Goldberg, Y. (2018). Transfer learning for related reinforcement learning tasks
+via image-to-image translation. arXiv preprint arXiv:1806.07377.
+[8] Hessel, M., Modayil, J., Van Hasselt, H., Schaul, T., Ostrovski, G., Dabney, W., Horgan, D., Piot,
+B., Azar, M., and Silver, D. (2018). Rainbow: Combining improvements in deep reinforcement
+learning. In Thirty-Second AAAI Conference on Artiﬁcial Intelligence.
+[9] Igl, M., Ciosek, K., Li, Y., Tschiatschek, S., Zhang, C., Devlin, S., and Hofmann, K. (2019).
+Generalization in reinforcement learning with selective noise injection and information bottleneck.
+In Advances in Neural Information Processing Systems, pages 13956–13968.
+[10] Ioffe, S. and Szegedy, C. (2015). Batch normalization: Accelerating deep network training by
+reducing internal covariate shift. arXiv preprint arXiv:1502.03167.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+[11] Kostrikov, I., Yarats, D., and Fergus, R. (2020). Image augmentation is all you need: Regulariz-
+ing deep reinforcement learning from pixels. arXiv preprint arXiv:2004.13649.
+[12] Laskin, M., Lee, K., Stooke, A., Pinto, L., Abbeel, P., and Srinivas, A. (2020). Reinforcement
+learning with augmented data. arXiv preprint arXiv:2004.14990.
+[13] Lee, K., Lee, K., Shin, J., and Lee, H. (2020). Network randomization: A simple technique
+for generalization in deep reinforcement learning. In International Conference on Learning
+Representations. https://openreview. net/forum.
+[14] Lillicrap, T. P., Hunt, J. J., Pritzel, A., Heess, N., Erez, T., Tassa, Y., Silver, D., and Wierstra, D.
+(2015). Continuous control with deep reinforcement learning. arXiv preprint arXiv:1509.02971.
+[15] Mnih, V., Kavukcuoglu, K., Silver, D., Rusu, A. A., Veness, J., Bellemare, M. G., Graves, A.,
+Riedmiller, M., Fidjeland, A. K., Ostrovski, G., et al. (2015). Human-level control through deep
+reinforcement learning. Nature, 518(7540):529–533.
+[16] Packer, C., Gao, K., Kos, J., Krähenbühl, P., Koltun, V., and Song, D. (2018). Assessing
+generalization in deep reinforcement learning. arXiv preprint arXiv:1810.12282.
+[17] Raileanu, R., Goldstein, M., Yarats, D., Kostrikov, I., and Fergus, R. (2020). Automatic data
+augmentation for generalization in deep reinforcement learning. arXiv preprint arXiv:2006.12862.
+[18] Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and Klimov, O. (2017). Proximal policy
+optimization algorithms. arXiv preprint arXiv:1707.06347.
+[19] Silver, D., Huang, A., Maddison, C. J., Guez, A., Sifre, L., Van Den Driessche, G., Schrittwieser,
+J., Antonoglou, I., Panneershelvam, V., Lanctot, M., et al. (2016). Mastering the game of go with
+deep neural networks and tree search. nature, 529(7587):484.
+[20] Silver, D., Hubert, T., Schrittwieser, J., Antonoglou, I., Lai, M., Guez, A., Lanctot, M., Sifre, L.,
+Kumaran, D., Graepel, T., et al. (2017a). Mastering chess and shogi by self-play with a general
+reinforcement learning algorithm. arXiv preprint arXiv:1712.01815.
+[21] Silver, D., Schrittwieser, J., Simonyan, K., Antonoglou, I., Huang, A., Guez, A., Hubert, T.,
+Baker, L., Lai, M., Bolton, A., et al. (2017b). Mastering the game of go without human knowledge.
+Nature, 550(7676):354–359.
+[22] Singh, A., Yang, L., Hartikainen, K., Finn, C., and Levine, S. (2019). End-to-end robotic
+reinforcement learning without reward engineering. arXiv preprint arXiv:1904.07854.
+[23] Song, X., Jiang, Y., Du, Y., and Neyshabur, B. (2019). Observational overﬁtting in reinforcement
+learning. arXiv preprint arXiv:1912.02975.
+[24] Srivastava, N., Hinton, G., Krizhevsky, A., Sutskever, I., and Salakhutdinov, R. (2014). Dropout:
+a simple way to prevent neural networks from overﬁtting. The journal of machine learning
+research, 15(1):1929–1958.
+[25] Sutton, R. S., McAllester, D. A., Singh, S. P., and Mansour, Y. (2000). Policy gradient methods
+for reinforcement learning with function approximation. In Advances in neural information
+processing systems, pages 1057–1063.
+[26] Tobin, J., Fong, R., Ray, A., Schneider, J., Zaremba, W., and Abbeel, P. (2017). Domain
+randomization for transferring deep neural networks from simulation to the real world. In 2017
+IEEE/RSJ international conference on intelligent robots and systems (IROS), pages 23–30. IEEE.
+[27] Vinyals, O., Ewalds, T., Bartunov, S., Georgiev, P., Vezhnevets, A. S., Yeo, M., Makhzani,
+A., Küttler, H., Agapiou, J., Schrittwieser, J., et al. (2017). Starcraft ii: A new challenge for
+reinforcement learning. arXiv preprint arXiv:1708.04782.
+[28] Wang, J. X., Kurth-Nelson, Z., Tirumala, D., Soyer, H., Leibo, J. Z., Munos, R., Blundell,
+C., Kumaran, D., and Botvinick, M. (2016). Learning to reinforcement learn. arXiv preprint
+arXiv:1611.05763.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+[29] Zhang, A., Ballas, N., and Pineau, J. (2018a). A dissection of overﬁtting and generalization in
+continuous reinforcement learning. arXiv preprint arXiv:1806.07937.
+[30] Zhang, A., Wu, Y., and Pineau, J. (2018b). Natural environment benchmarks for reinforcement
+learning. arXiv preprint arXiv:1811.06032.
+[31] Zhang, C., Vinyals, O., Munos, R., and Bengio, S. (2018c). A study on overﬁtting in deep
+reinforcement learning. arXiv preprint arXiv:1804.06893.
+[32] Zhang, H., Cisse, M., Dauphin, Y. N., and Lopez-Paz, D. (2017). mixup: Beyond empirical risk
+minimization. arXiv preprint arXiv:1710.09412.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+Appendix A
+Application of mixreg to PPO and Rainbow
+A.1
+PPO
+Background
+Proximal Policy Optimization (PPO) [12] introduces a novel objective function,
+resulting in a policy gradient method which is simpler, more general and performs better than
+previous work Trust Region Policy Optimization (TRPO) [10]. In each update, the algorithm collects
+a batch of transition samples using a rollout policy πθold(at|st) and maximizes a clipped surrogate
+objective:
+LCLIP(θ) = ˆEt [min(rt(θ)At, clip(rt(θ), 1 −ϵ, 1 + ϵ)At)] ,
+(9)
+where rt(θ) denotes the probability ratio rt(θ) =
+πθ(at|st)
+πθold(at|st), At is the advantage at timestep t
+estimated by generalized advantage estimation (GAE) [11] and ϵ is a hyperparameter controlling the
+width of the clipping interval. GAE makes use of a learned state-value function V (s) for computing
+the advantage estimation. To learn the value function, the following loss is adopted:
+LV (θ) = ˆEt
+1
+2 max
+
+(Vθ −V targ
+t
+)2, (clip(Vθ, Vθold −ϵ, Vθold + ϵ) −V targ
+t
+)2
+,
+(10)
+where V targ
+t
+is the bootstrapped value function target. Besides, an entropy bonus is often added to
+ensure sufﬁcient exploration:
+LH(θ) = ˆEt [H[πθ](st)] .
+(11)
+Putting the above losses together, the overall minimization objective of PPO is:
+LPPO(θ) = −LCLIP(θ) + λV LV (θ) −λHLH(θ),
+(12)
+where λV , λH are the coefﬁcients to adjust the relative importance of each component. The algorithm
+alternates between sampling trajectory data using the policy and performing optimization on the
+collected data based on the above loss.
+Applying mixreg
+At each update, we randomly draw two transitions i, j from the collected batch of
+transitions and convexly combine the observations and the associated supervision signals as follows:
+˜s = λsi + (1 −λ)sj,
+˜πθold = λπθold(ai|si) + (1 −λ)πθold(aj|sj),
+˜Vθold = λVθold(si) + (1 −λ)Vθold(sj),
+˜V targ = λV targ
+i
++ (1 −λ)V targ
+j
+,
+˜A = λAi + (1 −λ)Aj.
+(13)
+Since we deal with discrete actions, the interpolated action ˜a is simply ai if λ ≥0.5 or aj otherwise.
+The optimization is performed on the generated batch of mixed transitions and each part of the overall
+objective in Eqn. (12) now becomes
+˜LCLIP(θ) = Ei,j
+h
+min(˜r(θ) ˜A, clip(˜r(θ), 1 −ϵ, 1 + ϵ) ˜A)
+i
+where ˜r(θ) = πθ(˜a|˜s)
+˜πθold
+,
+(14)
+˜LV (θ) = Ei,j
+1
+2 max
+
+(Vθ(˜s) −˜V targ)2, (clip(Vθ(˜s), ˜Vθold −ϵ, ˜Vθold + ϵ) −˜V targ)2
+,
+(15)
+˜LH(θ) = Ei,j [H[πθ](˜s)] .
+(16)
+A.2
+Rainbow
+Background
+Rainbow [6] combines the following six extensions for the DQN algorithm: double
+DQN [14], prioritized replay [9], dueling networks [15], multi-step learning [13], distributional
+RL [1] and Noisy Nets [5]. As in distributional RL [1], Rainbow learns to approximate the distri-
+bution of returns instead of the expected return. At each update, the algorithm samples a batch of
+transitions from the replay buffer and minimizes the following Kullbeck-Leibler divergence between
+the predicted distribution and the target distribution of returns:
+ˆEt
+h
+DKL(Φzd(n)
+t
+∥dt)
+i
+.
+(17)
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+Here dt denotes the predicted distribution with discrete support z and probability masses pθ(st, at)
+and d(n)
+t
+denotes the target distribution with discrete support R(n)
+t
++ γ(n)
+t
+z and probability masses
+p¯θ(st+n, a∗
+t+n), where a∗
+t+n denotes the bootstrap action. The target distribution is constructed by
+contracting the value distribution in st+n according to the cumulative discount γ(n)
+t
+and shifting it
+by the truncated n-step discounted return R(n)
+t
+≡Pn−1
+k=0 γ(k)
+t
+Rt+k+1, where γk
+t = Qk
+i=1 γt+i with
+γt = γ except on episode termination where γt = 0. Φ is a L2-projection of the target distribution
+onto the support z. The bootstrap action a∗
+t+n is greedily selected by the online network and evaluated
+by the target network. Following prioritized replay [9], Rainbow prioritizes transitions by the KL loss.
+Rainbow uses a dueling network architecture adapted for use with return distributions. Following
+Noisy Nets [5], all linear layers are replaced with their noisy equivalent.
+Applying mixreg
+Similarly, at each update, we randomly draw two transitions i, j from the sampled
+batch of transitions and interpolate the observations and the associated supervision signals:
+˜s = λsi + (1 −λ)sj,
+˜p¯θ = λp¯θ(si+n, ˜a∗) + (1 −λ)p¯θ(sj+n, ˜a∗),
+˜R(n) = λR(n)
+i
++ (1 −λ)R(n)
+j
+,
+(18)
+where ˜a∗is a∗
+i+n if λ ≥0.5 or a∗
+j+n otherwise. Note that mixing p¯θ corresponds to mixing Q-value
+mentioned in Section 3.3 since Q¯θ(s, a) = z⊤pθ(s, a). The optimization objective in Eqn. (17) now
+becomes
+ˆEt
+h
+DKL(Φz ˜d(n)
+t
+∥˜dt)
+i
+.
+(19)
+Here ˜dt is the new predicted distribution with probability masses pθ(˜s, ˜a) where ˜a is ai if λ ≥0.5
+or aj otherwise, and ˜d(n)
+t
+is the new target distribution with discrete support ˜R(n) + ˜γ(n)z and
+probability masses ˜p¯θ where ˜γ(n) is γ(n)
+i
+if λ ≥0.5 or γ(n)
+j
+otherwise.
+Appendix B
+On the smoothness of the learned policy and value function
+In this part, we provide additional results to demonstrate that mixreg helps learn a smooth policy
+and value function. Figure 11 plots the learned value function in Figure 2 in 3D space for better
+illustration. The color map is slightly different from the one used in Figure 2 but this does not affect
+the result. Moreover, we compute the empirical Lipschitz constant [17] of the trained network, i.e.
+calculating the following ratio for each pair of observations si, sj and taking the maximum:
+∥f(si) −f(sj)∥
+∥si −sj∥
+(20)
+where f(s) denotes the latent representation of observation s. Speciﬁcally, We collect a batch of
+observations and sample 106 pairs for estimating the empirical Lipschitz constant. The results are
+aggregated in box plots, shown in Figure 10. We can see that the network trained with mixreg has
+smaller empirical Lipschitz constant compared to the PPO baseline, implying that mixreg helps learn
+smoother policy.
+Figure 10: The distribution of the calculated ratios from 106 randomly sampled pairs of observations.
+The largest ratio corresponds to the estimated empirical Lipschitz constant.
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+Figure 11: 3D visualization of the learned state-value functions V (s) in PPO for 6 game environments.
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+Appendix C
+Implementation details and hyperparameters
+Due to high computation cost, we choose 6 out of 16 environments from the Procgen benchmark.
+Among the 16 environments, we ﬁrst exclude 3 environments (Chaser, Leaper, Bossfight) which
+do not exhibit large generalization gap under 500 level generalization protocol. We then exclude two
+difﬁcult games (Maze and Heist) where we ﬁnd the trained policy by PPO performs comparably
+to a random policy. In the remaining 11 games, we randomly choose 6 environments (Caveflyer,
+Climber, Dodgeball, Fruitbot, Jumper, Starpilot) for evaluating different methods.
+Following [2], we use the convolutional architecture proposed in IMPALA [4]. When applying
+batch normalization, we add a batch normalization layer after each convolution layer following the
+implementation1 in [3]. When applying ℓ2 regularization, we use a weight 10−4 as suggested by [3].
+For cutout-color and random convolution, we follow the ofﬁcial implementation2 in [7]. As the
+ofﬁcial implementation of random crop is problematic3 (cropping 64 × 64 window out of 64 × 64
+observation), we implement our own version of random crop by ﬁrst resizing observations to 75 × 75
+and then randomly cropping with a 64 × 64 window. For network randomization method [8], we
+follow their implementation4 but do not adopt the Monte Carlo approximation with multiple samples
+during inference.
+For both PPO and Rainbow experiments, we use the same hyperparameters as in [2] except for
+the ones with † in the following tables. For PPO experiments, we halve the number of workers
+but double the number of environments per worker to ﬁt our hardware. This should result in little
+difference on performance and we are able to reproduce the results in [2]. For Rainbow experiments,
+as the implementation in [2] is not available, we follow the implementation in anyrl-py5 and some
+hyperparameters (denoted with †) in retro-baselines6. Rmax is the normalization constant used in [2]
+and the distributional min value is changed to -5 in FruitBot.
+PPO
+Env. distribution mode
+Hard
+γ
+.999
+λ
+.95
+# timesteps per rollout
+256
+Epochs per rollout
+3
+# minibatches per epoch
+8
+Entropy bonus coefﬁcient (λH)
+.01
+Value loss coefﬁcient (λV )
+.5
+Gradient clipping (ℓ2 norm)
+.5
+PPO clip range
+.2
+Reward normalization?
+Yes
+Learning rate
+5 × 10−4
+†# workers
+2
+†# environments per worker
+128
+Total timesteps
+200M
+LSTM?
+No
+Frame stack?
+No
+beta distribution parameter α
+0.2
+Rainbow
+Env. distribution mode
+Hard
+γ
+.999
+Learning rate
+2.5 × 10−4
+# workers
+8
+# environments per worker
+64
+# env. steps per update per worker
+64
+Batch size per worker
+512
+Reward clipping?
+No
+Distributional min/max values
+[0, Rmax]
+†Memory size
+500K
+†Min history to start learning
+20K
+Exploration ϵ
+0.0
+Noisy Nets σ0
+0.5
+†Target network period
+8192
+Adam ϵ
+1.5 × 10−4
+Prioritization exponent ω
+0.5
+†Prioritization importance sampling β
+0.4
+Multi-step returns n
+3
+Distributional atoms
+51
+Total timesteps
+200M
+LSTM?
+No
+Frame stack?
+No
+beta distribution parameter α
+0.2
+1https://github.com/openai/coinrun
+2https://github.com/pokaxpoka/rad_procgen
+3https://github.com/pokaxpoka/rad_procgen/issues/1
+4https://github.com/pokaxpoka/netrand
+5https://github.com/unixpickle/anyrl-py
+6https://github.com/openai/retro-baselines
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+Appendix D
+Ablation results of varying the beta distribution parameter α
+For the beta distribution Beta(α, α) used to draw mixing coefﬁcient λ, we choose α = 0.2 from the
+interval [0.1, 0.4] suggested by [16]. We also test different α and plot the results in Figure 12. Using
+too large α (e.g. 1.0) leads to performance degradation in certain environments.
+Figure 12: Training and testing performance of mixreg with different parameter α for Beta(α, α).
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+Appendix E
+Additional results and training curves on Procgen
+E.1
+Comparing different methods on 500 level generalization in 6 environments
+Figure 13: Training and testing performance of different methods on 500 level generalization.
+Figure 14: Mean normalized score of different methods on 500 level generalization.
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+E.2
+Comparing mixreg with PPO baseline on 500 level generalization in all 16 environments
+Figure 15: Training and testing performance on 500 level generalization in 16 environments.
+Figure 16: Mean normalized score on 500 level generalization averaged over 16 environments.
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+E.3
+Combining mixreg with other methods on 500 level generalization
+Figure 17: Training and testing performance of combining mixreg and other methods on 500 level
+generalization.
+E.4
+Scaling model size
+Figure 18: Mean normalized score w.r.t. different model sizes on 500 level generalization.
+19
+
+================================================================================
+PAGE 20
+================================================================================
+
+E.5
+Varying the number of training levels
+Figure 19: Training and testing performance w.r.t. different number of training levels.
+Figure 20: Mean normalized score w.r.t. different number of training levels.
+20
+
+================================================================================
+PAGE 21
+================================================================================
+
+References
+[1] Bellemare, M. G., Dabney, W., and Munos, R. (2017). A distributional perspective on reinforce-
+ment learning. In Proceedings of the 34th International Conference on Machine Learning-Volume
+70, pages 449–458. JMLR. org.
+[2] Cobbe, K., Hesse, C., Hilton, J., and Schulman, J. (2019). Leveraging procedural generation to
+benchmark reinforcement learning. arXiv preprint arXiv:1912.01588.
+[3] Cobbe, K., Klimov, O., Hesse, C., Kim, T., and Schulman, J. (2018). Quantifying generalization
+in reinforcement learning. arXiv preprint arXiv:1812.02341.
+[4] Espeholt, L., Soyer, H., Munos, R., Simonyan, K., Mnih, V., Ward, T., Doron, Y., Firoiu, V.,
+Harley, T., Dunning, I., et al. (2018). Impala: Scalable distributed deep-rl with importance
+weighted actor-learner architectures. arXiv preprint arXiv:1802.01561.
+[5] Fortunato, M., Azar, M. G., Piot, B., Menick, J., Osband, I., Graves, A., Mnih, V., Munos,
+R., Hassabis, D., Pietquin, O., et al. (2017). Noisy networks for exploration. arXiv preprint
+arXiv:1706.10295.
+[6] Hessel, M., Modayil, J., Van Hasselt, H., Schaul, T., Ostrovski, G., Dabney, W., Horgan, D., Piot,
+B., Azar, M., and Silver, D. (2018). Rainbow: Combining improvements in deep reinforcement
+learning. In Thirty-Second AAAI Conference on Artiﬁcial Intelligence.
+[7] Laskin, M., Lee, K., Stooke, A., Pinto, L., Abbeel, P., and Srinivas, A. (2020). Reinforcement
+learning with augmented data. arXiv preprint arXiv:2004.14990.
+[8] Lee, K., Lee, K., Shin, J., and Lee, H. (2020). Network randomization: A simple technique
+for generalization in deep reinforcement learning. In International Conference on Learning
+Representations. https://openreview. net/forum.
+[9] Schaul, T., Quan, J., Antonoglou, I., and Silver, D. (2015). Prioritized experience replay. arXiv
+preprint arXiv:1511.05952.
+[10] Schulman, J., Levine, S., Abbeel, P., Jordan, M., and Moritz, P. (2015a). Trust region policy
+optimization. In International conference on machine learning, pages 1889–1897.
+[11] Schulman, J., Moritz, P., Levine, S., Jordan, M., and Abbeel, P. (2015b). High-dimensional
+continuous control using generalized advantage estimation. arXiv preprint arXiv:1506.02438.
+[12] Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and Klimov, O. (2017). Proximal policy
+optimization algorithms. arXiv preprint arXiv:1707.06347.
+[13] Sutton, R. S. (1988). Learning to predict by the methods of temporal differences. Machine
+learning, 3(1):9–44.
+[14] Van Hasselt, H., Guez, A., and Silver, D. (2016). Deep reinforcement learning with double
+q-learning. In Thirtieth AAAI conference on artiﬁcial intelligence.
+[15] Wang, Z., Schaul, T., Hessel, M., Van Hasselt, H., Lanctot, M., and De Freitas, N. (2015).
+Dueling network architectures for deep reinforcement learning. arXiv preprint arXiv:1511.06581.
+[16] Zhang, H., Cisse, M., Dauphin, Y. N., and Lopez-Paz, D. (2017). mixup: Beyond empirical risk
+minimization. arXiv preprint arXiv:1710.09412.
+[17] Zou, D., Balan, R., and Singh, M. (2019). On lipschitz bounds of general convolutional neural
+networks. IEEE Transactions on Information Theory.
+21

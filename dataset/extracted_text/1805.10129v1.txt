@@ -1,0 +1,715 @@
+PAPER ID: 1805.10129v1
+NUMBER OF PAGES: 9
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Dyna Planning using a Feature Based Generative
+Model
+Ryan Faulkner
+School of Computer Science
+McGill University
+Montreal, QC, H3A2A7
+ryan.faulkner@mail.mcgill.ca
+Doina Precup
+School of Computer Science
+McGill University
+Montreal, QC, H3A2A7
+dprecup@cs.mcgill.ca
+Abstract
+Dyna-style reinforcement learning is a powerful approach for problems where
+not much real data is available. The main idea is to supplement real trajectories,
+or sequences of sampled states over time, with simulated ones sampled from a
+learned model of the environment. However, in large state spaces, the problem
+of learning a good generative model of the environment has been open so far.
+We propose to use deep belief networks to learn an environment model for use
+in Dyna. We present our approach and validate it empirically on problems where
+the state observations consist of images. Our results demonstrate that using deep
+belief networks, which are full generative models, signiﬁcantly outperforms the
+use of linear expectation models, proposed in Sutton et al. (2008).
+1
+Introduction
+Recent reinforcement learning (RL) research is devoted to increasingly large problems, in which an
+agent is forced to learn quickly, with a small amount of data. One approach that attempts to make
+efﬁcient use of the existing data is the Dyna architecture proposed by Sutton (1990). In this case, data
+obtained by an agent from its interaction with the environment is used to learn both a value function
+(which guides the action selection) and a generative model of the environment. The model can then
+be used to “fantasize” additional data, which the agent can use to improve its value estimates. If
+the model is of good quality, the sampled data will be very useful as a supplement for real data.
+This approach has been quite successful as a planning and learning tool in discrete domains, where
+a multinomial distribution can easily be used for the model. However, in continuous or very large
+state spaces, which require function approximation, the issue of building a good model has remained
+elusive.
+In this paper, we propose to use deep belief networks (Hinton et al., 2006) to learn an environment
+model for a Dyna architecture. Our goal is to take a step towards using such architectures to tackle
+reinforcement learning in environments with very large state or observation spaces, consisting for
+example of images, sounds or rich sensor readings. Deep belief networks have proven to be very
+effective at learning how to represent such complex data. However, only a few applications have
+been implemented using deep belief nets for the analysis of temporal data (e.g. Taylor et al., 2007,
+Memisevic & Hinton, 2009). Our proposed approach is to learn a deep representation for the states
+of the environment ﬁrst. Then, a temporal layer connecting two deep belief nets is learned; this will
+model the conditional distribution of the next state, given the current state (See §3). In the current
+implementation, models are learned separately for each action as the space of actions is discrete and
+small in number in our experiments. Once the action models are learned, they can be used to generate
+samples of states, by setting the input as the sensor reading of the current state, and performing
+inference to generate a next state. These samples can be used both for extra learning steps, as well
+as in order to plan which action should be chosen. We mainly investigate the learning aspect in this
+1
+arXiv:1805.10129v1  [cs.LG]  23 May 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+paper. We note that free-energy models have been used before in reinforcement learning to represent
+value functions (Sallans & Hinton, 2004) or policies (Otsuka, 2010). However, to our knowledge,
+this is the ﬁrst time they are used as a generative model in the Dyna framework - a setting where the
+full power of such a model can be exploited best.
+2
+Background
+In reinforcement learning, an agent interacts with its environment at discrete time steps t = 0, 1, . . . .
+At each time step, the agent receives information about the current state st, chooses an action at
+and the environment transitions to a new state st+1, emitting a reward rt+1. In general, learning
+takes place on-line; the agent attempts to estimate a policy π, mapping states to actions, which
+achieves high cumulative reward. As an intermediate step, many reinforcement learning methods
+will estimate a value function, i.e. an expectation of the cumulative reward. Value functions can be
+associated either with states or with state-action pairs. The state value function for a ﬁxed policy π
+is deﬁned as:
+V π(s) = Eπ[rt+1 + γrt+2 + . . . |st = s]
+where γ ∈(0, 1) is a discount factor, used to de-emphasize rewards that will be received in the
+distant future. If the environment is Markovian, it is guaranteed to have a unique optimal state value
+function:
+V ∗(s) = max
+π
+V π(s)
+which can be achieved by at least one, deterministic policy. State-action value functions can be
+deﬁned similarly (see Sutton & Barto, 1998, for a comprehensive description).
+If the agent follows a ﬁxed policy, temporal difference (TD) learning (Sutton, 1988) provides a way
+to use experience to estimate the value function. For example, in TD(0), the following update is
+performed at every time step t:
+V (st) ←V (st) + α[rt+1 + γV (st+1) −V (st)]
+where α ∈(0, 1) is a learning rate parameter. In domains with many states, V can be represented
+by a function approximator with parameter vector⃗θ. In this case, the TD(0) update rule becomes:⃗
+θt+1 =⃗θt + α[rt+1 + γVt(st+1) −Vt(st)]∇⃗θtVt(st)
+where⃗θt denotes the estimate of the parameter vector at t, and Vt is a shorthand for V⃗θt. The
+expression of the gradient, ∇⃗θtVt(st), depends on the type of function approximator used (e.g.
+linear, neural network etc.)
+If the goal is to learn an optimal control policy, the Q-learning algorithm can be used to estimate
+the state-action value function, with update rules similar to the ones above (see Sutton & Barto,
+1998, for details). When function approximation must be used, a separate approximator is usually
+maintained for each action when the space of actions is discrete and when the number of actions is
+not so large that this approach is prohibitive. These conditions are met for the the experiments that
+follow.
+In some applications, for example robotics or active vision, it is difﬁcult to obtain a sufﬁcient amount
+of real data by interacting with the environment directly, because generating experience may be risky
+or time consuming. The Dyna architecture is a framework for planning and learning introduced by
+Sutton (1990) and intended for this situation. The architecture is presented in Figure 1. The main
+idea is that the agent will use real experience to build a “simulation” (i.e. generative) model of the
+environment, which can then be used to sample new transitions. For every step of real experience,
+the agent will also sample transitions and rewards from its learned model; these are used just like the
+real experience, to perform TD or Q-learning updates. Dyna has proven successful in large discrete
+problems, where experience is scarce; however, for large problems, where function approximation
+must be used, ﬁnding a good way to model the environment has been difﬁcult. Recently, Sutton et
+al. (2008) proposed an approach that can be used for linear function approximation, in which only
+“expectation” models are used, instead of fully generative models. In this case, the model consists
+of learning the expected value of the next feature vector, φ(st+1), given the current feature vector
+φ(st). They show that planning steps can be performed correctly with such a model, and that the
+model can be used in combination with linear function approximation. However, this approach does
+not work with neural networks or other non-linear function approximators.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+3
+Proposed approach
+Figure 1: Dyna Architecture
+Our goal in this paper is to leverage the rep-
+resentational power of deep belief networks in
+order to be able to learn generative models of
+environments used in reinforcement learning
+tasks. We use the approach taken by Hinton
+et al. (2006) to greedily train a deep network
+layer-by-layer by training a Restricted Boltz-
+mann Machine (RBM) (Smolensky, 1986) at
+each layer.
+Such models can then be used
+in a Dyna-style architecture, in order to learn
+good value functions and policies; we note that,
+while we explore mainly Dyna in this paper,
+other uses of the models are also possible (e.g.,
+in order to estimate the risk of certain policies, based on the variance of the samples obtained using
+the model).
+Figure 2 illustrates the deep belief model we use. It is composed of two parts: an autoencoder
+network (duplicated on the left and right side) and an associative memory (RBM) at the top level.
+The autoencoder network is used to generate a good, compact representation of the state, which
+summarizes well the observed data; this is similar to the use of deep networks for unsupervised
+learning, summarized above. The RBM at the top is the temporal layer of the model; its role is to
+model the temporal dependencies between states (assuming that, at the level of the hidden variables,
+the environment is well represented as a Markov Process). The topology closely resembles the
+deep network discussed by Hinton et al. (2006). It differs from other forms of deep networks
+based on energy models that are used for prediction over time (Taylor et al., 2007; Sutskever et
+al., 2008) because it focuses ﬁrst on reducing the dimensionality of the data, and only uses this
+reduced latent variable representation in the temporal dependency model. Using a lower dimensional
+representation makes inference and learning the temporal dynamics of the environment much faster,
+due to the potential representational power over the higher level units (Hinton et al., 2006; Bengio,
+2009). This is important in our case, because fast inference is essential in problems in which an
+agent must take actions in a timely manner.
+WT,1
+WT,2
+1
+W
+T,1
+W1
+W2
+W2
+T
+T
+Top Level Associative Memory
+Autoencoder
+Network
+Top Level 
+Representation
+Top Level 
+Representation
+h1,t
+h1,t+1
+vt
+vt+1
+Figure 2: The generative network used for Dyna
+learning. W represents the weights at each layer
+of the deep network. The visible units are rep-
+resented by the bottom layer of variables in the
+autoencoder network with hidden layer represen-
+tations up to the top-level of the auto-encoder.
+The learning algorithm has two phases: train-
+ing the model and learning the value func-
+tion and policies, using states generated by the
+model to supplement real experience. We now
+describe each of these components.
+3.1
+Training, Prediction & Dyna
+Training the network involves learning each
+layer independently as described in the previ-
+ous section.
+The data consists of a time se-
+quence of environment states, s1, s2, . . . .
+A
+separate model is learned for each action. If
+the time series is generated according to an ex-
+ploration policy, the samples st, a, st+1 corre-
+sponding to a particular action a will be used
+to train the model for a. The autoencoders are
+learned ﬁrst, using greedy layer-wise training
+(Hinton et al. 2006). Note that this step does
+not require a time sequence, as the autoencoder is aimed at representing states in a more compact
+way.
+Once the autoencoders are learned, the parameters of the temporal layer must be trained. Each pair
+of states st and st+1 is used as data at the visible units. This evidence is propagated up in the
+autoencoders, to obtain corresponding latent variable representations ht and ht+1. These are used
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+as evidence to train the temporal layer of the model, using the standard RBM procedure described
+by Hinton et al. (2006).
+When the full model has been trained, it can be used to generate samples of future states, given a
+current state observation. The current state st represents the data. Its high-level representation, ht,
+is generated as described above. Gibbs sampling is performed over the temporal layer, holding the
+visible units of the RBM corresponding to the representation ht ﬁxed, and allowing the remaining
+temporal layer units to settle to their equilibrium distribution. This effectively yields an unbiased
+sample from P(ht+1|ht). Once the Gibbs sampling is ﬁnished and ht+1 has been determined, the
+low-level representation (corresponding to the observation of the next state, st+1) is determined by
+performing a generative downward pass over the autoencoder model.
+Using these predictions it is possible to generate K-step trajectories (Sutton et al. 2008) of simulated
+experience for every real transition. These simulated trajectories are rooted at observed states in
+order to ensure that the relative probabilities with which states are observed in the data are preserved,
+to the extent possible. Note that these probabilities are crucial in reinforcement learning, and they
+vary as the agent’s policy changes. Ideally, the models should be trained continually, as the agent’s
+policy changes, or importance sampling should be incorporated in the inference procedure to make
+sure that the state visitation distribution is tracked correctly. However, for simplicity, we separate
+the model training phase and the value function training, without any loss in the quality of the results
+(as we will see in the next section).
+Note that the number of simulated transitions k is usually a very important parameter in Dyna-style
+architectures. If the model is imprecise, the trajectories drift away from the real distribution as k
+becomes large, and performance degrades. Having a good-quality model is crucial for this approach
+to work.
+4
+Experiments & Results
+In order to evaluate our approach, we use navigation tasks, but with a twist: instead of observing
+the exact identity of the state, the agent observes a high-dimensional vector representing the state.
+Observations may be noisy, or they may be uniquely associated with the state. However, even if the
+environment is fully observable, function approximation is needed for the agent to correctly estimate
+returns, because of the dimensionality of the observation vector.
+We chose to associate states with images, because this facilitates the visual interpretation of results,
+and also because image processing with deep belief networks has been explored extensively. The
+ﬁrst domain we used is a small Markov chain built on top of the MNIST data set [4]. The second
+set of experiments uses larger problems, built on top of the NORB [5] data set, and the goal is to
+learn optimal control (rather than just estimating the value of a ﬁxed policy). The key feature of both
+domains is that states have a high-dimensional low-level representation, so they may be represented
+much better using high-level features. We now present the details of the two domains and discuss
+our results.
+4.1
+MNIST Environment
+i
+i+1
+0.8
+0.2
+i-1
+0.8
+0.2
+0.2
+0.8
+0.8
+Figure 3: The general transition diagram of the
+Markov chain deﬁning the MNIST domain.
+The MNIST database, created by Yann Lecun
+and Corinna Cortes (1998), consists of hand-
+written decimal digits. The full data set con-
+sists of 60000 training samples and 10000 test
+samples; each sample consists of 28 × 28 (784)
+monochrome pixels. We deﬁned 10 states, cor-
+responding to the MNIST classes. The purpose
+of the MNIST experiment is only to evaluate
+the effectiveness of our model in the context of
+Dyna, thus actions are omitted for this toy do-
+main. We use a simple Markov chain over these states, depicted in Fig. 3. The transition probabilities
+are P(st+1 = i + 1|st = i) = 0.8 and P(st+1 = i|st = i) = 0.2 for 0 ≤i < 9. When i = 9,
+then P(st+1 = 0|st = 9) = 0.8 and the probability of staying in state “9” is 0.2. Only the state
+corresponding to the class label “9” has a reward of +1; all other rewards are 0. The discount factor
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+is γ = 0.9. The observation corresponding to a state is sampled uniformly randomly from the cor-
+responding set of digits. Note that this is actually a partially observable environment, although the
+observations for a particular state are very closely related. A similar domain, but on a smaller scale,
+was used in Otsuka (2010).
+4.2
+Model Learning for the MNIST Domain & Value Function Learning
+We generated 1000 transitions from the environment. To train the autoencoder portion of the net-
+work, four levels were used, with 500, 500, 200, and 100 hidden units respectively (from bottom to
+top) and CD10 - contrastive divergence learning with 10 Gibbs steps (Carreira-Perpinan & Hinton,
+2005) - trained over 2000, 1000, 3000, and 5000 sweeps of the data respectively (see Hinton et al.,
+2006 for details). The data was also broken into 20 evenly sized mini-batches. After training the
+deep models greedily they were ﬁne tuned using backpropagation with a learning rate of 0.01 over
+20000 sweeps. The temporal layer contained 1000 hidden units and was trained over 3000 sweeps
+with CD20 and the data broken into 10 sequential and evenly sized mini-batches. Over all training
+we used a learning rate of 0.005 with a momentum of 0.9. Reconstruction error over the data using
+just the autoencoder ranged from 4 −6% on test data after ﬁne tuning. Training times for the auto-
+encoder, ﬁne-tuning, and temporal layer ran 4, 5, 0.5 hours respectively. All training was performed
+on an 8-core CPU.
+We use this domain as a proof-of-concept for our architecture. For this purpose, we wanted to evalu-
+ate separately errors introduced by the model and errors introduced by the value function estimation.
+Hence, we use two ways to represent the value function. The ﬁrst method (TAB) assumes that we
+have access to the state labels and therefore a table of values can be learned, with a separate entry
+for each state. In order to obtain class labels from the representation provided by the deep network,
+we train a three layer neural network (with 500 and 150 hidden units), in a supervised manner, using
+back propagation [4]. The classiﬁer was trained on 45000 MNIST training samples for 2500 sweeps
+with learning rate 0.1 and momentum set at 0.5. Over a test set of 850 cases, there were on average
+25 errors, a rate of 2.94%, in close agreement with current literature [4]. The labels obtained from
+the classiﬁer are then used as indices in the value function table.
+The second method (FA) involves learning a linear function approximator over the features of the
+state representation (in this case, the MNIST pixel values). Under this scheme, the value of a state is
+estimated by averaging the value returned by the function approximator over all of the training data
+samples for each labeled state.
+We used learning rates of α = 0.01 and 106 updates for FA and α = 0.02 with 4 × 105 steps with
+TAB. The number of updates to perform was determined empirically by observing when value
+estimates and the function approximation parameters no longer changed signiﬁcantly. We used the
+Dyna algorithm with K = 5 (Sutton et al. 2008) where sampling of future states was performed
+with 5000 Gibbs steps (2 hours to generate all samples). If the ﬁnal sample of the training data is
+encountered before the values have converged (within a speciﬁed threshold) then another pass over
+the data is performed.
+4.3
+MNIST Results
+The values computed under each approach are compared to the true values of the states, which can
+be computed exactly from the model. Fig. 4 shows the value function error as training progresses
+(left) as well as the total variation of the deep model compared to the real one (middle panel). The
+value error was computed by averaging the absolute differences of value predictions and the true
+values over the number of states. The total variation estimates are computed from the transition
+kernel sampled from model predictions and the true model. As expected, more training leads to
+better estimates, both for the model and for the value function.
+An important aspect we wanted to test is the ability of the model to project farther into the fu-
+ture. Therefore, we generated 20-step trajectories over the model, and estimated the total variation
+between the true k-step model of the environment, and the k-step model as estimated by the simu-
+lation. The result is presented in Fig. 4 (right). The plot shows a remarkable ability of the simulated
+model to track the true model, even on longer trajectories. These results are very encouraging, as
+they demonstrate that the models are quite stable. With this, we now turn to a bigger problem.
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+0
+500
+1000
+1500
+2000
+2500
+3000
+0
+0.2
+0.4
+0.6
+0.8
+1
+1.2
+Number of Training Epochs
+Error
+Value Error Against Training Time − 10 State Model
+ 
+ 
+Function Approximation
+Tabular
+Max Function Approximation
+Max Tabular
+0
+200
+400
+600
+800
+1000
+1200
+1400
+1600
+0
+0.2
+0.4
+0.6
+0.8
+1
+1.2
+Total Variation Against Training Time − 10 State Model
+Number of Training Epochs
+0
+2
+4
+6
+8
+10
+12
+14
+16
+18
+20
+22
+0
+0.2
+0.4
+0.6
+0.8
+1
+1.2
+1.4
+Number of Steps
+Total Varitation Between Model And Environment Over Walks − Ten State
+ 
+ 
+K−Steps from Model
+Idealized K−Steps
+Figure 4: The error in the value function for the TAB and FA methods and the total variation of the transition
+matrix sampled from the model and the transition matrix of the environment. At right is the total variation of
+the simulator distribution over several steps.
+4.4
+NORB Environment
+The NORB dataset [5] consists of images of toy models from ﬁve object classes: humans, cars,
+planes, trucks, and four-legged animals. The toy models are all uniformly coloured white, which
+means that information about shape is the most relevant indicator of an object’s class.
+For each class, there are nine distinct models, photographed at a 96×96 resolution on a blank back-
+ground from nine different elevations, 18 azimuths, and under six different levels of illumination.
+As the ﬁrst intended use of NORB was for 3D object recognition, the dataset is composed of stereo
+pairs over each of the sample conﬁgurations, leading to a grand total of 24300 image pairs. There are
+more complex NORB datasets (the set described is referred to as the “small” set) which include jit-
+tered and cluttered backgrounds, translation of the object from the center, and also distractor objects
+in the periphery of the image. Using these image sets is left for future work.
+We use a modiﬁed version of the “small” datset. Only one of the stereo pairs is used and over
+the ﬁve classes, we chose a single instance, illumination level, and elevation. This leads to ﬁve
+distinct objects of different classes at 18 azimuths for a total of 90 samples or states to be used in
+our RL domain. To speed up the training of the model we reduced the resolution of the images in
+a fashion similar to Hinton et al. in [9]. The images were ﬁrst reduced in size to 64 × 64 pixels by
+removing the borders of the samples which contained only background. The resulting images were
+then downsampled to a 32 × 32 resolution.
+Figure 5: The NORB environment. The agent moves
+by taking actions: Up, Down, Left, or Right.
+Each of the 90 samples is associated with a dis-
+tinct state of the environment. These states are
+arranged in a 2D map, which the agent is in-
+tended to navigate. The agent has four actions
+available: up, down, left, and right. For each
+action, the agent has a 90% chance of moving
+in the direction indicated by the action, and a
+10% chance of staying in the same state. If the
+agent takes an action that would move it off of
+the map then it remains in the same state deter-
+ministically. The NORB map is shown in Fig-
+ure 5. We intended this environment to simulate
+a camera moving through an environment in which objects are placed, and the camera views them
+at different angles, depending on its position relative to the object.
+There is a reward value of +1 associated with the top row of car images in the NORB map (top right
+row) and a reward of 0 for all other states. Episodes consist of the agent starting in the top left corner
+of the NORB map and terminate upon the agent reaching any of the non-zero-reward states. In order
+to simulate rewards, a logistic regression model over the predeﬁned state rewards is learned with a
+learning rate of 0.0001, over 105 training iterations. The NORB classes are used as input, and their
+associated rewards serve as the output.
+4.4.1
+The Model for the NORB Environment
+Training the deep model was done using the 90 states as data which, at 32 × 32 pixels, required
+1024 visible units at the bottom of the network. Since the NORB data consists of real valued pixel
+intensities, the ﬁrst level RBM was trained using a gaussian distribution over the visible units with
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+binary hidden units, similar to the approach taken in [7]. For the Gaussian-binary RBM we used
+4000 binary hidden units, a learning rate of 0.00001, over 20000 epochs, with CD5, and nine mini-
+batches (10 samples per batch). The remainder of the deep model was trained with binary units
+as in the MNIST case. The binary deep model consists of four levels, with 2000, 1000, 200, and
+100 hidden units, learning rates of 0.001, 0.001, 0.001, and 0.004 respectively, and training sweeps
+of 40000, 20000, 20000, and 200000 respectively. One batch and CD5 was used over each level.
+The learning over the deep model was deterministic, meaning that unit values were not sampled
+during learning. Instead, the probabilities were used as the activities over each layer to generate
+a single representation for each state. This was acceptable since only one sample is used for each
+state. Training the entire auto-encoder portion of the NORB model took roughly 12 hours for the
+binary-guassian RBM and one day for the binary deep model.
+The data for the temporal layer was generated by choosing actions uniformly randomly, for a total
+of 7200 steps. This data was then partitioned into pairs generated from each action. The result was
+roughly 20 sampled transitions for each state and action, sufﬁcient to model the transitions of the
+environment. Note that training samples in this case consist of a pair of top-level representations
+of NORB states. In the case of our model, a training sample for the temporal layer consists of 200
+visible binary values, where the ﬁrst 100 values represent the state at some time, st, and the next
+100 values represent the state at the next time step, st+1, sampled from the true MDP deﬁned by
+the NORB map. This data was used to train a model for each action where the temporal layer was
+trained stochastically with 500 binary hidden units, a learning rate of 0.005, over 2000 epochs, using
+CD5, and two batches each containing 900 samples. Training time here was about 30 minutes.
+While training the temporal layer the total variation of the temporal model is sampled after every
+150 epochs of learning. To determine the transition function of the model 20 next step predictions
+are sampled for each NORB state. The Euclidean distance between each model sample and all of
+the NORB classes is computed and the class yielding the smallest distance is chosen as the class
+of the sample. The total variation between this transition function estimate and the true transition
+function of the environment is then computed. Despite the error introduced by the mapping scheme
+described above clear improvement is observed in the transition function of the model in Figure 6.
+4.5
+Learning Control for the NORB Domain
+0
+500
+1000
+1500
+2000
+0
+0.2
+0.4
+0.6
+0.8
+1
+1.2
+1.4
+1.6
+1.8
+2
+Total Variation Against Training Time
+Training Epochs of Dyna Model
+Total Variation
+0
+500
+1000
+1500
+2000
+0
+0.2
+0.4
+0.6
+0.8
+1
+1.2
+1.4
+1.6
+1.8
+2
+Total Variation Against Training Time
+Training Epochs of Dyna Model
+Total Variation
+Figure 6: The total variation of the NORB models against the true transition func-
+tion against training time. The plots show the results for the “UP” and “LEFT”
+actions respectively - the remaining actions have similar curves.
+To begin learning the
+value
+function
+over
+the NORB states the
+agent is initialized in
+the top left corner of
+the map then allowed
+to choose among the
+available
+actions.
+The
+environment
+is
+episodic and therefore
+the agent returns to
+the initial state after
+visiting a state with reward. The experiments proceed with a learning rate of α = 0.001 and a
+discount factor γ = 0.9. The learning rate over the simulated samples decays to 95% of its value
+after each episode, but falls no lower than 0.0001. Epsilon-greedy exploration is used with an initial
+value of ϵ = 0.9 that decays to 90% of its value after each episode until it sinks to 0.05 at which
+value it remains for all future epsiodes.
+The Dyna implementation was ﬁrst compared with a baseline TD(0) / SARSA implementation over
+the environment - simply learning by sampling from the environment. For every step taken in the
+actual environment 50 simulated steps are used to further train the function appoximation model
+using the rule described in §2 with the function approximation parameters initialized to 0. The
+simulated states of the model are generated as detailed in §3.1. The Dyna samples contributed to
+learning with fewer episodes and less data overall (Fig. 7). For the results depicted, Dyna returns
+were averaged over 10 independent runs on ﬁve seperate models, trained independently. The SARSA
+returns come from the average over 50 independent runs. Finally, the generative Dyna returns were
+shifted by 7200 samples to account for the extra data used to train the models (however these samples
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+0
+0.5
+1
+1.5
+2
+2.5
+3
+x 10
+4
+0
+0.05
+0.1
+0.15
+0.2
+0.25
+0.3
+0.35
+Steps from the Actual Environment
+Discounted Returns
+Averaged NORB Returns
+ 
+ 
+TD(0) − SARSA
+Generative Dyna − 50 Steps
+0
+0.2
+0.4
+0.6
+0.8
+1
+1.2
+1.4
+1.6
+1.8
+2
+2.2
+x 10
+4
+0
+0.05
+0.1
+0.15
+0.2
+0.25
+0.3
+0.35
+Steps from the Actual Environment
+Discounted Returns
+Averaged NORB Returns
+ 
+ 
+Generative Dyna − 50 Steps
+Generative Dyna − 10 Steps
+Linear Dyna − 10 Steps
+Figure 7: [Top] The averaged returns over the NORB environment. [Bottom] Sample walks over a linear (left)
+and generative (middle) Dyna models. The walks begin in the bottom left cell and proceed left to right along
+the columns and up the rows. At right is shown the policy learned using generative Dyna (bright spots indicate
+the direction taken in each grid square).
+may have been used for Dyna learning as well, but the generative model learns faster regardless).
+Also shown (Fig. 7) is the policy inferred from one of the Dyna models. Generative Dyna with
+K = 50 at 7500 steps over the environment took about 14 hours total.
+Next, we compared our results to those of Sutton et al. (2008) using a linear Dyna model. This
+was accomplished by training a linear model using the documented implementation [15]. The linear
+models were trained over the same data as the generative models with a learning rate of 0.001 for
+5 sweeps over all of the samples, at which point the model weights had converged. As before ﬁve
+independent models were trained with returns averaged over 10 independent runs on each model
+and then averaged over each model. Dyna was executed over the linear models using the same
+parameters as those used for Dyna with the generative model. The plots in Fig. 7 compare the
+returns for each model with different trajectory lengths. It should be noted that the trajectory samples
+obtained from the linear models were of poor quality after a few steps (Fig. 7), this prevented us from
+executing trajectories longer than around 10 steps, limiting the amount of accurate “fantasizing” that
+could be done with the linear model, and consequently its effectiveness as a simulator also.
+5
+Conclusions and Future Work
+Deep models provide a means in which to learn good high-level state representations for domains
+consisting of high-dimensional data. Using these high-level feature representations further aids in
+learning a good temporal model of the environment along with timely prediction of future states.
+The purpose of this paper is to demonstrate the beneﬁts of implementing Dyna with non-linear
+generative models in comparison to the linear expectation models used in the state-of-the-art. We
+showed this using DBNs however it is expected that there exist other non-linear models may be used
+to the same end; this is a suitable direction for future research.
+The results of our experiments in §4 demonstrate two important properties of our approach: that
+the generative model of the environment can be trained with high accuracy, and that the model
+when used within the Dyna architecture can signiﬁcantly speed up learning of the value function
+using linear function approximation. We have also demonstrated that Dyna with generative models
+signiﬁcantly outperforms Dyna implemented with linear models in a domain consisting of high-
+dimensional images with some variance in the state transition function. Many problems in rein-
+forcement learning derive from real world domains with partial observability and non-stationarity in
+the environment dynamics. Thus, further investigation into how well this method handles changing
+time dependecies and more complex domains is a very important direction for future work.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+References
+[1] M. Carreira-Perpinan and G. Hinton. On contrastive divergence learning. In Artiﬁcial Intelli-
+gence and Statistics, volume 2005, page 17. Citeseer, 2005.
+[2] G. Hinton, S. Osindero, and Y. Teh. A fast learning algorithm for deep belief nets. Neural
+computation, 18(7):1527–1554, 2006.
+[3] G. Hinton and R. Salakhutdinov. Reducing the dimensionality of data with neural networks.
+Science, 313(5786):504, 2006.
+[4] Y. LeCun, L. Bottou, Y. Bengio, and P. Haffner. Gradient-based learning applied to document
+recognition. Proceedings of the IEEE, 86(11):2278–2324, 1998.
+[5] Y. LeCun, F. Huang, and L. Bottou. Learning methods for generic object recognition with
+invariance to pose and lighting. In IEEE Computer Society Conference on Computer Vision
+and Pattern Recognition, volume 2. IEEE Computer Society, 2004.
+[6] R. Memisevic and G. Hinton.
+Learning to represent spatial transformations with factored
+higher-order boltzmann machines. Neural Computation, 22(6):1473–1492, 2010.
+[7] V. Nair and G. Hinton. 3-d object recognition with deep belief nets. Advances in Neural
+Information Processing Systems, 22:1339–1347, 2009.
+[8] M. Otsuka. Goal-Oriented Representations of the External World: A Free-Energy-Based Ap-
+proach. PhD thesis, Nara Institute of Science and Technology, Japan, 2010.
+[9] R. Salakhutdinov and G. Hinton. Deep Boltzmann machines. In Proceedings of the Interna-
+tional Conference on Artiﬁcial Intelligence and Statistics, volume 5, pages 448–455, 2009.
+[10] B. D. Sallans and G. E. Hinton.
+Reinforcement learning with factored states and actions.
+Journal of Machine Learning Research, 5:1063–1088, 2004.
+[11] P. Smolensky. Information processing in dynamical systems: Foundations of harmony theory.
+In D. E. Rumelhart & J. L. McClelland (Eds.), Parallel distributed processing: Explorations
+in the microstructure of cognition., volume 1 : Foundations, 1986.
+[12] I. Sutskever, G. Hinton, and G. Taylor. The recurrent temporal restricted boltzmann machine.
+In NIPS, volume 21, page 2008. Citeseer, 2008.
+[13] R. Sutton. Learning to predict by the methods of temporal differences. Machine Learning,
+3:9–44, 1988.
+[14] R. Sutton. First results with Dyna, an integrated architecture for learning, planning and react-
+ing. Neural Networks for Control, page 179, 1990.
+[15] R. Sutton, C. Szepesv´ari, A. Geramifard, and M. Bowling. Dyna-style planning with linear
+function approximation and prioritized sweeping. In Proceedings of the 24th Conference on
+Uncertainty in Artiﬁcial Intelligence, volume 23, 2008.
+[16] G. Taylor, G. Hinton, and S. Roweis. Modeling human motion using binary latent variables.
+Advances in neural information processing systems, 19:1345, 2007.
+9

@@ -1,0 +1,1083 @@
+PAPER ID: 1811.01118v1
+NUMBER OF PAGES: 8
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Learning to Rank Query Graphs for Complex Question Answering
+over Knowledge Graphs
+Gaurav Maheshwari
+Smart Data Analytics Group
+University of Bonn, Germany
+Priyansh Trivedi
+Smart Data Analytics Group
+University of Bonn, Germany
+Denis Lukovnikov
+Smart Data Analytics Group
+University of Bonn, Germany
+Nilesh Chakraborty
+Smart Data Analytics Group
+University of Bonn, Germany
+Asja Fischer
+Ruhr University, Bochum, Germany
+Jens Lehmann
+Smart Data Analytics Group
+University of Bonn, Germany
+Abstract
+In this paper, we conduct an empirical investigation of
+neural query graph ranking approaches for the task of
+complex question answering over knowledge graphs.
+We experiment with six different ranking models and
+propose a novel self-attention based slot matching
+model which exploits the inherent structure of query
+graphs, our logical form of choice. Our proposed model
+generally outperforms the other models on two QA
+datasets over the DBpedia knowledge graph, evaluated
+in different settings. In addition, we show that trans-
+fer learning from the larger of those QA datasets to the
+smaller dataset yields substantial improvements, effec-
+tively offsetting the general lack of training data.
+Introduction
+The increasing maturity of large-scale multi-relational
+knowledge
+graphs
+(KG)
+like
+DBpedia
+(Lehmann
+et
+al. 2015), Freebase (Bollacker et al. 2008) and Wiki-
+data (Vrandeˇci´c and Kr¨otzsch 2014) has enabled a wide
+variety of interesting applications. One of them is the
+problem of complex question answering over knowledge
+graphs (KGQA), which provides an intuitive natural lan-
+guage driven interface for accessing multi-relational knowl-
+edge.
+Traditional KGQA approaches (Dubey et al. 2016; Be-
+rant and Liang 2014) use semantic parsing to convert the
+natural language question (NLQ) to its corresponding for-
+mal query which is usually expressed in a formal language
+such as SPARQL or λ-DCS. This is done by (i) creating an
+expression representing the semantic structure of the ques-
+tion, and (ii) aligning this expression with the knowledge
+graph. While this approach suits the non-trivial task of han-
+dling wide syntactic and semantic variations of a question,
+it assumes the aforementioned tasks to be independent of
+each other. This assumption can lead to undesirable situa-
+tions where the system generates expressions which are ille-
+gal w.r.t. the given KG.
+In this work, we study an alternate family of approaches
+which treat the KGQA problem as that of generating a set
+of query paths on the KG and ranking them w.r.t. the given
+Project
+Code
+available
+at:
+https://github.com/AskNowQA/KrantikariQA
+(Under
+devel-
+opment)
+question. These query graph ranking approaches tackle the
+aforementioned two steps in reverse order, i.e. by ﬁrst
+constructing a list of candidate expressions w.r.t. the KG
+schema, and then using the lexical and semantic structure of
+the NLQ to select the correct one. This method ensures that
+all the candidate representations of the question correspond
+to the target KG structure. We use a custom grammar called
+query graphs to represent these candidate expressions, com-
+prised of paths in the KG along with some auxiliary con-
+straints.
+The primary objective of the study is to empirically inves-
+tigate the effectiveness of query graph ranking approaches
+for the KGQA task. Motivated by the success of previous
+work in this direction (Yih et al. 2015; Bao et al. 2014),
+we investigate which ranking models are more suited for the
+task; what settings they are best trained in; what their lim-
+itations are; and explore further steps that can offset them.
+To that end, we ﬁrst evaluate simple models as baselines and
+then appropriate existing models for our task. We also pro-
+pose a novel slot-matching model which exploits the struc-
+ture of query graphs by comparing its parts with different
+representations of the question, computed using self atten-
+tion. In our experiments, we ﬁnd that it outperforms the other
+models. Further, to illustrate the effects of various implicit
+decisions that go into implementing this approach, we eval-
+uate these models in different settings, namely training in
+pointwise setting, pairwise setting, and with or without using
+shared parameters. The secondary objective of the study is
+to investigate whether transfer learning across similar tasks
+can increase the performance of the system. We perform all
+our experiments over two KGQA datasets over DBpedia,
+namely, LC-QuAD (Trivedi et al. 2017) and QALD-7 (Us-
+beck et al. 2017).
+The primary contributions of this work are the following:
+• An evaluation of the effectiveness of numerous neural
+ranking models for ranking query graphs w.r.t. NLQs.
+• An investigation of the effect of transfer learning across
+two QA datasets.
+• A novel ranking model which exploits the characteristics
+of query graphs, and uses self attention and skip connec-
+tions to explicitly compare each predicate in a query graph
+with the NLQ.
+Through our experiments, we ﬁnd that while the proposed
+
+================================================================================
+PAGE 2
+================================================================================
+
+(a) Question and Query Graph (partially correct)
+(b) Correct Query Graph
+(c) Core chain corresponding to (b)
+Figure 1: A question (a), its corresponding query graph (b), and core chain (c). Here the query graph in (a) is incomplete due to
+the absence of class constraint.
+slot matching model outperforms the others, a simple LSTM
+based encoder gives satisfactorily close results. Moreover,
+our experiments reveal that pre-training models over LC-
+QuAD (larger dataset) and ﬁne-tuning them over QALD-7
+(smaller dataset) results in substantially better performance
+on the latter, as opposed to training them solely on QALD-7.
+Background
+In order to formulate the problem, we ﬁrst deﬁne the notion
+of a knowledge graph. Formally, let E = {e1 . . . ene} be the
+set of entities, L be the set of all literal values, and P =
+{p1 . . . pnp} be the set of predicates connecting two entities,
+or an entity with a literal. A knowledge graph K is a subset
+of (E ×P ×(E ∪L)) representing the facts that are assumed
+to hold.
+Problem Formulation
+Given a knowledge graph K, a natural language question Q,
+the system is expected to generate an expression of a formal
+query language, which returns the intended answer a ∈A
+when executed over K. Here, A is the set of all answers a
+KGQA system can be expected to retrieve, consisting of (i)
+a subset of entities (ei) or literals (li) in K, (ii) the result of
+an arbitrary aggregation function (f : {ei} ∪{li} 7→N), or
+(iii) a boolean (T/F) variable.
+Query Graph
+We use query graphs as the intermediary query language,
+which represents paths in K as a directed acyclic labeled
+graph. We borrow the augmentations made to the language’s
+grammar in (Yih et al. 2015), which makes the conversion
+from query graph expressions to executable queries trivial.
+We further make some changes to the grammar, as described
+below.
+A query graph consists of a combination of nodes n ∈
+{grounded entity, existential variable, lambda variable, aux-
+iliary function}, connected with labeled, directed edges rep-
+resenting the predicates (p ∈P). Each query graph has
+one or more grounded entities, which correspond to enti-
+ties (e ∈E) present in the question Q. The lambda vari-
+able is not grounded to any entity in the KG, but instead
+acts as a placeholder (variable) for the set of entities which
+are the answer to the query, and some additional constraints
+(described below). Similarly, the existential variables aren’t
+grounded, but are used to further disambiguate the structure
+of the query. Fig 1.a demonstrates that a question can be
+represented with a lambda variable, and a grounded entity
+connected via a labeled edge. Here the lambda variable can
+have many entities mapped to it, including dbr:John Wick.
+However, this representation is incomplete, as the lambda
+variable can have other entities like a TV series, or a play
+mapped to it along with movies, and thus its membership
+needs to be constrained. These constraints can be enforced
+by the means of auxiliary functions, deﬁned as follows:
+(i) they can be of two types, namely, the cardinality func-
+tion; and a class constraint fclass : {e ∈E | (e, rdf :
+type, class) ∈K} where (class, rdf:type, owl:Class) ∈
+K. (ii) these functions can only be applied on ungrounded
+nodes, i.e. lambda and existential variables. An updated
+query graph, with proper aggregation functions is denoted
+in Fig 1.b.
+Finally, we deﬁne a new ﬂag which determines whether
+the query graph is used to fetch the value of the projected
+variable, or to verify whether the graph is a valid subset
+of the target KG. The latter is used in the case of boolean
+queries like ”Is Berlin the capital of Germany?” We rep-
+resent this decision with a ﬂag instead of another node or
+constraint in the graph as it doesn’t affect the execution of
+the query graph, but only inquires, post execution, whether
+the query had a solution.
+Representation: We choose to represent the query graphs
+in a linear form so as to easily use them in our ranking mod-
+els. We linearize the directed graph by starting from one of
+the grounded entities and using +, −signs to denote the out-
+going and incoming edges, respectively. We further exter-
+nalize the auxiliary functions, and their corresponding un-
+grounded nodes from the graph, and represent them with an-
+other ﬂag along with the linearized chain. Finally, we replace
+the URIs of entities and predicates with their corresponding
+surface forms. Hereafter, we refer to this linearized represen-
+tation as the core chain of a query graph. This representation
+ensures that the query graph maintains textual relatedness to
+the source question, enabling us to use a wide variety of text
+similarity based approaches for ranking them. Fig 1.c illus-
+trates the core chain corresponding to the query graph in our
+running example.
+Scope
+We use the English version of DBpedia (Lehmann et al.
+2015), 2016-04 release, as the KG for our question answer-
+ing system. It is a large scale KG consisting of 4.8M entities,
+
+================================================================================
+PAGE 3
+================================================================================
+
+and 580M triples1.
+We restrict our system to answer set (Aset ⊆E S L),
+simple count (Acount := {|a| : a ⊆E S L}) and boolean
+queries (Aboolean := 1K(T) where T, K ⊆(E × P × (E ∪
+L)), T is the set of triples from executing the query, and K
+is the KG).2 Further, we restrict this study to queries which
+do not have more than two edges in the query graph, i.e.
+the shortest distance between the entity mentioned in Q, and
+the intended answer entity in K is two. These restrictions
+ensure a reasonably-sized candidate space, while maintain-
+ing enough expressivity to answer all questions in popular
+KGQA datasets like (Trivedi et al. 2017; Berant et al. 2013).
+To prevent diluting the focus of our study, we assume en-
+tities eQ
+1 . . .eQ
+n to be given, as standalone entity-linking sys-
+tems bring more uncertainty in the process and are not re-
+ﬂective of the inherent challenges in ranking query graphs.
+Approach
+The representation deﬁned above enables us to divide the
+task of query graph construction and ranking in the follow-
+ing three phases: (i) core chain candidate generation, (ii)
+core chain candidate ranking, and (iii) predicting auxiliary
+constraints.
+Core Chain Candidate Generation
+This ﬁrst step of the process involves generating core chain
+candidates for the question. Core chains, as described in
+the previous section, are the linearized subset of the query
+graphs which represent a path consisting of entities and
+predicates without the additional constraints. Working under
+the assumption that the information required to answer the
+question is present in the target KG, and that we know the
+entities mentioned in the question, we collect all the plau-
+sible paths of up to two hops from the topic entity as the
+core chain candidate set. Here, the number of hops of a core
+chain equals the number of predicates in the core chain and
+the nth hop in a core chain is the nth predicate in the core
+chain, counting from a grounded node.
+We retrieve candidate core chains by collecting all pred-
+icates (one-hop chains) and paths of two predicates (two-
+hop chains) that can be followed from an arbitrary grounded
+node3. In this process, predicates are followed in both for-
+ward and reverse direction (and marked with a + and −in
+the chain, respectively). For LC-QuaD, we also try to re-
+strict our candidate set of relational chains as follows: if
+two entities have been identiﬁed in the question, only two
+hop chains are retained that connect the ﬁrst grounded entity
+with the second, leaving the answer node in between. Fi-
+nally, we reject the core chains where all the entities linked
+in the question aren’t satisﬁed by its corresponding query
+graphs. In cases where there are multiple entities, this step
+substantially decreases the candidate set while retaining all
+the relevant groundings.
+1https://wiki.dbpedia.org/about
+21A(·) is the set indicator function.
+3Entity that has been linked in the question.
+Although we limit the core chains to a length of two hops
+for the purposes of this study, this approach can be gener-
+alized for longer core chains, however it may result in ad-
+ditional challenges because of the exponential explosion of
+candidate core chains.
+Core Chain Candidate Ranking
+After generating a set of core chain candidates for a given
+question, we employ a neural ranking model to select the
+most plausible core chain. This is done by computing the
+similarity of a core chain with the input question. Given a
+question utterance Q = [q0 . . . qT ] where qi is the ith word
+in the question, and similarly a core chain C = [c0 . . . cT ′],
+we model the scalar similarity score as follows:
+sim(Q, C) = com
+ encq(Q), encc(C)
+
+,
+(1)
+where the encoder functions, (encq, encc) and the compare
+function (com) are trained jointly. After generating a set of
+candidate core chains, C0 . . . Cn, we select the most plausi-
+ble core chain as follows:
+C∗= arg max
+Ci
+sim(Q, Ci)
+(2)
+We studied several encoding and comparing functions,
+trained in multiple conﬁgurations, as described below.
+Encoders
+Encoders translate a core chain or a question
+into a ﬁxed-length vector representation.
+We include some simple models as the baselines for our
+study, propose a novel slot matching encoder, and appropri-
+ate two existing models (Parikh et al. 2016; Yu et al. 2017),
+which we ﬁnd suitable for our task.
+Bidirectional LSTM:
+We use Bidirectional Long-Short
+Term Memory(Hochreiter and Schmidhuber 1997) networks
+(BiLSTM) for encoding both the question and the core
+chains. The inputs Q and C are treated sequences of
+words which are embedded (EMB(·)) using pre-trained
+GloVe (Pennington, Socher, and Manning 2014) vectors,
+and are passed to the LSTM layers:⃗
+q = encq
+LSTM(Q) := BiLSTMq(EMB(Q))
+(3)⃗
+c = encc
+LSTM(C) := BiLSTMc(EMB(C))
+(4)
+where the functions BiLSTM(·) return the ﬁnal hidden
+state of the LSTM.
+CNN:
+We also explore using CNN architecture, as pro-
+posed in (Kim 2014), which uses three multi-channel con-
+volutions to create multiple feature vectors of a sequence,
+which are then max-pooled across time, concatenated, and
+passed through a linear layer to create its ﬁxed-length repre-
+sentation. They are modelled analogous to the BiLSTM en-
+coders and represented as encq
+CNN and encc
+CNN, respectively.
+Slot Matching Model (Novel):
+The previously described
+models encode both the question and core chain each into
+their respective vector representations, which forces com-
+plex transformations on both sequences, possibly introduc-
+ing a bottleneck in optimal performance. In order to alle-
+viate this problem, we propose a more structured encoding
+
+================================================================================
+PAGE 4
+================================================================================
+
+scheme which partitions the core chain into hops, and cre-
+ates multiple representations of the question called slots cor-
+responding to each hop, which are then individually com-
+pared.
+The proposed model works as follows. First, the question
+is encoded using a BiLSTM. For the jth hop in the core
+chain, we deﬁne a trainable slot attention vector kj that is
+used as the query vector to compute attention weights αt,j
+over Q = [q0 . . . qT ]. Note that kj is shared across all ex-
+amples. Finally, a slot-speciﬁc question representation⃗qj is
+computed, by ﬁrst adding the word vectors to the encoding,
+and using the corresponding scalar attention weights αt,j to
+summarize over time. This process can be summarized as
+follows:
+[q0 . . . qT ] = encq
+LSTM(Q)
+(5)
+αt,j = softmax({ql · kj}l=0...T )t
+(6)⃗
+qj = (encq
+SLOT(Q))j :=
+T
+X
+t=0
+αt,j(EMB(qt) + qt) .
+(7)
+We represent the core chains by separately encoding each
+hop (directions and predicate’s surface form) by another
+LSTM (encc
+LSTM), and add skip connections from the em-
+bedding layer to it:⃗
+cj = encc
+LSTM(Cj) + 1
+T ′
+j
+T ′
+j
+X
+t=0
+EMB(cj
+t) ,
+(8)
+where Cj = [cj
+0 . . . cj
+T ′
+j] is the sequence of words in the
+jth hop of the core chain. Finally,⃗qj and⃗cj for the dif-
+ferent slots j, as just deﬁned, are concatenated to yield⃗
+q = encq
+SLOT(q0...t) := [⃗q1,⃗q2] and⃗c = encc
+SLOT(c0...t′) :=
+[⃗c1,⃗c2]
+Note that the model proposed here deviates from cross at-
+tention between the input sequences (which we also experi-
+ment with, as described below) as, in our case the attention
+weights aren’t affected by the predicates in the core chain, as
+the encoder attempts to focus on where a predicate is men-
+tioned in Q, and not which predicate is mentioned.
+Decomposable Attention Model:
+(Parikh et al. 2016)
+proposes a novel model for the natural language inferencing
+task, which computes a summary of two input sequences,
+weighted by soft cross-attention, signaling the important
+parts of a sequence w.r.t others. We hypothesize that this
+local alignment based model, deﬁned as follows, while sus-
+ceptible to overﬁtting (due to increased model complexity),
+might be effective in our use case.
+We use the aforementioned BiLSTM layer to encode
+the question and the core chain, and use the attend-align-
+compare layers to compute a ﬁxed-length summary vector
+for both sequences. Then, we use skip connections and con-
+catenate the last states of the encoded vector and the sum-
+marized vectors.⃗
+q,⃗c = encDAM(Q, C) := DAM(encq
+LST M(Q), encc
+LST M(C))
+(9)
+Here DAM(·, ·) is the function which calculates the sum-
+mary vector from the model proposed in (Parikh et al. 2016).
+Notationally, this encoder, encDAM is slightly unlike the rest,
+as it requires both sequences Q and C as inputs to compute
+alignments of one sequence against the other.
+Hierarchical Residual Sequence Model:
+Finally, we ap-
+propriate another neural ranking model, originally proposed
+in (Yu et al. 2017) for a task closely aligned to ours, namely,
+that of ranking KG predicates for relation detection in ques-
+tions. The model learns to create a hierarchical represen-
+tation of the question, and a representation of a set of
+predicates across different granularities (word level, relation
+level):⃗
+q =1
+2
+ encq
+LSTM(Q) + BiLSTMq2(encc
+LSTM(Q))
+
+(10)⃗
+c =1
+2
+  1
+lcw
+lcw
+X
+(BiLSTMcw(C)) + 1
+lcp
+lcp
+X
+(BiLSTMcp(Cpred))
+
+(11)
+where BiLSTMcw encodes the core chains as a sequence of
+words C , BiLSTMcp encodes the core chains as a sequence
+of predicates cpred. Like the other encoders, we deﬁne⃗q =
+encq
+HRM(Q) and⃗c = encc
+HRM(C)
+Compare Function:
+We use a function com(·) which
+computes a single scalar from the vector representations of
+the question and the core chain respectively. To compute
+com(·) in our experiments, we use (i) the dot product, (ii)
+a feed-forward layer to encode question and core chain rep-
+resentations and then compute the dot product:
+comdot(⃗q,⃗c) =⃗q ·⃗c
+(12)
+comdense dot(⃗q,⃗c) = FF(⃗q) · FF(⃗c)
+(13)
+where FF is a feed-forward layer. The sim(·) function, de-
+ﬁned above, is thus composed using one of the ﬁve encoders,
+and one of these comparison functions.
+Predicting Auxiliary Constraints
+In this phase, we learn to predict the auxiliary constraints
+and ﬂags used for constructing a complete query graph. We
+begin by predicting the intent of the question. In both the
+datasets in our experiments, a question can ask for the car-
+dinality of the projected variable, ask whether a certain fact
+exists in the KG, or simply ask for the set of values in the
+projected variable. Further, this division, hereafter referred
+to as count, ask and set based questions, is mutually exclu-
+sive. We thus use a simple BiLSTM based classiﬁer to pre-
+dict the intent as one of the three.
+Next, we focus on detecting class based constraints on
+the ungrounded nodes of the core chain. For instance, in
+the following question: ”Which movies has Keanu Reeves
+starred in?”, the word movies constraints the list of every-
+thing that Keanu Reeves starred in , including tv shows,
+plays, etc. In SPARQL, these constraints are expressed as a
+triple like (?x rdf:type dbo:className). We represent them
+
+================================================================================
+PAGE 5
+================================================================================
+
+in our query graphs as auxiliary constraints on either the ex-
+istential or lambda variable. We use two different, separately
+trained models to predict (i) whether such a constraint exists
+in the question, and if so, on which variable, and (ii) which
+class is used as a constraint. The former is accomplished
+with a simple BiLSTM, akin to the aforementioned intent
+classiﬁer. For the latter, we use a pairwise ranking based
+model, speciﬁcally the ﬁrst model mentioned in the core
+chain candidate ranking section. Further details of training
+all these models can be found in Approach Evalutaion sec-
+tion.
+We now have all the information required to construct the
+query graph, and the corresponding SPARQL. For brevity’s
+sake, we omit the algorithm to convert query graphs to
+SPARQL here, but for limited use cases, simple template
+matching shall sufﬁce.
+Experiments
+In this section, we describe the different experiments we per-
+form, and their results.
+Approach Evaluation
+Our ﬁrst experiment focuses on the accuracy of different
+ranking models as discussed in the previous section, and
+their effect on the overall performance of the pipeline.
+Datasets
+We use the LC-QuAD (Trivedi et al. 2017) and
+QALD-7-multilingual (Usbeck et al. 2017) datasets to eval-
+uate the performance of our system.
+LC-QuAD is a gold standard question answering dataset
+over the DBpedia 04-2016 release, having 5000 NLQ and
+SPARQL pairs. The coverage of our grammar (as deﬁned in
+the Background section) covers all kinds of questions in this
+dataset.
+QALD is a long running challenge for KGQA over DB-
+pedia. While currently its 8th version is available, we use
+QALD-7 (Multilingual) for our purposes, as it is based on
+the same DBpedia release as that of LC-QuAD. QALD-7
+is a gold-standard dataset having 220 and 43 training and
+test questions respectively along with their corresponding
+SPARQL queries. This dataset is more diverse than LC-
+QuAD, with some of the questions are outside the scope of
+our system. We nonetheless consider all the questions in our
+evaluation.
+Evaluation Metrics
+We measure the performance of the
+proposed methods in terms of its ability to ﬁnd the correct
+core chain, as well as the execution results of the whole sys-
+tem. For core chain ranking, we report Core Chain Accu-
+racy (CCA) and Mean Reciprocal Rank (MRR). Based on
+the execution results of the whole system (including auxil-
+iary components), we also report Precision, Recall and F1.
+Training
+We train our core chain ranking models both
+in pointwise and pairwise setting, using negative log like-
+lihood, and max-margin losses respectively. Both are com-
+monly used in ranking problems. In both settings, our mod-
+els are trained with negative sampling, where we sample
+100 negative core chains per question, along with the cor-
+rect one for every iteration. In the pointwise training set-
+ting, the objective is to maximize the score of the correct
+core chain and minimize the score of the negative samples:
+Lpoint = −(t·log(s)+(1−t)·log(1−s)), where t is 1 if the
+question-chain pair is correct and 0 otherwise. In contrast, in
+pairwise training, we maximize the difference of the scores,
+up to some margin: Lpair = max(0, γ −s+ + s−), where
+s+ and s−are the scores for correct and incorrect question-
+chain pairs, respectively.
+Our models are trained for 300 epochs, with early stop-
+ping enabled based on validation accuracy. We use a 70-10-
+20 split as train, validation and test data over LC-QuAD4.
+QALD-7 has a predeﬁned train-test split, we however use
+one eighth of the train data for validation. In both cases, we
+do not train on the validation data. We embed the tokens
+using Glove embeddings5 (Pennington, Socher, and Man-
+ning 2014), and keep the relevant subset of the embeddings
+trainable in the model. We use the Adam optimizer, set the
+learning rate to 0.001, and clip gradients at 0.5. In this ex-
+periment, we share parameters between encc and encq for
+the BiLSTM and CNN models which increases their perfor-
+mance. We discuss the effects of parameter sharing in an-
+other experiment below.
+The intent and rdf-type existence prediction models are
+trained without negative samples, but with early stopping
+with the same splits, and the rdf-type class prediction model
+is trained akin to the core chain ranking models, with neg-
+ative sampling and early stopping. These models are not
+trained jointly, which we intend to explore in the future.
+Results and Error Analysis
+In our experiments, as de-
+tailed in Table 1, we observe that the F1 score of almost
+all models is within a short range of 60% to 71%. The
+slot matching model performs the best among them, both
+in pointwise and pairwise settings. Upon closer inspection,
+we ﬁnd that the model learns to attend over the entities and
+predicates in the question as visualized in Fig 2. While the
+DAM dot also uses attention, its performance generally lags
+behind the slot matching model. We attribute this to the fact
+that the DAM dot model tries to create a new representation
+of the question for each core chain (due to cross-attention
+between core-chain and question sequences); while a ques-
+tion’s representation does not depend on the corresponding
+core chain in the slot matching model, thereby helping it
+generalize better. The performance of the BiLSTM model
+with dot encoder is in keeping with recent ﬁndings in (Mo-
+hammed, Shi, and Lin 2017), i.e. a simple recurrent model
+can perform almost as well as the best performing alterna-
+tive.
+Overﬁtting is generally observed across all our models
+trained over LC-QuAD, and is much worse in the case of
+QALD-7. For instance, the slot matching model, trained
+over LC-QuAD in pairwise setting has a core chain accu-
+racy of 93.14% over the training data. All our models pe-
+formed poorly on QALD-7, with the best being DAM dot.
+4in keeping with the train-test splits suggested by the authors.
+5Trained over the common Crawl corpus. 300 dimensions, and
+with 1.9M tokens in the vocabulary.
+
+================================================================================
+PAGE 6
+================================================================================
+
+LC-QuAD
+Pointwise
+Pairwise
+CCA
+MRR
+P
+R
+F1
+CCA
+MRR
+P
+R
+F1
+BiLSTM Dot
+0.56
+0.64
+0.63
+0.74
+0.68
+0.53
+0.62
+0.59
+0.71
+0.64
+BiLSTM Dense Dot
+0.42
+0.44
+0.50
+0.61
+0.55
+0.45
+0.55
+0.53
+0.65
+0.58
+CNN Dot
+0.37
+0.47
+0.45
+0.57
+0.50
+0.41
+0.51
+0.50
+0.61
+0.55
+DAM Dot
+0.48
+0.58
+0.57
+0.68
+0.62
+0.50
+0.59
+0.58
+0.69
+0.63
+HRM Dot
+0.54
+0.64
+0.62
+0.73
+0.67
+0.47
+0.57
+0.55
+0.67
+0.60
+Slot-Matching Dot
+0.58
+0.66
+0.65
+0.76
+0.70
+0.58
+0.66
+0.66
+0.77
+0.71
+(a) Performance on LC-QuaD.
+QALD-7
+Pointwise
+Pairwise
+CCA
+MRR
+P
+R
+F1
+CCA
+MRR
+P
+R
+F1
+BiLSTM Dot
+0.30
+0.39
+0.25
+0.41
+0.31
+0.25
+0.37
+0.20
+0.35
+0.25
+BiLSTM Dense Dot
+0.41
+0.26
+0.26
+0.38
+0.31
+0.28
+0.37
+0.22
+0.38
+0.28
+CNN Dot
+0.23
+0.29
+0.12
+0.28
+0.17
+0.25
+0.32
+0.20
+0.35
+0.25
+DAM Dot
+0.35
+0.47
+0.28
+0.43
+0.34
+0.25
+0.37
+0.22
+0.38
+0.28
+HRM Dot
+0.31
+0.41
+0.26
+0.43
+0.32
+0.20
+0.32
+0.20
+0.36
+0.26
+Slot-Matching Dot
+0.33
+0.43
+0.22
+0.38
+0.28
+0.25
+0.40
+0.17
+0.33
+0.22
+(b) Performance on QALD-7.
+Table 1: Performance on LC-Quad and QALD-7. The reported metrics are core chain accuracy (CCA), mean reciprocal rank
+(MRR) of the core chain rankings, as well as precision (P), recall (R) and the F1 of the execution results of the whole system.
+Figure 2: Visualized attention weights of the slot matching
+question encoder for the question ”What is the birth place of
+the astronaut whose mission was the vostok programme?”
+Here, the ﬁrst row represents k1 and second k2
+This isn’t surprising given the fact that QALD-7 has only
+220 examples in the training set, which is 20 times smaller
+than LC-QuAD. We will show in the next section that trans-
+fer learning across datasets is a viable strategy in this case to
+improve model performance.
+Pointwise
+Pairwise
+(i)
+(ii)
+(i)
+(ii)
+BiLSTM Dot
+0.49
+0.36
+0.51
+0.31
+Slot Matching Dot
+0.49
+0.41
+0.54
+0.25
+Table 2: CCA for Transfer Learning Experiments.
+Transfer Learning
+As mentioned above, neural ranking models seem to be in-
+effective when training solely on QALD-7 due to a more
+varied and noticeably smaller dataset. We hypothesize that
+using LC-QuAD to pretrain the ranking models might lead
+to a signiﬁcant increase in performance.
+(i) We pre-train our ranking models over LC-QuAD, ﬁne-
+tune them over QALD-7’s train split, and evaluate over
+its test split.
+(ii) We also perform this experiment in a simpler setting,
+by coalescing the training data across the two datasets
+and testing over QALD-7.
+Both the experiments are conducted over the two best
+performing encoders: encLSTM, encSLOT, and using comdot.
+The results of this experiment are mentioned in Table 2.
+Here, we only report the core chain accuracies as the rest
+of the system remains unchanged for the purposes of this
+experiment.
+In our experiments, we ﬁnd that while both forms of trans-
+fer learning improve the performance of the ranking models,
+ﬁne-tuning is more effective in every setting. While the slot-
+matching model trained in pairwise setting and ﬁne-tuned
+for QALD-7 gives the best performance, we observe that
+pointwise models exhibit a more consistent performance im-
+provement. While ﬁne-tuning our models, the initial learn-
+ing rate was set to 0.0001, i.e. an order of magnitude less
+than in the ﬁrst experiment. Not doing so leads to the mod-
+els overﬁtting on the training dataset. For instance, the slot
+matching model ﬁne-tuned in a pairwise setting with 0.001
+learning rate did not show any improvement.
+
+================================================================================
+PAGE 7
+================================================================================
+
+Further Analysis
+In order to better assess the impact of different parts of the
+system, we perform a series of analyses over our two best
+performing models, i.e. slot matching dot and BiLSTM dot.
+Also, we only calculate the core chain accuracy in this case
+unless speciﬁed otherwise, and the hyperparameters for each
+experiment are the same as mentioned in the ﬁrst experi-
+ment.
+Pointwise vs Pairwise
+As observed in Table 1b, and 2,
+pointwise models generally outperform their pairwise coun-
+terparts when trained on small datasets but have a compara-
+ble performance otherwise. To analyze whether the perfor-
+mance gain in anecdotal, speciﬁc to QALD-7, or can be gen-
+eralized to smaller datasets, we train our models on one ﬁfth
+of the LC-QuAD’s training split. We ﬁnd that across multi-
+ple runs, BiLSTM dot trained in a pointwise setting consis-
+tently outperforms its pairwise counterpart (34% and 31%
+respectively), and the vice versa holds for the slot match-
+ing model (31% pointwise, 36% pairwise). Thus, the results
+are inconclusive, indicating the fact that performance gain in
+QALD-7 is due to the innate characteristics of the dataset.
+Parameter Sharing
+Given that in the ﬁrst experiment,
+the BiLSTM dot model shares parameters across the en-
+coders and the slot matching model doesn’t, i.e., encq
+LSTM =
+encc
+LSTM, encq
+SLOT̸ = encc
+SLOT, we intend to ﬁnd the effect
+of sharing encoder parameters. To do so, we experiment with
+both the slot matching dot and BiLSTM dot models, with
+and without sharing encoder parameters.
+We ﬁnd that sharing parameters between encoders for the
+slot matching dot model, trained in a pairwise setting re-
+sults in performance improvement (+2%), thereby making it
+the best performing model across all settings. However, in
+a pointwise setting, the performance drops by 6% instead.
+Similar results are observed when we use use this (point-
+wise) model in the experimental setup of the second exper-
+iment. On the other hand, not sharing parameters across the
+encoders in BiLSTM dot results in a consistent performance
+drop (-6%). We attribute this to the siamese nature of BiL-
+STM dot model, i.e. both encoders process their inputs in
+the same manner, whereas in the slot matching dot model,
+encq
+SLOT uses self attention to create different representa-
+tions of the inputs whereas encc
+SLOT is a simpler recurrent
+encoder with residual connections.
+Auxiliary Component Analysis
+In this subsection we dis-
+cuss the performance of the auxiliary components of our sys-
+tem, namely, intent prediction, rdf-type existence, and rdf-
+type class prediction models. The intent prediction model
+solves a relatively easier task of sequence classiﬁcation be-
+tween set, count and ask. This model gives the test ac-
+curacy of 99.1% and 91.8% when trained over LC-QuAD
+and QALD-7 respectively. The rdf-type existence model per-
+forms a similar task of predicting whether a class constraint
+is implied in the question, and if so, on which variable. It
+performs with the accuracy of 75.3% over LC-QuAD. It’s
+performance over QALD-7 is as less as 37.2%, due to dis-
+proportionately weighted example distribution. Due to this
+reason, we simply use a pre-trained model trained over LC-
+QuAD for our purposes. In our experiments, it performs with
+a 77.0% accuracy. The same holds for the rdf-type class pre-
+diction model which predicts the owl : Class for the class
+constraint, if applicable. This model performs with 69% on
+LC-QuAD.
+Related Work
+The state-of-the-art methods for complex QA over knowl-
+edge graphs take primarily three different kinds of ap-
+proaches - (i) using semantic parsers to create NLQ repre-
+sentations which are then grounded against the KG, (ii) gen-
+erating grounded candidate representations for NLQ and re-
+ranking question-graph pairs, (iii) neural sequence decoding
+models that directly generate a logical form from a given
+NLQ. We keep our discussion of related literature restricted
+to the ﬁrst two.
+Traditional
+semantic
+parsing
+based
+KGQA
+ap-
+proaches (Dubey et al. 2016; Xu et al. 2014; Fader,
+Zettlemoyer, and Etzioni 2014; Berant and Liang 2014;
+Reddy et al. 2017; Cui et al. 2017) aim to learn semantic
+parsers that generate ungrounded logical form expressions
+from NLQs, and subsequently ground the expressions
+semantically by querying the KG.
+In recent years, several papers have taken an alternate ap-
+proach to semantic parsing by treating it as a problem of
+semantic graph generation and re-ranking. (Bast and Hauss-
+mann 2015) compare a set of manually deﬁned query tem-
+plates against the NLQ and generate a set of grounded query
+graph candidates by enriching the templates with potential
+predicates. Notably, (Yih et al. 2015) creates grounded query
+graph candidates using a staged heuristic search algorithm,
+and employ a neural ranking model for scoring and ﬁnd-
+ing the optimal semantic graph. The approach we propose
+in this work is closely related to this. (Yu et al. 2017) use
+a hierarchical representation of KG predicates in their neu-
+ral query graph ranking model. They compare their results
+against a local sub-sequence alignment model with cross-
+attention (Parikh et al. 2016). We appropriate the models
+proposed by both (Parikh et al. 2016) and (Yu et al. 2017)
+for our task, and compare against the baselines we propose.
+Conclusion and Future Work
+We studied the performance of neural ranking models for
+ranking query graphs and showed that this family of ap-
+proaches can be used for question answering against a KG.
+We further explored the effects of numerous variations in
+structure, training, and hyperparameters, while evaluating
+the models on LC-QuAD and QALD-7. We also proposed
+a novel task speciﬁc ranking model which outperforms the
+others, in our experiments. Finally, we showed that transfer
+learning can be effective to offset the lack of training data.
+We aim to extend this work by using techniques to transfer
+knowledge from pre-trained language models, trained over
+domain agnostic text. Further, we intend to explore mecha-
+nisms enabling in-network answer supervision based on dif-
+ferentiable query execution (Cohen 2016).
+
+================================================================================
+PAGE 8
+================================================================================
+
+References
+Bao, J.; Duan, N.; Zhou, M.; and Zhao, T. 2014. Knowledge-
+based question answering as machine translation. In Pro-
+ceedings of the 52nd Annual Meeting of the Association for
+Computational Linguistics (Volume 1: Long Papers), vol-
+ume 1, 967–976.
+Bast, H., and Haussmann, E. 2015. More accurate question
+answering on freebase.
+In Proceedings of the 24th ACM
+International on Conference on Information and Knowledge
+Management, 1431–1440. ACM.
+Berant, J., and Liang, P. 2014. Semantic parsing via para-
+phrasing. In Proceedings of the 52nd Annual Meeting of the
+Association for Computational Linguistics (Volume 1: Long
+Papers), 1415–1425. Association for Computational Lin-
+guistics.
+Berant, J.; Chou, A.; Frostig, R.; and Liang, P. 2013. Se-
+mantic parsing on freebase from question-answer pairs. In
+Proceedings of the 2013 Conference on Empirical Methods
+in Natural Language Processing, 1533–1544.
+Bollacker, K.; Evans, C.; Paritosh, P.; Sturge, T.; and Taylor,
+J. 2008. Freebase: a collaboratively created graph database
+for structuring human knowledge.
+In Proceedings of the
+2008 ACM SIGMOD international conference on Manage-
+ment of data, 1247–1250. AcM.
+Cohen, W. W. 2016. Tensorlog: A differentiable deductive
+database. arXiv preprint arXiv:1605.06523.
+Cui, W.; Xiao, Y.; Wang, H.; Song, Y.; Hwang, S.-w.; and
+Wang, W. 2017. Kbqa: Learning question answering over
+qa corpora and knowledge bases.
+Proc. VLDB Endow.
+10(5):565–576.
+Dubey, M.; Dasgupta, S.; Sharma, A.; H¨offner, K.; and
+Lehmann, J. 2016. Asknow: A framework for natural lan-
+guage query formalization in sparql. In International Se-
+mantic Web Conference, 300–316. Springer.
+Fader, A.; Zettlemoyer, L.; and Etzioni, O.
+2014.
+Open
+question answering over curated and extracted knowledge
+bases. In Proceedings of the 20th ACM SIGKDD interna-
+tional conference on Knowledge discovery and data mining,
+1156–1165. ACM.
+Hochreiter, S., and Schmidhuber, J. 1997. Long short-term
+memory. Neural computation 9(8):1735–1780.
+Kim, Y. 2014. Convolutional neural networks for sentence
+classiﬁcation. arXiv preprint arXiv:1408.5882.
+Lehmann, J.; Isele, R.; Jakob, M.; Jentzsch, A.; Kontokostas,
+D.; Mendes, P. N.; Hellmann, S.; Morsey, M.; Van Kleef, P.;
+Auer, S.; et al. 2015. Dbpedia–a large-scale, multilingual
+knowledge base extracted from wikipedia. Semantic Web
+6(2):167–195.
+Mohammed, S.; Shi, P.; and Lin, J.
+2017.
+Strong
+baselines for simple question answering over knowledge
+graphs with and without neural networks.
+arXiv preprint
+arXiv:1712.01969.
+Parikh, A.; T¨ackstr¨om, O.; Das, D.; and Uszkoreit, J. 2016.
+A decomposable attention model for natural language infer-
+ence. In Proceedings of the 2016 Conference on Empirical
+Methods in Natural Language Processing, 2249–2255. As-
+sociation for Computational Linguistics.
+Pennington, J.; Socher, R.; and Manning, C. D. 2014. Glove:
+Global vectors for word representation. In Empirical Meth-
+ods in Natural Language Processing (EMNLP), 1532–1543.
+Reddy, S.; T¨ackstr¨om, O.; Petrov, S.; Steedman, M.; and La-
+pata, M. 2017. Universal semantic parsing. In Proceedings
+of the 2017 Conference on Empirical Methods in Natural
+Language Processing, 89–101. Association for Computa-
+tional Linguistics.
+Trivedi, P.; Maheshwari, G.; Dubey, M.; and Lehmann, J.
+2017. Lc-quad: A corpus for complex question answering
+over knowledge graphs. In International Semantic Web Con-
+ference, 210–218. Springer.
+Usbeck, R.; Ngomo, A.-C. N.; Haarmann, B.; Krithara, A.;
+R¨oder, M.; and Napolitano, G. 2017. 7th open challenge on
+question answering over linked data (qald-7). In Semantic
+Web Evaluation Challenge, 59–69. Springer.
+Vrandeˇci´c, D., and Kr¨otzsch, M. 2014. Wikidata: a free
+collaborative knowledgebase. Communications of the ACM
+57(10):78–85.
+Xu, K.; Zhang, S.; Feng, Y.; and Zhao, D. 2014. Answer-
+ing natural language questions via phrasal semantic parsing.
+In Natural Language Processing and Chinese Computing.
+Springer. 333–344.
+Yih, W.-t.; Chang, M.-W.; He, X.; and Gao, J. 2015. Se-
+mantic parsing via staged query graph generation: Question
+answering with knowledge base. In Proceedings of the 53rd
+Annual Meeting of the Association for Computational Lin-
+guistics and the 7th International Joint Conference on Nat-
+ural Language Processing (Volume 1: Long Papers), 1321–
+1331. Association for Computational Linguistics.
+Yu, M.; Yin, W.; Hasan, K. S.; dos Santos, C.; Xiang, B.;
+and Zhou, B. 2017. Improved neural relation detection for
+knowledge base question answering. In Proceedings of the
+55th Annual Meeting of the Association for Computational
+Linguistics (Volume 1: Long Papers), 571–581. Association
+for Computational Linguistics.

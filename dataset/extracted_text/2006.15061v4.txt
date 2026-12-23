@@ -1,0 +1,1504 @@
+PAPER ID: 2006.15061v4
+NUMBER OF PAGES: 15
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+Xingrui Yu 1 Yueming Lyu 1 Ivor W. Tsang 1
+Abstract
+Imitation learning in a high-dimensional environ-
+ment is challenging. Most inverse reinforcement
+learning (IRL) methods fail to outperform the
+demonstrator in such a high-dimensional envi-
+ronment, e.g., Atari domain. To address this chal-
+lenge, we propose a novel reward learning module
+to generate intrinsic reward signals via a genera-
+tive model. Our generative method can perform
+better forward state transition and backward ac-
+tion encoding, which improves the module’s dy-
+namics modeling ability in the environment. Thus,
+our module provides the imitation agent both the
+intrinsic intention of the demonstrator and a better
+exploration ability, which is critical for the agent
+to outperform the demonstrator. Empirical results
+show that our method outperforms state-of-the-art
+IRL methods on multiple Atari games, even with
+one-life demonstration. Remarkably, our method
+achieves performance that is up to 5 times the
+performance of the demonstration.
+1. Introduction
+Imitation Learning (IL) offers an approach to train an agent
+to mimic the demonstration of an expert. Behavioral cloning
+(BC) is probably the simplest form of imitation learning
+(Pomerleau, 1991). The promise of this method is to train a
+policy to predict the demonstrator’s actions from the states
+using supervised learning. However, despite its simplic-
+ity, behavioral cloning suffers from a compounding error
+problem if the data distribution diverges too much from the
+training set (Ross et al., 2011). In other words, an initial
+minor error can result in severe deviation from the demon-
+strator’s behavior. On the other hand, inverse reinforcement
+learning (IRL) (Abbeel & Ng, 2004; Ng & Russell, 2000)
+aims at recovering a reward function from the demonstra-
+1Australian
+Artiﬁcial
+Intelligence
+Institute,
+Univer-
+sity of Technology Sydney.
+Correspondence to:
+Xin-
+grui Yu <Xingrui.Yu@student.uts.edu.au>, Ivor W. Tsang
+<Ivor.Tsang@uts.edu.au>.
+Proceedings of the 37 th International Conference on Machine
+Learning, Online, PMLR 119, 2020. Copyright 2020 by the au-
+thor(s).
+Demonstration Level
+Expert Level
+Beyond Expert
+Start
+Figure 1. Generative intrinsic reward driven imitation learning
+(GIRIL) seeks a reward function to achieve three imitation goals.
+1) Match the basic demonstration-level performance. 2) Reach the
+expert-level performance. and 3) Exceed expert-level performance.
+GIRIL performs beyond the expert by generating a family of in-
+trinsic rewards for sampling-based self-supervised exploration.
+tion, and then execute reinforcement learning (RL) on that
+reward function. However, even with many demonstrations,
+most state-of-the-art inverse reinforcement learning meth-
+ods fail to outperform the demonstrator in high-dimensional
+environments, e.g., Atari domain.
+In our quest to ﬁnd a solution to this curse of dimensionality,
+the primary goal to train an agent to reach the expert-level
+performance with limited demonstration data. This goal is
+very challenging because, in our context, limited demonstra-
+tion data means that the agent can only learn from the states
+and actions recorded from gameplay up until the demon-
+strator, i.e. the player, loses their ﬁrst life. We call this
+a “one-life demonstration”. With currently-available ap-
+proaches, it is unrealistic to expect an agent to even develop
+sufﬁcient skills to match a player’s basic demonstration-
+level performance. Our ultimate goal for imitation learning
+is to build an agent that yields better-than-expert imitation
+performance from only a one-life demonstration. Figure 1
+illustrates the three steps towards achieving this goal.
+Most existing IRL methods fail to reach the ﬁrst goal in
+Figure 1, i.e. the demonstration-level performance. This is
+because IRL methods seek a reward function that justiﬁes
+demonstrations only. Given extremely limited state-action
+data in a one-life demonstration, the recovered reward can
+be biased. Executing RL on such reward usually results in
+an agent performing worse than the demonstration. To ad-
+dress this problem, we propose Generative Intrinsic Reward
+driven Imitation Learning (GIRIL), which seeks a family
+arXiv:2006.15061v4  [cs.LG]  11 Sep 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+of intrinsic reward functions that enables the agent to do
+sampling-based self-supervised exploration in the environ-
+ment. This is critical to better-than-expert performance.
+GIRIL operates by reward inference and policy optimization,
+and includes a novel generative intrinsic reward learning
+(GIRL) module based on a generative model. We chose
+variational autoencoder (VAE) (Kingma & Welling, 2013)
+as our model base. It operates by modeling the forward
+dynamics as a conditional decoder and the backward action
+encoding as a conditional encoder. The decoder learns to
+generate diverse future states from the action conditioned
+on the current state. Accordingly, the encoder learns to
+encode the future state back to the action latent variable
+(conditioned on the current state). In this way, our generative
+model performs better forward state transition and backward
+action encoding, which improves its dynamics modeling
+ability in the environment. Our model generates a family of
+intrinsic rewards, which enables the agent to do sampling-
+based self-supervised exploration in the environment, which
+is the key to better-than-expert performance.
+Within our chosen domain of Atari games, we ﬁrst gener-
+ated a one-life demonstration for each of six games and
+then trained our reward learning module on the correspond-
+ing demonstration data. Finally, we optimize the policy on
+the intrinsic reward that is provided by the learned reward
+module. Empirical results show that our method, GIRIL,
+outperforms several state-of-the-art IRL methods on mul-
+tiple Atari games. Moreover, GIRIL produced agents that
+exceeded the expert performance for all six games and the
+one-life demonstration performance by up to 5 times. The
+implementation will be available online1.
+2. Problem Deﬁnition and Related Work
+Problem deﬁnition The problem is formulated as a
+Markove Decision Process (MDP) deﬁned by a tuple
+(S, A, P, r, γ), where S is the set of states, A is the set
+of actions, P : S × A × S →R+ is the environment tran-
+sition distribution, r : S →R is the reward function, and
+γ ∈(0, 1) is the discount factor (Puterman, 2014). The
+expected discounted return of the policy π is given by
+η(π) = Eτ
+ X
+t=0
+γtrt
+
+,
+where τ = (s0, a0, · · · , aT −1, sT ) denotes the trajectory,
+s0 ∼P0(s0), at ∼π(at|st), and st+1 ∼P(st+1|st, at).
+Inverse reinforcement learning was proposed as a way to
+ﬁnd a reward function that could explain observed behavior
+(Ng & Russell, 2000). With such a reward function, an
+optimal policy can be learned via reinforcement learning
+(Sutton et al., 1998) techniques. In the maximum entropy
+1https://github.com/xingruiyu/GIRIL
+variant of inverse reinforcement learning, the aim is to ﬁnd
+a reward function that makes the demonstrations appear
+near-optimal on the principle of maximum entropy (Ziebart
+et al., 2008; 2010; Boularias et al., 2011; Finn et al., 2016).
+However, these learning methods still seek a reward function
+that justiﬁes the demonstration data only. And, since the
+demonstration data obviously does not contain information
+on how to be better than itself, achieving better-than-expert
+performance with these methods is difﬁcult.
+Generative Adversarial Imitation Learning (GAIL) (Ho &
+Ermon, 2016) treats imitation learning problem as a distribu-
+tion matching based generative model, which extends IRL
+by integrating adversarial training technique (Goodfellow
+et al., 2014). However, this also means that GAIL inher-
+its some problems from adversarial training along with its
+beneﬁts, such as instability in the training process. GAIL
+performs well in low-dimensional application, e.g., MuJoCo.
+However, it does not scale well to high-dimensional scenar-
+ios, such as Atari games (Brown et al., 2019a). Variational
+adversarial imitation learning (VAIL) (Peng et al., 2019)
+improves GAIL by compressing the information via varia-
+tional information bottleneck. We have included both these
+methods as comparisons to our GIRIL in our experiments.
+Schroecker et al. (2019) proposed to match the predecessor
+state-action distributions modeled by the masked autoregres-
+sive ﬂows (MAFs) (Papamakarios et al., 2017). Although
+they have demonstrated the advantages of their approach
+against GAIL and BC with robot experiments, their ap-
+proach still requires multiple demonstrations to reach good
+performance levels and high-dimensional game environ-
+ments were not included in their evaluations.
+Despite their generative ability, GAIL and VAIL just match
+the state-action pairs from the demonstrations only. GIRIL
+also uses a generative model, but it does not depend on dis-
+tribution matching. Rather, it simply improves the modeling
+of both forward dynamics and backward action encoding of
+MDP in the environment. Moreover, our method utilizes the
+generative model based reward learning to generate a family
+of intrinsic rewards for better exploration in the environment,
+which is critical for better-than-expert imitation.
+Reward learning based on curiosity Beyond the afore-
+mentioned methods, reward learning is another important
+component of reinforcement learning research. For example,
+intrinsic curiosity module (ICM) is a state-of-the-art explo-
+ration algorithm for reward learning (Pathak et al., 2017;
+Burda et al., 2019). ICM transforms high dimensional states
+into a visual feature space and imposes cross-entropy and
+Euclidean loss to learn the feature with a self-supervised
+inverse dynamics model. The prediction error in the feature
+space becomes the intrinsic reward function for exploration.
+Although ICM has a tendency toward over-ﬁtting, we be-
+lieve it has potential as a good reward learning module and
+
+================================================================================
+PAGE 3
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+so have incorporated it to perform that function in the experi-
+ments. Accordingly, we have treated the resulting algorithm
+curiosity-driven imitation learning (CDIL) as related base-
+line in our experiments.
+Reward learning for video games Most imitation learning
+methods have only been evaluated on low-dimensional envi-
+ronments, and do not scale well to high-dimensional tasks
+such as video games (e.g., Atari) (Ho & Ermon, 2016; Finn
+et al., 2016; Fu et al., 2018; Qureshi et al., 2019). Tucker
+et al. (2018) showed that state-of-the-art IRL methods are
+unsuccessful on the Atari environments. Hester et al. (2018)
+proposed deep Q-learning from demonstrations (DQfD),
+utilizing demonstrations to accelerate the policy learning
+in reinforcement learning. Since DQfD still requires the
+ground-true reward for policy learning, it cannot be con-
+sidered as a pure imitation learning algorithm. Ibarz et al.
+(2018) proposed to learn to play Atari games by combin-
+ing DQfD and active preference learning (Christiano et al.,
+2017). However, it often performs worse than the demon-
+strator even with thousands of active queries from an oracle.
+Brown et al. (2019a) learns to extrapolate beyond the sub-
+optimal demonstrations from observations via IRL. How-
+ever, their method relies on multiple demonstrations with
+additional ranking information. Our method outperforms
+the expert and state-of-the-art IRL methods on multiple
+Atari games, requiring only a one-life demonstration for
+each game. Moreover, our method does not require any
+ground-truth rewards, queries or ranking information.
+3. Imitation Learning via Generative Model
+Most of existing IRL methods do not scale to high-
+dimensional space, and IL from a one-life demonstration is
+even more challenging. Our solution to address this chal-
+lenge, Generative Intrinsic Reward driven Imitation Learn-
+ing (GIRIL), seeks a reward function that will incentivize
+the agent to outperform the performance of the expert via
+sampling-based self-supervised exploration. Our motivation
+is that the expert player’s intentions can be distilled even
+from extremely limited demonstrations, like the amount of
+data collected prior to the player losing a single life in an
+Atari game. And when a notion of the player’s intentions
+is combined with an incentive for further exploration in
+the environment, the agent should be compelled to meet
+and exceed each of the three goals: par basic demonstra-
+tion performance, par expert performance and, ultimately,
+better-than-expert performance. GIRIL works through two
+main mechanisms: intrinsic reward inference and policy
+optimization2.
+Intrinsic Rewards Since hand-engineered extrinsic re-
+wards are infeasible in complex environments, our solu-
+2Policy can be optimized with any policy gradient method.
+tion is to leverage intrinsic rewards that enable the agent
+to explore actions that reduce the uncertainty in predict-
+ing the consequence of the states. Note, in ICM (Pathak
+et al., 2017), a network-based regression is used to ﬁt the
+demonstration data, it is likely to overﬁt to the limited state-
+action data drawn from a one-life demonstration. And ICM
+only produces deterministic rewards. These two problems
+limit its exploration ability. Empirically, CDIL can only
+outperform the basic one-life demonstration with the guide
+of limited exploration ability. Therefore, it is imperative to
+call for intrinsic reward inference with more powerful ex-
+ploration ability to achieve better-than-expert performance.
+Generative Intrinsic Reward Learning (GIRL) To em-
+power the generalization of intrinsic rewards on unseen
+state-action pairs, our novel reward learning module is based
+on conditional VAE (Sohn et al., 2015). As illustrated in Fig-
+ure 2, the module is composed of several neural networks,
+including recognition network qφ(z|st, st+1), a generative
+network pθ(st+1|z, st), and prior network pθ(z|st). We re-
+fer to the recognition network (i.e. the probabilistic encoder)
+as a backward action encoding model, and the generative
+network (i.e. the probabilistic decoder) as a forward dynam-
+ics model. Maximizing the following objective to optimize
+the module:
+L(st, st+1; θ, φ) = Eqφ(z|st,st+1)[log pθ(st+1|z, st)]
+−KL(qφ(z|st, st+1)∥pθ(z|st))
+−αKL(qφ(ˆat|st, st+1)∥πE(at|st))]
+(1)
+where z is the latent variable, πE(at|st) is the expert policy
+distribution, ˆat = Softmax(z) is the transformed latent
+variable, α is a positive scaling weight.
+The ﬁrst two terms of the right-hand side (RHS) in Eq. (1)
+denote the evidence lower bound (ELBO) of the conditional
+VAE (Sohn et al., 2015). These two terms are critical for
+our reward learning module to perform better forward state
+transition and backward action encoding. In other words,
+the decoder performs forward state transition by taking the
+action ˜at and output the reconstruction ˆst+1. On the other
+hand, the encoder performs backward action encoding by
+taking in the states st and st+1 and producing the action
+latent variable z. Additionally, we integrated the third term
+of the RHS in Eq. (1) to further boost the backward action
+encoding. The third term minimizes the KL divergence
+between the expert policy distribution πE(at|st) and the
+action encoding distribution qφ(ˆat|st, st+1), where ˆat =
+Softmax(z) is transformed from the latent variable z. In this
+way, we combine a backward action encoding model and a
+forward dynamics model into a single generative model.
+Note that the full objective in Eq. (1) is still a variational
+lower bound of the marginal likelihood log(pθ(st+1|st)),
+which is reasonable to maximize as an objective of our re-
+ward learning module. Typically, we have pθ(st+1|z, st) ∝
+
+================================================================================
+PAGE 4
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+𝑎𝑡
+𝑠𝑡
+𝑠𝑡+1
+Ƹ𝑠𝑡+1
+𝑟𝑡
+ො𝑎𝑡
+𝑧
+෤𝑎𝑡
+𝛽
+decoder 𝑝𝜃
+encoder 𝑞𝜙
+Figure 2. Illustration of the intrinsic reward inference procedure of
+the proposed GIRIL model.
+exp(−λ∥ˆst+1 −st+1∥2
+2), where ˆst+1 = decoder(˜at, st) is
+the reconstruction of st+1. By optimizing the objective, we
+improve the forward state transition and backward action
+encoding. Therefore, our reward learning module can better
+model the dynamics in the environment. During training,
+we use the latent variable z as the intermediate action ˜at.
+Unlike GAIL and VAIL which ﬁt state-action pairs only, the
+forward state transition in our GIRL captures the dynamics
+of the MDP and generates next states; while its backward
+action encoding use states st and st+1 to accurately infer
+expert’s action information. These two parts together can
+generate new state-action pairs for self-supervised explo-
+ration, which is critical for improving the generalization of
+intrinsic rewards of GIRL on unseen state-action pairs in the
+environment, resulting in more effective exploration ability.
+Sampling-based reward for self-supervised exploration
+After training, we infer intrinsic reward with the trained
+reward module following the inference procedure in Figure
+2. Each time we ﬁrst sample a latent variable z from the
+learned encoder by
+z = encoder(st, st+1)
+and transform it into an action encoding ˆat = Softmax(z).
+The Softmax transformation used here is continuous ap-
+proximation of the discrete variable (i.e. action) for bet-
+ter model training (Jang et al., 2017). We then achieve
+an intermediate action data ˜at by calculating a weighted
+sum of the true action at and the action encoding ˆat, i.e.
+˜at = β ∗at + (1 −β) ∗ˆat, where β ∈(0, 1] is a positive
+weight. We use the learned decoder to generate the recon-
+struction ˆst+1 from the state st and the intermediate action
+˜at. The intrinsic reward is calculated as the reconstruction
+error between ˆst+1 and st+1:
+rt = λ∥ˆst+1 −st+1∥2
+2
+(2)
+where ∥· ∥2 denotes the L2 norm, λ is a positive scaling
+weight, ˆst+1 = decoder(β ∗at +(1−β)∗Softmax(z), st).
+Policy Optimization Algorithm 1 summarizes GIRIL’s full
+training procedure. The process begins by training a reward
+learning module for E epochs (steps 3-6). In each training
+Algorithm 1 Generative Intrinsic Reward driven Imitation
+Learning (GIRIL)
+1: Input: Expert demonstration D = {(si, ai, si+1)}N
+i=1.
+2: Initialize policy π, encoder qφ and decoder pθ.
+3: for e = 1, · · · , E do
+4:
+Sample a batch of demonstration ˜D ∼D.
+5:
+Train qφ and pθ to maximize the objective (1) on ˜D.
+6: end for
+7: for i = 1, · · · , MAXITER do
+8:
+Update policy via any policy gradient method, e.g.,
+PPO on the intrinsic reward inferred by Eq. (2).
+9: end for
+10: Output: Policy π.
+Table 1. Demonstration lengths in the Atari environment.
+Demonstration Length
+# Lives
+Game
+One-life
+Full-episode
+available
+Space Invaders
+697
+750
+3
+Beam Rider
+1,875
+4,587
+3
+Breakout
+1,577
+2,301
+5
+Q*bert
+787
+1,881
+4
+Seaquest
+562
+2,252
+4
+Kung Fu Master
+1,167
+3,421
+4
+epoch, we sample a mini-batch demonstration data ˜D with
+a mini-batch size of B and maximize the objective in Eq.
+(1). Then in steps 7-9, we update the policy π via any policy
+gradient method, e.g., PPO (Schulman et al., 2017), so as to
+optimize the policy π with the intrinsic reward rt inferred
+by Eq. (2).
+A family of reward function for exploration Our method
+generates a family of reward functions instead of a ﬁxed
+one. After training, we achieve a family of reward functions
+r(st, at, z) with z ∼N(µ, σ) where N denotes the Gaus-
+sian distribution. The mean µ and variance σ are the output
+of the encoding network, which is adaptively computed ac-
+cording to the state of environment. The reward inference
+procedure is shown in Figure 2. This provides more ﬂexibil-
+ity than a ﬁxed reward function for policy learning. With the
+family of reward functions, the agent can perform more di-
+verse self-supervised exploration in the environment, which
+is critical for the agent achieving better-than-expert perfor-
+mance from the limited data in a one-life demonstration.
+4. Experiments and Results
+4.1. Atari
+We evaluate our proposed GIRIL on one-life demonstration
+data for six Atari games within OpenAI Gym (Brockman
+et al., 2016). The games and demonstration details are
+provided in Table 1.
+
+================================================================================
+PAGE 5
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+Table 2. Architectures of encoder, decoder and policy network for Atari games.
+encoder
+decoder
+policy network
+4 × 84 × 84 States and Next States
+One-hot Actions and 4 × 84 × 84 States
+4 × 84 × 84 States
+dense # Actions →64, LeakyReLU
+concatenate States and Next States
+dense 64 →1024, LeakyReLU
+3 × 3 conv, 32 LeakyReLU
+3 × 3 deconv, 64 LeakyReLU
+8 × 8 conv, 32, stride 4, ReLU
+3 × 3 conv, 32 LeakyReLU
+3 × 3 deconv, 64 LeakyReLU
+4 × 4 conv, 64, stride 2, ReLU
+3 × 3 conv, 64 LeakyReLU
+3 × 3 deconv, 32 LeakyReLU
+3 × 3 conv, 32, stride 1, ReLU
+3 × 3 conv, 64 LeakyReLU
+3 × 3 deconv, 32 LeakyReLU
+dense 32 × 7 × 7 →512
+dense 1024 →µ, dense 1024 →σ
+concatenate with States
+Categorical Distribution
+reparameterization →# Actions
+3 × 3 conv, 32 LeakyReLU
+Latent Variable
+4 × 84 × 84 Predicted Next States
+Actions
+As mentioned, a one-life demonstration only contains the
+states and actions performed by a expert player until they
+die for the ﬁrst time in a game. In contrast, one full-episode
+demonstration contains states and actions after the expert
+player losing all available lives in a game. Therefore, the
+one-life demonstration data is (much) more limited than an
+one full-episode demonstration. We have deﬁned the perfor-
+mance tries as: basic one-life demonstration-level - game-
+play up to one life lost (“one-life”), expert-level - gameplay
+up to all-lives lost (“one full-episode”), and beyond expert
+- “better-than-expert” performance. Our ultimate goal is to
+train an imitation agent that can achieve better-than-expert
+performance from the demonstration data recorded up to
+losing their ﬁrst life.
+4.1.1. DEMONSTRATIONS
+To generate one-life demonstrations, we trained a Proximal
+Policy Optimization (PPO) (Schulman et al., 2017) agent
+with the ground-truth reward for 10 million simulation steps.
+We used the PPO implementation with the default hyper-
+parameters in the repository (Kostrikov, 2018). As Table 1
+shows, the one-life demonstrations are all much shorter than
+the full-episode demonstrations, which makes for extremely
+limited training data.
+4.1.2. EXPERIMENTAL SETUP
+Our ﬁrst step was to train a reward learning module for
+each game on the one-life demonstration. The proposed
+reward learning module consists of an encoder and a de-
+coder. The encoder consists of four convolutional layers
+and one fully-connected layer. Each convolutional layer
+is followed by a batch normalization layer (BN) (Ioffe &
+Szegedy, 2015). The decoder is nearly an inverse version
+of encoder without the batch normalization layer, except
+that the decoder uses the deconvolutional layer and also
+includes an additional fully-connected layer at the top of
+the decoder and a convolutional layer at the bottom. For
+both the encoder and the decoder, we used the LeakyReLU
+activation (Maas et al., 2013) with a negative slope of 0.01.
+Training was conducted with the Adam optimizer (Kingma
+& Ba, 2015) at a learning rate of 3e-5 and a mini-batch size
+of 32 for 50,000 epochs. In each training epoch, we sampled
+a mini-batch of data every four states. We have summarized
+the detailed architectures of the encoder and the decoder
+network in Table 2.
+To evaluate the quality of our learned reward, we used the
+trained reward learning module with a λ of 1.0 to produce
+rewards, and trained a policy to maximize the inferred re-
+ward function via PPO. We normalize st+1 and ˆst+1 to
+[-1,1] before calculating the reward. To further speed up the
+learning of value function, we performed standardization on
+the rewards by dividing the intrinsic rewards with a running
+estimate of the standard deviation of the sum of discounted
+rewards (Burda et al., 2019). The same discount factor γ of
+0.99 was used throughout the paper. We set α = 100 for
+training our reward learning module on Atari games. More
+experiments have been shown in the Appendix. Addition-
+ally, an ablation study in Section A.1 shows the impact of
+standardization.
+We trained the PPO on the learned reward function for 50
+million simulation steps to obtain our ﬁnal policy. The PPO
+is trained with a learning rate of 2.5e-4, a clipping threshold
+of 0.1, an entropy coefﬁcient of 0.01, a value function coefﬁ-
+cient of 0.5, and a GAE parameter of 0.95 (Schulman et al.,
+2016). We compared game-play performance by our GIRIL
+agent against behavioral cloning (BC), and two state-of-the-
+art inverse reinforcement learning methods, GAIL (Ho &
+Ermon, 2016) and VAIL (Peng et al., 2019). Additionally,
+we adopt the intrinsic curiosity module (ICM) (Pathak et al.,
+2017; Burda et al., 2019) as a reward learning module, and
+also compare against with the resulting imitation learning
+algorithm CDIL. We have shown more details about the
+CDIL algorithm in the Appendix.
+For a fair comparison, we used an identical policy network
+for all methods. The architecture of the policy network is
+shown in the third column of Table 2. We used the actor-
+
+================================================================================
+PAGE 6
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+(a) Space Invaders.
+(b) Beam Rider.
+(c) Breakout.
+(d) Q*bert.
+(e) Seaquest.
+(f) Kung Fu Master.
+Figure 3. Average return vs. number of simulation steps on Atari games. The solid lines show the mean performance over ﬁve random
+seeds. The shaded area represents the standard deviation from the mean. The blue dotted line denotes the average return of expert. The
+area above the blue dotted line means performance beyond the expert.
+critic approach in the PPO training for all imitation methods
+except BC (Kostrikov, 2018). The discriminator for both
+GAIL and VAIL takes in a state (a stack of four frames) and
+an action (represented as a 2d one-hot vector with a shape of
+(|A| × 84 × 84), where |A| is the number of valid discrete
+actions in each environment) (Brown et al., 2019b). The
+network architecture of GAIL’s discriminator D is almost
+the same as the encoder of our method, except that it only
+outputs a binary classiﬁcation value, and −log(D(s, a)) is
+the reward. VAIL was implemented following the repository
+of Karnewar (2018). The discriminator network architecture
+has an additional convolutional layer (with a kernel size
+of 4) as the ﬁnal convolutional layer to encode the latent
+variable in VAIL. We used the default setting of 0.2 for
+the information constraint (Karnewar, 2018). PPO with
+the same hyper-parameters was used to optimize the policy
+network for all the methods. For both GAIL and VAIL, we
+trained the discriminator using the Adam optimizer with a
+learning rate of 0.001. The discriminator was updated every
+policy step. The ablation study in Section A.1 will show the
+effects of different reward functions in GAIL and different
+information constraints in VAIL.
+4.1.3. RESULTS
+Figure 3 shows the average performance of the expert,
+demonstration and imitation learning methods with 5 ran-
+dom seeds. The results reported for all games with our
+method, with the exception of Seaquest, were obtained by
+offering the standardized intrinsic reward. The Seaquest
+results were obtained with the original reward to show that
+our method also works well without standardization, achiev-
+ing better performance than other baselines on multiple
+Atari games. There is more discussion on the inﬂuence of
+standardizing rewards in the ablation study in Section A.1.
+What we can clearly see from Figure 3 is that performance
+of the one-life demonstration is much lower than that of the
+expert. IL from such little data in a one-life demonstration
+is challenging. However, as shown in Figure 1, our ﬁrst goal
+is to train an agent to outperform the player’s performance
+up to the point of losing one life. This is a start, but it is
+still a long way from building an agent that can ultimately
+succeed in the game. Therefore, the second goal is to equal
+the player’s performance across all lives. And, since we
+always want a student to do better than their master, the
+third goal is for the agent to outperform the expert player.
+
+================================================================================
+PAGE 7
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+Table 3. Average return of GIRIL, CDIL, BC and state-of-the-arts IRL algorithms, GAIL (Ho & Ermon, 2016) and VAIL (Peng et al.,
+2019), with one-life demonstration data on six Atari games. The results shown are the mean performance over 5 random seeds with
+better-than-expert performance in bold.
+Expert
+Demonstration
+Imitation Learning Algorithms
+Random
+Game
+Average
+Average
+GIRIL
+CDIL
+VAIL
+GAIL
+BC
+Average
+Space Invaders
+734.1
+600.0
+992.9
+668.9
+549.4
+228.0
+186.2
+151.7
+Beam Rider
+2,447.7
+1,332.0
+3,202.3
+2,556.9
+2,864.1
+285.5
+474.7
+379.4
+Breakout
+346.4
+305.0
+426.9
+369.2
+36.1
+1.3
+0.9
+1.3
+Q*bert
+13,441.5
+8,150.0
+42,705.7
+30,070.8
+10,862.3
+8,737.4
+298.4
+159.7
+Seaquest
+1,898.8
+440.0
+2,022.4
+897.7
+312.9
+0.0
+155.2
+75.5
+Kung Fu Master
+23,488.5
+6,500.0
+23,543.6
+17,291.6
+24,615.9
+1,324.5
+44.9
+413.7
+Figure 4. Performance improvement of GIRIL on six Atari games.
+The results are averages over 5 random seeds and reported by
+normalizing the one-life demonstration performance to 1.
+Better-than-expert Imitation Figure 3 shows that BC and
+random agent are hopelessly far from achieving the ﬁrst goal.
+GAIL only manages to exceed the one-life demonstration
+for one game, Q*bert. VAIL did better than GAIL, achiev-
+ing the ﬁrst goal with three games and the second goal with
+two. CDIL managed to exceed one-life performance in all
+six games and even up to goal three, better-than-expert per-
+formance, on three games, while our GIRIL accomplished
+all three goals on all six games and often with a performance
+much higher than the expert player. A detailed quantitative
+comparison can be found in Table 3.
+The full comparison of imitation performance is shown in
+Figure 4. To make the comparison more clear, we report the
+performance by normalizing the demonstration performance
+to 1. GIRIL’s performance excels the expert performance on
+all six games, and often beating the one-life demonstration
+by a large margin, for example, 2 times better on Beam
+Rider, 3 times better on Kung Fu Master, and 4 times better
+on Seaquest. More impressively, our GIRIL exceeds the
+one-life demonstration performance on Q*bert by more than
+5 times and the expert performance by more than 3 times.
+Overall, CDIL came in second our GIRIL. It outdid the
+one-life demonstration on all six games, but only the expert
+performance on three, Beam Rider, Breakout and Q*bert. It
+is promising to seed that both GIRIL and CDIL performed
+better than the two current state-of-the-arts, GAIL and VAIL.
+GAIL only stepped out of the lackluster performance with
+Q*bert. However, VAIL beat the one-life performance on
+Beam Rider, Q*bert and Kung Fu Master, and the expert
+performance on Beam Rider and Kung Fu Master. It is
+clear that, overall, VAIL performed better than GAIL in
+every game. We attribute VAIL’s improvements to the use
+of variational information bottleneck in the discriminator
+(Tishby & Zaslavsky, 2015; Alemi et al., 2017).
+Comparison with generative model based imitation
+learning Although GAIL and VAIL are based on generative
+models just like our GIRIL, they do not have a mechanism
+for modeling the dynamics of the environment. Distribu-
+tion matching is done by brute-force and, because one-life
+demonstration data can be extremely limited, direct distri-
+bution matching may result in an over-ﬁtting problem. This
+is probably the most limiting factor over GAIL and VAIL’s
+performance. Our GIRIL uses a generative model to better
+perform forward state transition and backward action encod-
+ing, which improves the modeling of the dynamics of MDP
+in environment. Moreover, our method generates a family
+of intrinsic reward via the sampling-based reward inference.
+This enables the agent to do self-supervised exploration in
+the environment. As shown in Figure 3, GIRIL’s perfor-
+mance improves at a sharp rate to ultimately outperform the
+expert player. The difference between matching demonstra-
+tion performance and delivering better-than-expert perfor-
+mance comes as a result of the enhanced ability to explore,
+which is also a beneﬁt of our generative model. A ﬁnal
+observation is that GIRIL was often more sample-efﬁcient
+than the other baselines.
+Comparison with curiosity-based reward learning The
+ICM reward learning module is also able to provide the
+imitation agent with an improved ability to explore. How-
+ever, the limited demonstration data will give this model
+a tendency to overﬁt. Even so, CDIL exceeded the expert
+
+================================================================================
+PAGE 8
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+Table 4. Parameter Analysis of the GIRIL with different β on Atari games. Best performance in each row is in bold.
+Expert
+Demonstration
+GIRIL with different β.
+Game
+Average
+Average
+1.0
+0.999
+0.99
+0.95
+0.9
+Space Invaders
+734.1
+600.0
+992.9
+1,110.9
+997.3
+1,032.1
+1,042.6
+Beam Rider
+2,447.7
+1,332.0
+3,202.3
+3,351.4
+3,276.5
+3,402.6
+3,145.0
+Breakout
+346.4
+305.0
+426.9
+397.5
+419.3
+416.0
+361.5
+Q*bert
+13,441.5
+8,150.0
+42,705.7
+25,104.9
+29,618.8
+23,532.2
+38,296.1
+Seaquest
+1,898.8
+440.0
+2,022.4
+526.4
+443.3
+433.4
+355.6
+Kung Fu Master
+23,488.5
+6,500.0
+23,543.6
+16,521.4
+23,847.7
+20,388.5
+19,968.6
+performance on three of the games: Beam Rider, Breakout
+and Q*bert. Granted, for Beam Rider and Breakout, the
+improvements were only negligible. However, GIRIL’s use
+of generative model to improve dynamics modeling clearly
+demonstrates the performance improvements to be gained
+from better exploration ability.
+4.1.4. ABLATION STUDY OF OUR METHOD WITH
+DIFFERENT β.
+When β = 1, we construct a basic version of our reward
+using the decoder only. When blending actions with differ-
+ent β values, we construct a complete version of our reward
+that uses both encoder and decoder. Table 4 reports results
+of our methods, GIRIL, on the six Atari games with dif-
+ferent β. The action sampling from the encoder enforces
+the agent with additional exploration. As a result, it po-
+tentially further improves the imitation performance versus
+β = 1, eg., improving 1.29% on Kung Fu Master with a β
+of 0.99, improving 6.25% on Beam Rider with a β of 0.95
+and improving 11.88% on Space Invaders with a β of 0.999.
+Overall, our method generates a family of reward functions,
+and enables the imitation agent to achieve better-than-expert
+performance on multiple Atari games. The full learning
+curves of our method with different β have been shown in
+the Appendix.
+4.2. Continuous control tasks
+Except the above evaluation on the Atari games with high-
+dimensional state space and discrete action space, we also
+evaluated our method on continuous control tasks where
+the state space is low-dimensional and the action space
+is continuous. The continuous control tasks were from
+Pybullet environment (Coumans & Bai, 2016–2019).
+4.2.1. DEMONSTRATIONS
+To generate demonstrations, we trained a PPO agent with the
+ground-truth reward for 5 million simulation steps. We used
+PPO implementation in the repository (Kostrikov, 2018)
+with the default hyper-parameters for continuous control
+tasks. In each task, we used one demonstration with a ﬁxed
+length of 1,000 for evaluation.
+4.2.2. EXPERIMENTAL SETUP
+Our ﬁrst step was also to train a reward learning module
+for each continuous control task on the one demonstration.
+To build our reward learning module for continuous tasks,
+we used two-layer feed forward neural networks with tanh
+activation function as the model bases of the encoder and
+decoder. Two addition hidden layers were added to the
+model base in encoder to output µ and σ, respectively. The
+dimension of latent variable z is set to the action dimension
+for each task. Additionally, we used a two-layer feed for-
+ward neural network with tanh activation function as policy
+architecture. The number of hidden unit is set to 100 for all
+tasks. To extend our method on continuous control tasks,
+we made minor modiﬁcation on the training objective. In
+Atari games, we used KL divergence to measuring the dis-
+tance between the expert policy distribution and the action
+encoding distribution in Eq. (1). In continuous control tasks,
+we instead directly treated the latent variable z as the ac-
+tion encoding and used mean squared error to measure the
+distance between the action encoding and the true action
+in the demonstration. We set the scaling weight α in Eq.
+(1) to 1.0 for all tasks. Training was conducted with the
+Adam optimizer (Kingma & Ba, 2015) at a learning rate of
+3e-5 and a mini-batch size of 32 for 50,000 epochs. In each
+epoch, we sampled a mini-batch of data every 20 states.
+To evaluate our learned reward, we used the trained reward
+learning module with a λ of 1.0 to produce rewards, and
+trained a policy to maximize the inferred reward function
+via PPO. States st+1 and ˆst+1 were also normalized to [-
+1,1] before calculating rewards using Eq. (6). We trained
+the PPO on the learned reward function for 10 million sim-
+ulation steps to obtain our ﬁnal policy. The PPO is trained
+with a learning rate of 3e-4, a clipping threshold of 0.1, an
+entropy coefﬁcient of 0.0, a value function coefﬁcient of 0.5,
+and a GAE parameter of 0.95 (Schulman et al., 2016).
+For a fair comparison, we used a two-layer feed forward
+neural network with tanh activation function as the feature
+extractor in ICM, and the discriminator in GAIL and VAIL.
+The number of hidden layer was also set to 100. The reward
+function of GAIL and VAIL was chosen according to the
+original papers (Ho & Ermon, 2016; Peng et al., 2019). The
+
+================================================================================
+PAGE 9
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+Table 5. Average return of GIRIL, CDIL, BC and state-of-the-arts inverse reinforcement learning algorithms GAIL (Ho & Ermon, 2016)
+and VAIL (Peng et al., 2019) with one demonstration data on continuous control tasks. The results shown are the mean performance over
+3 random seeds with best imitation performance in bold.
+Demonstration
+Imitation Learning Algorithms
+Task
+Average
+GIRIL
+CDIL
+VAIL
+GAIL
+BC
+InvertedPendulum
+1,000.0
+990.2
+979.7
+113.6
+612.6
+36.0
+InvertedDoublePendulum
+9,355.1
+9,164.9
+7,114.7
+725.2
+1,409.0
+241.6
+information constraint Ic in VAIL was set to 0.5 for all
+tasks. In our experiments with continuous control tasks,
+we use mean squared error as the discrepancy measure in
+the objective of inverse dynamics of ICM (in Eq. (3)). To
+enable fast training, we trained all the imitation methods
+with 16 parallel processes.
+4.2.3. RESULTS
+Table 5 shows the detailed quantitative comparison of the
+demonstration and imitation methods. The results shown in
+the table were the mean performance over 3 random seeds.
+Under a fair comparison, our method GIRIL achieves the
+best imitation performance in both continuous control tasks,
+i.e. InvertedPendulum and InvertedDoublePendulum. CDIL
+also achieves performance that is close to the demonstration,
+while still slightly worse than our method. A comparison of
+full learning curves can be found in Figure 5.
+(a) InvertedPendulum.
+(b) InvertedDoublePendulum.
+Figure 5. Average return vs. number of simulation steps on contin-
+uous control tasks.
+4.3. Full-episode Demonstrations
+We also evaluated our method with different number of full-
+episode demonstrations on both Atari games and continuous
+control tasks. A comparison of average return versus num-
+ber of full-episode demonstrations has been shown in Figure
+6. The results shows that our method GIRIL achieves the
+highest performance across different number of full-episode
+demonstrations on both games and tasks. CDIL usually
+comes the second best, and GAIL is able to achieve better
+performance with the increase of the demonstration num-
+ber in both continuous control tasks. Detailed quantitative
+results have been shown in the Appendix.
+(a) Breakout.
+(b) Space Invaders.
+(c) InvertedPendulum.
+(d) InvertedDoublePendulum.
+Figure 6. Average return vs. number of full-episode demonstra-
+tions on Atari games and continuous control tasks.
+5. Conclusion
+This paper focused on imitation learning from one-life game
+demonstration in the Atari environment. We propose a
+novel Generative Intrinsic Reward Learning (GIRL) mod-
+ule based on conditional VAE that combines a backward
+action encoding and a forward dynamics model into one
+generative solution. Our generative model can better per-
+form forward state transition and backward action encoding,
+which improves the modeling of the dynamics of MDP in
+environment. The better dynamics modeling enables our
+model to generate more state-action pairs and more accurate
+rewards. Moreover, our model generates a family of intrin-
+sic rewards, enabling the imitation agent to do sampling-
+based self-supervised exploration in the environment. Such
+exploration enables our imitation agent to learn to outper-
+form the expert. Empirical results show that our method
+outperforms all other baselines including a state-of-the-art
+curiosity-based reward learning method, two state-of-the-
+art IRL methods, and behavioral cloning. A comparative
+analysis of all methods shows the advantages of our imi-
+tation learning algorithm across multiple Atari games and
+continuous control tasks. An interesting topic for future
+investigation would be to apply our GIRL to a typical, but
+difﬁcult, exploration task.
+
+================================================================================
+PAGE 10
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+Acknowledgements
+Ivor W. Tsang was supported by ARC DP180100106 and
+DP200101328. Xingrui Yu was supported by China Schol-
+arship Council No. 201806450045.
+References
+Abbeel, P. and Ng, A. Y. Apprenticeship learning via inverse
+reinforcement learning. In International Conference on
+Machine Learning, pp. 1, 2004.
+Alemi, A. A., Fischer, I., Dillon, J. V., and Murphy, K.
+Deep variational information bottleneck. In International
+Conference on Learning Representations, 2017.
+Boularias, A., Kober, J., and Peters, J. Relative entropy
+inverse reinforcement learning. In International Confer-
+ence on Artiﬁcial Intelligence and Statistics, pp. 182–189,
+2011.
+Brockman, G., Cheung, V., Pettersson, L., Schneider, J.,
+Schulman, J., Tang, J., and Zaremba, W. Openai gym.
+arXiv preprint arXiv:1606.01540, 2016.
+Brown, D. S., Goo, W., Nagarajan, P., and Niekum, S. Ex-
+trapolating beyond suboptimal demonstrations via inverse
+reinforcement learning from observations. In Interna-
+tional Conference on Machine Learning, 2019a.
+Brown, D. S., Goo, W., and Niekum, S. Ranking-based
+reward extrapolation without rankings. In Conference on
+Robot Learning, 2019b.
+Burda, Y., Edwards, H., Pathak, D., Storkey, A., Darrell, T.,
+and Efros, A. A. Large-scale study of curiosity-driven
+learning. In International Conference on Learning Rep-
+resentations, 2019.
+Christiano, P. F., Leike, J., Brown, T., Martic, M., Legg,
+S., and Amodei, D. Deep reinforcement learning from
+human preferences. In Advances in Neural Information
+Processing Systems, pp. 4299–4307, 2017.
+Coumans, E. and Bai, Y. Pybullet, a python module for
+physics simulation for games, robotics and machine learn-
+ing. http://pybullet.org, 2016–2019.
+Finn, C., Levine, S., and Abbeel, P. Guided cost learning:
+Deep inverse optimal control via policy optimization. In
+International Conference on Machine Learning, pp. 49–
+58, 2016.
+Fu, J., Luo, K., and Levine, S. Learning robust rewards with
+adversarial inverse reinforcement learning. In Interna-
+tional Conference on Learning Representations, 2018.
+Goodfellow, I., Pouget-Abadie, J., Mirza, M., Xu, B.,
+Warde-Farley, D., Ozair, S., Courville, A., and Bengio,
+Y. Generative adversarial nets. In Advances in Neural
+Information Processing Systems, pp. 2672–2680, 2014.
+Hester, T., Vecerik, M., Pietquin, O., Lanctot, M., Schaul,
+T., Piot, B., Horgan, D., Quan, J., Sendonaris, A., Osband,
+I., et al. Deep q-learning from demonstrations. In AAAI
+Conference on Artiﬁcial Intelligence, 2018.
+Ho, J. and Ermon, S. Generative adversarial imitation learn-
+ing. In Advances in Neural Information Processing Sys-
+tems, pp. 4565–4573, 2016.
+Ibarz, B., Leike, J., Pohlen, T., Irving, G., Legg, S., and
+Amodei, D. Reward learning from human preferences
+and demonstrations in atari. In Advances in Neural Infor-
+mation Processing Systems, pp. 8011–8023, 2018.
+Ioffe, S. and Szegedy, C. Batch normalization: Accelerating
+deep network training by reducing internal covariate shift.
+In International Conference on Machine Learning, 2015.
+Jang, E., Gu, S., and Poole, B. Categorical reparameteriza-
+tion with gumbel-softmax. In International Conference
+on Learning Representations, 2017.
+Karnewar, A.
+Pytorch implementations of variational
+discriminator
+bottleneck,
+2018.
+URL
+https:
+//github.com/akanimax/Variational_
+Discriminator_Bottleneck.
+Kingma, D. P. and Ba, J. Adam: A method for stochastic
+optimization. In International Conference on Learning
+Representations, 2015.
+Kingma, D. P. and Welling, M. Auto-encoding variational
+bayes. arXiv preprint arXiv:1312.6114, 2013.
+Kostrikov,
+I.
+Pytorch
+implementations
+of
+rein-
+forcement
+learning
+algorithms,
+2018.
+URL
+https://github.com/ikostrikov/
+pytorch-a2c-ppo-acktr-gail.
+Maas, A. L., Hannun, A. Y., and Ng, A. Y. Rectiﬁer non-
+linearities improve neural network acoustic models. In
+International Conference on Machine Learning, 2013.
+Ng, A. Y. and Russell, S. J. Algorithms for inverse reinforce-
+ment learning. In International Conference on Machine
+Learning, volume 1, pp. 663–670, 2000.
+Papamakarios, G., Pavlakou, T., and Murray, I. Masked
+autoregressive ﬂow for density estimation. In Advances in
+Neural Information Processing Systems, pp. 2338–2347,
+2017.
+
+================================================================================
+PAGE 11
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+Pathak, D., Agrawal, P., Efros, A. A., and Darrell, T.
+Curiosity-driven exploration by self-supervised predic-
+tion. In International Conference on Machine Learning,
+pp. 2778–2787, 2017.
+Peng, X. B., Kanazawa, A., Toyer, S., Abbeel, P., and
+Levine, S. Variational discriminator bottleneck: Improv-
+ing imitation learning, inverse rl, and gans by constraining
+information ﬂow. In International Conference on Learn-
+ing Representations, 2019.
+Pomerleau, D. A. Efﬁcient training of artiﬁcial neural net-
+works for autonomous navigation. Neural Computation,
+3(1):88–97, 1991.
+Puterman, M. L. Markov Decision Processes: Discrete
+Stochastic Dynamic Programming. John Wiley & Sons,
+2014.
+Qureshi, A. H., Boots, B., and Yip, M. C. Adversarial
+imitation via variational inverse reinforcement learning.
+In International Conference on Learning Representations,
+2019.
+Ross, S., Gordon, G., and Bagnell, D.
+A reduction of
+imitation learning and structured prediction to no-regret
+online learning. In International Conference on Artiﬁcial
+Intelligence and Statistics, pp. 627–635, 2011.
+Schroecker, Y., Vecerik, M., and Scholz, J. Generative pre-
+decessor models for sample-efﬁcient imitation learning.
+In International Conference on Learning Representations,
+2019.
+Schulman, J., Moritz, P., Levine, S., Jordan, M., and Abbeel,
+P. High-dimensional continuous control using generalized
+advantage estimation. In International Conference on
+Learning Representations, 2016.
+Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and
+Klimov, O. Proximal policy optimization algorithms.
+arXiv preprint arXiv:1707.06347, 2017.
+Sohn, K., Lee, H., and Yan, X. Learning structured output
+representation using deep conditional generative models.
+In Advances in neural information processing systems,
+pp. 3483–3491, 2015.
+Sutton, R. S., Barto, A. G., et al. Introduction to reinforce-
+ment learning. MIT press Cambridge, 1998.
+Tishby, N. and Zaslavsky, N. Deep learning and the infor-
+mation bottleneck principle. In 2015 IEEE Information
+Theory Workshop (ITW), pp. 1–5. IEEE, 2015.
+Tucker, A., Gleave, A., and Russell, S. Inverse reinforce-
+ment learning for video games. Workshop on Deep Rein-
+forcement Learning at NeurIPS, 2018.
+Ziebart, B. D., Maas, A., Bagnell, J. A., and Dey, A. K.
+Maximum entropy inverse reinforcement learning. In
+AAAI Conference on Artiﬁcial Intelligence, 2008.
+Ziebart, B. D., Bagnell, J. A., and Dey, A. K. Modeling
+interaction via the principle of maximum causal entropy.
+In International Conference on Machine Learning, 2010.
+
+================================================================================
+PAGE 12
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+A. Appendix
+A.1. Ablation study
+A.1.1. ABLATION STUDY OF OUR METHOD WITH DIFFERENT β - LEARNING CURVES.
+The full learning curves of our method with different β have been shown on Figure 7.
+(a) Space Invaders.
+(b) Beam Rider.
+(c) Breakout.
+(d) Q*bert.
+(e) Seaquest.
+(f) Kung Fu Master.
+Figure 7. Average return vs. number of simulation steps on Atari games. The solid lines show the mean performance over 5 random seeds.
+The shaded area represents the standard deviation from the mean. The blue dotted line denotes the average return of expert. The area
+above the blue dotted line means performance beyond the expert.
+A.1.2. THE EFFECT OF STANDARDIZATION IN GIRIL AND CDIL
+Table 6. Ablation study of standardized intrinsic reward on the GIRIL and CDIL. The results shown are the mean performance over 5
+random seeds with better-than-expert performance in bold.
+Expert
+Demonstration
+GIRIL
+CDIL
+Game
+Average
+Average
+Standardized
+Original
+Standardized
+Original
+Space Invaders
+734.1
+600.0
+992.9
+565.5
+668.9
+532.7
+Beam Rider
+2,447.7
+1,332.0
+3,202.3
+1,810.4
+2,556.9
+1,808.1
+Breakout
+346.4
+305.0
+426.9
+375.2
+369.2
+369.7
+Q*bert
+13,441.5
+8,150.0
+42,705.7
+21,080.3
+30,070.8
+12,755.4
+Seaquest
+1,898.8
+440.0
+731.8
+2,022.4
+897.7
+775.4
+Kung Fu Master
+23,488.5
+6,500.0
+23,543.6
+23,984.8
+17,291.6
+18,663.6
+Table 6 compares GIRIL and CDIL trained via PPO with the standardized intrinsic reward and the original intrinsic reward.
+With the original intrinsic reward, CDIL was able to outperform the one-life demonstration on ﬁve out of six games, but
+only beat the expert on Breakout. With standardization, CDIL was able to surpass the expert in two more games, Beam
+
+================================================================================
+PAGE 13
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+Rider and Q*bert. GIRIL maintain its superior performance with better-than-one-life performance on ﬁve of six games, and
+better-than-expert performance on four. Notably, standardizing the reward gave GIRIL the power to outperform the one-life
+results with two more games and the expert results with one more game. Without standardization, GIRIL still outperformed
+other baselines.
+A.1.3. THE EFFECTS OF rt IN GAIL AND Ic IN VAIL
+We then compare GIRIL against GAIL with two different reward function rt (r(1)
+t =−log(D(st, at)) and r(2)
+t =−log(1 −
+D(st, at)), where D is the discriminator) and VAIL with two different information constraints Ic (Ic=0.2, and Ic=0.5).
+Ic=0.2 and Ic=0.5 are the default hyper-parameters in Karnewar (2018) and Peng et al. (2019), respectively. The results are
+provided in Table 7.
+Table 7. Parameter Analysis of the GIRIL versus VAIL with different information constraints Ic, and versus GAIL with different rewards
+rt, i.e. r(1)
+t
+=−log(D(st, at)) and r(2)
+t
+=−log(1 −D(st, at)). The results shown are the mean performance over 5 random seeds with
+better-than-expert performance in bold.
+Expert
+Demonstration
+GIRIL
+VAIL (Ic)
+GAIL (rt)
+Game
+Average
+Average
+Average
+0.2
+0.5
+r(1)
+t
+r(2)
+t
+Space Invaders
+734.1
+600.0
+992.9
+549.4
+426.5
+228.0
+129.9
+Beam Rider
+2,447.7
+1,332.0
+3,202.3
+2,864.1
+2,502.7
+285.5
+131.3
+Breakout
+346.4
+305.0
+426.9
+36.1
+27.2
+1.3
+2.5
+Q*bert
+13,441.5
+8,150.0
+42,705.7
+10,862.3
+54,247.3
+8,737.4
+205.3
+Seaquest
+1,898.8
+440.0
+2,022.4
+312.9
+1,746.7
+0.0
+28.9
+Kung Fu Master
+23,488.5
+6,500.0
+23,543.6
+24,615.9
+14,709.3
+1,324.5
+549.7
+As the results show, GAIL with −log(D(st, at)) performed better than that with −log(1 −D(st, at)). VAIL showed
+similar performance no matter the information constraint. Both outplayed the expert on two games - an overall worse
+performance than CDIL with standardized reward and GIRIL with both types of reward.
+A.1.4. THE EFFECT OF THE NUMBER OF FULL-EPISODE DEMONSTRATIONS.
+We also evaluated our method with different number of full-episode demonstrations on both Atari games and continuous
+control tasks. Table 8 and Table 9 show the detailed quantitative comparison of imitation learning methods across different
+number of full-episode demonstrations in the games, Breakout and Space Invaders. The comparisons on two continuous
+control tasks, InvertedPendulum and InvertedDoublePendulum, have been shown in Table 10 and Table 11.
+The results shows that our method GIRIL achieves the highest performance across different numbers of full-episode
+demonstrations, and CDIL usually comes the second best. GAIL is able to achieve better performance with the increase of
+the demonstration number in both continuous control tasks.
+Table 8. Parameter Analysis of the GIRIL versus other baselines with different number of full-episode demonstrations on Breakout game.
+The results shown are the mean performance over 5 random seeds with best performance in bold.
+# Demonstrations
+GIRIL
+CDIL
+VAIL
+GAIL
+1
+413.9
+361.2
+34.0
+1.4
+5
+384.4
+334.9
+30.5
+1.9
+10
+415.0
+332.1
+27.1
+2.9
+Table 9. Parameter Analysis of the GIRIL versus other baselines with different number of full-episode demonstrations on Space Invaders
+game. The results shown are the mean performance over 5 random seeds with best performance in bold.
+# Demonstrations
+GIRIL
+CDIL
+VAIL
+GAIL
+1
+1,073.8
+557.5
+557.0
+190.0
+5
+977.6
+580.6
+4.4
+190.0
+10
+910.3
+533.2
+90.0
+190.0
+
+================================================================================
+PAGE 14
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+Table 10. Parameter Analysis of the GIRIL versus other baselines with different number of full-episode demonstrations on InvertedPendu-
+lum task. The results shown are the mean performance over 5 random seeds with best performance in bold.
+# Demonstrations
+GIRIL
+CDIL
+VAIL
+GAIL
+1
+990.2
+979.7
+113.6
+612.6
+5
+1,000.0
+1,000.0
+78.5
+1,000.0
+10
+994.4
+999.9
+80.1
+988.2
+Table 11. Parameter Analysis of the GIRIL versus other baselines with different number of full-episode demonstrations on InvertedDou-
+blePendulum task. The results shown are the mean performance over 5 random seeds with best performance in bold.
+# Demonstrations
+GIRIL
+CDIL
+VAIL
+GAIL
+1
+9,164.9
+7,114.7
+725.2
+1,409.0
+5
+9,290.4
+7,628.7
+342.9
+8,634.5
+10
+8,972.8
+8,548.6
+714.8
+8,842.0
+A.2. Details of the curiosity-driven imitation learning (CDIL)
+The Intrinsic Curiosity Module (ICM) is a natual choice for reward learning in imitaiton learning. ICM is a state-of-the-art
+exploration method (Pathak et al., 2017; Burda et al., 2019) that transforms high-dimensional states into a visual feature
+space and then impose a cross-entropy loss and a Euclidean loss to learn the features with a self-supervised inverse dynamics
+model. Further, the prediction error in the feature space becomes the intrinsic reward function for exploration. As illustrated
+in Figure 8, ICM encodes the states st, st+1 into features and then the inverse dynamics model gθI is trained to predict
+actions from the states features φ(st) and φ(st+1). Additionally, the forward model fθF takes a feature φ(st) and an action
+at as input and predicts the feature representation of state st+1. The intrinsic reward is calculated as the curiosity, i.e. the
+prediction error in the feature space.
+𝑎𝑡
+𝑠𝑡
+𝜙𝑠𝑡
+𝜙𝑠𝑡+1
+Inverse Dynamics 𝜃𝐼
+Forward Dynamics 𝜃𝐹
+𝑠𝑡+1
+ො𝑎𝑡
+෠𝜙𝑠𝑡+1
+𝑟𝑡
+Figure 8. Intrinsic Curiosity Module (ICM).
+In ICM, the inverse dynamics model is used to predict the action ˆat = gθI(φ(st), φ(st+1)), and is optimized by:
+min
+θI LI(ˆat, at),
+(3)
+where LI is the loss function measures the discrepancy between the predicted and actual action. In our experiments, we use
+cross-entropy loss for Atari games and mean squared error (MSE) for continuous control tasks.
+The forward dynamics model estimates the feature of next state ˆφ(st+1) = fθF (φ(st), at), and is optimized by:
+min
+θF LF (φ(st), ˆφ(st+1)) = ∥ˆφ(st+1) −φ(st+1)∥2
+2,
+(4)
+where ∥· ∥2 is the L2 norm.
+ICM is optimized by minimizing the overall objective as follows:
+min
+θI,θF LI + LF
+(5)
+The intrinsic reward signal rt is calculated as the prediction error in feature space:
+rt = λ∥ˆφ(st+1) −φ(st+1)∥2
+2
+(6)
+
+================================================================================
+PAGE 15
+================================================================================
+
+Intrinsic Reward Driven Imitation Learning via Generative Model
+where ∥· ∥2 is the L2 norm, and λ is a scaling weight. In all experiments, λ = 1.
+Thus, our solution combines ICM for reward learning and reinforcement learning. The full CDIL training procedure is
+summarized in Algorithm 2.
+Algorithm 2 Curiosity-driven imitation learning (CDIL)
+1: Input: Expert demonstration data D = {(si, ai)}N
+i=1.
+2: Initialize policy π, encoder qφ and decoder pθ.
+3: for e = 1, · · · , E do
+4:
+Sample a batch of demonstration ˜D ∼D.
+5:
+Train fθF and gθI to optimize the objective (5) on ˜D.
+6: end for
+7: for i = 1, · · · , MAXITER do
+8:
+Update policy parameters via any policy gradient method, e.g., PPO on the intrinsic reward inferred by Eq. (6).
+9: end for
+10: Output: Policy π.
+In brief, the process begins by training ICM for E epochs (Steps 3-6). In each training epoch, we sample a mini-batch of
+demonstration data ˜D with a size of B and maximize the objective in Eq. (5). Steps 7-9 perform policy gradient steps, e.g.,
+PPO(Schulman et al., 2017), so as to optimize the policy π with the intrinsic reward rt inferred with ICM using Eq. (6). We
+treated CDIL as a related baseline in our experiments, using the feature extractor with the same architecture as the encoder
+except for the ﬁnal dense layer. We trained the ICM using the Adam optimizer (Kingma & Ba, 2015) with a learning rate of
+3e-5 and a mini-batch size of 32 for 50, 000 epochs. In each training epoch, we sample a mini-batch data every four states
+for Atari games and every 20 states for continuous control tasks.

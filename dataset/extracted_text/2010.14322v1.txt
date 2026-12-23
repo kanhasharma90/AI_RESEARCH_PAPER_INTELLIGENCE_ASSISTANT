@@ -1,0 +1,2858 @@
+PAPER ID: 2010.14322v1
+NUMBER OF PAGES: 30
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+An efﬁcient nonconvex reformulation of stagewise
+convex optimization problems
+Rudy Bunel∗
+DeepMind
+rbunel@google.com
+Oliver Hinder∗
+Google Research, University of Pittsburgh
+ohinder@pitt.edu
+Srinadh Bhojanapalli
+Google Research
+bsrinadh@google.com
+Krishnamurthy (Dj) Dvijotham
+DeepMind
+dvij@google.com
+Abstract
+Convex optimization problems with staged structure appear in several contexts,
+including optimal control, veriﬁcation of deep neural networks, and isotonic re-
+gression. Off-the-shelf solvers can solve these problems but may scale poorly.
+We develop a nonconvex reformulation designed to exploit this staged structure.
+Our reformulation has only simple bound constraints, enabling solution via pro-
+jected gradient methods and their accelerated variants. The method automatically
+generates a sequence of primal and dual feasible solutions to the original convex
+problem, making optimality certiﬁcation easy. We establish theoretical properties
+of the nonconvex formulation, showing that it is (almost) free of spurious local
+minima and has the same global optimum as the convex problem. We modify PGD
+to avoid spurious local minimizers so it always converges to the global minimizer.
+For neural network veriﬁcation, our approach obtains small duality gaps in only
+a few gradient steps. Consequently, it can quickly solve large-scale veriﬁcation
+problems faster than both off-the-shelf and specialized solvers.
+1
+Introduction
+This paper studies efﬁcient algorithms for a particular class of stage-wise optimization problems:
+minimize
+(s,z)∈S×Rnf(s, z)
+(1a)
+s.t. µi(s, z1:i−1) ≤zi ≤ηi(s, z1:i−1)
+∀i ∈{1, . . . , n} (1b)
+where n and m are positive integers, S ⊆Rm, the function f has domain S × Rn and range R, the
+functions µi and ηi have domain S × Ri−1 and range R. Given a vector z, we use the notation z1:i
+to denote the vector [z1, . . . , zi]. We let z1:0 be a vector of length zero. Throughout the paper we
+assume that η1, . . . , ηn are proper concave functions, f, µ1, . . . , µn are proper convex functions, and
+S is a nonempty convex set.
+Problems that fall into this problem class are ubiquitous. They appear in optimal control [1], ﬁnite
+horizon Markov decision processes with cost function controlled by an adversary [2], generalized
+Isotonic regression [3, 4], and veriﬁcation of neural networks [5–7]. Details explaining how these
+problems can be written in the form of (1) are given in Appendix A. Here we brieﬂy outline how
+neural network veriﬁcation falls into (1b). Letting s represent the input image and z the activation
+values, neural networks veriﬁcation can be written (unconventionally) as
+minimize
+(s,z)∈S×Rnf(s, z) s.t. zi = σ([s, z1:i−1] · wi),
+∗Equal contribution
+34th Conference on Neural Information Processing Systems (NeurIPS 2020), Vancouver, Canada.
+arXiv:2010.14322v1  [math.OC]  27 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+for (sparse) weight vectors wi and activation function σ. A convex relaxation is created by picking
+functions satisfying µi(s, z1:i−1) ≤σi([s, z1:i−1] · wi) ≤ηi(s, z1:i−1) for all s and z feasible to the
+original problem. Solving these convex relaxations with traditional methods can be time consuming.
+For example, Salman et al. [8] reports spending 22 CPU years to solve problems of this type in
+order to evaluate the tightness of their proposed relaxation. Consequently, methods for solving these
+relaxations faster are valuable.
+1.1
+Related work
+1.1.1
+Drawbacks of standard solvers for stagewise convex problems
+Standard techniques for solving (1) can be split into two types: ﬁrst-order methods and second-order
+methods. These techniques do not exploit this stage-wise structure, and so they face limitations.
+First-order methods: Methods such as mirror prox [9], primal-dual hybrid gradient (PDHG) [10],
+augmented lagrangian methods [11], and subgradient methods [12] have cheap iterations (i.e., a
+matrix-vector multiply) but may require many iterations to converge. For example,
+minimize
+x
+−xn
+s.t.
+x1 ∈[0, 1],
+−1 ≤xi ≤xi−1
+∀i ∈{1, . . . , n −1}
+(2)
+is an instance of (1) with optimal solution at x = 1. However, this is the type of problem that exhibits
+the worst-case performance of a ﬁrst-order method. In particular, one can show (see Appendix B)
+using the techniques of Nesterov [13, Section 2.1.2] it will take at least n −1 iterations until methods
+such as PDHG or mirror-prox obtain an iterate with x1 > 0 starting from x = 0. Furthermore,
+existing ﬁrst-order methods are unable to generate a sequence of primal feasible solutions. This
+makes constructing duality gaps challenging. We could eliminate these constraints using a projection
+operator, but in general this will require calling a second-order method at each iteration, making
+iterations more expensive.
+Second-order methods: Methods such as interior point and simplex methods rely on factorizing
+a linear system, and can suffer from speed and memory problems on large-scale problems if the
+sparsity pattern is not amenable to factorization. This issue, for example, occurs in the veriﬁcation of
+neural networks as dense layers force dense factorizations.
+1.1.2
+Other nonconvex reformulations of convex problems
+Most research on nonconvex reformulations of convex problems is for semi-deﬁnite programs [14–
+16]. In this work, the semi-deﬁnite variable is rewritten as the sum of low rank terms, forgoing
+convexity but avoiding storing the full semi-deﬁnite variable. Compared with this line of research
+our technique is unique for several reasons. Firstly, our primary motivation is speed of convergence
+and obtaining certiﬁcates of optimality, rather than reducing memory or iteration cost. Secondly,
+the landscape of our nonconvex reformulation is different. For example, it contains spurious local
+minimizers (as opposed to saddle points) which we avoid via careful algorithm design.
+2
+A nonconvex reformulation of stagewise convex problems
+We now present the main technical contribution of this paper, i.e., a nonconvex reformulation of the
+stagewise convex problems of the form (1) and an analysis of efﬁcient projected gradient algorithms
+applied to this formulation.
+2.1
+Assumptions
+We begin by specifying assumptions we make on the objective and constraint functions in (1). Prior
+to doing so, it will be useful to introduce the notion of a smooth function:
+Deﬁnition 1. A function h : X →R is smooth if ∇h(x) exists and is continuous for all x ∈X; h
+is L-smooth if ∥∇h(x) −∇h(x′)∥2 ≤L∥x −x′∥2, ∀x, x′ ∈X.
+Assumption 1. Assume f, η1, . . . , ηn, µ1, . . . , µn are smooth functions.
+Remark 1. If Assumption 1 fails to hold it is may be possible to approximate f, ηi and µi by smooth
+functions [17]. It is also possible one could use a nonsmooth optimization method [18]. However, we
+leave the study of these approaches to future work.
+Let ΠS denote the projection operator onto the set S. Ideally, the cost of this projection is cheap (e.g.,
+S is formed by simple bound constraints) as we will be running projected gradient descent (PGD)
+and therefore routinely using projections.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+Assumption 2. Assume S is a bounded set with diameter Ds = sups,ˆs∈S ∥s −ˆs∥2. Further assume
+Z is a bounded set such that for every feasible solution (s, z) to (1) we have z ∈Z. Deﬁne
+Dz = supz,ˆz∈Z ∥ˆz −z∥2.
+We remark that if η and µ are smooth, and S is bounded then there exists a set Z satisfying
+Assumption 2. The primary reason for Assumption 2 is it will allow us to form lower bounds on the
+optimal solution to (1). We will also ﬁnd it useful to be able to readily construct upper bounds, i.e.,
+feasible solutions to (1). This is captured by the following assumption.
+Assumption 3. For all i ∈{1, . . . , n}, if s ∈S and µj(s, z1:j−1) ≤zj ≤ηj(s, z1:j−1) for
+j ∈{1, . . . , i −1} then µi(s, z1:i−1) ≤ηi(s, z1:i−1).
+Assumption 3 is equivalent to stating that feasible solutions to (1) can be constructed inductively.
+In particular, given we have a feasible solution to the ﬁrst 1, . . . , i −1 constraints we can ﬁnd a
+feasible solution for the ith constraint by picking any zi ∈[µi(s, z1:i−1), ηi(s, z1:i−1)] which must
+be a nonempty set by Assumption 3. All examples discussed in Appendix A satisfy Assumption 3.
+2.2
+A nonconvex reformulation
+Our idea is to apply PGD to the following nonconvex reformulation of (1),
+minimize
+(s,z,θ)∈S×Rn×[0,1]nf(s, z)
+(3a)
+s.t. zi = (1 −θi)µi(s, z1:i−1) + θiηi(s, z1:i−1)
+∀i ∈{1, . . . , n}. (3b)
+The basis of this reformulation is that if µi(s, z1:i−1) ≤zi ≤ηi(s, z1:i−1) then zi is a convex
+combination of µi(s, z1:i−1) and ηi(s, z1:i−1). This reformulation allows us to replace the z variables
+with θ variables and replaces the constraints (1b) that are difﬁcult to project onto with box constraints.
+For conciseness we denote (3b) by
+z ←FORWARD(s, θ).
+Let us consider an alternative interpretation of (3) that explicitly replaces z with θ. Deﬁne ψn(s, z) :=
+f(s, z) and recursively deﬁne ψi for all i ∈{1, . . . , n} by
+ψi−1(s, z1:i−1, θi:n) := ψi(s, z1:i−1, (1 −θi)µi(s, z1:i−1) + θiηi(s, z1:i−1), θi+1:n).
+Note that ψi−1 eliminates the variable zi from ψi by replacing it with (1 −θi)µi(s, z1:i−1) +
+θiηi(s, z1:i−1). Using this notation, the reformulation (3) is equivalent to:
+minimize
+(s,θ)∈S×[0,1]nψ0(s, θ).
+(4)
+For intuition consider the following example
+S := [−1, 1],
+f(s1, z1) := z1,
+η1(s1) := 1 −s2
+1,
+µ1(s1) := s2
+1 −1.
+(5)
+In Figure 1 we plot this example. Consider an arbitrary feasible point, e.g., z1 = 0.0, s1 = 0.5
+and note that point can be written as a convex combination of a point on η and a point on µ. The
+nonconvex reformulation does this explicitly with box constraints replacing nonlinear constraints.
+Plot of original convex problem
+Plot of nonconvex reformulation ψ0(s1, θ1)
+Figure 1: Comparison between original problem and reformulation.
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+The function ψ0 is smooth (since it is the composition of smooth functions), and its gradient is
+computable by backpropagation, i.e., ∇ψn = ∇f and for i = n, . . . , 1,
+∇sψi−1 = ∇sψi + ∂ψi
+∂zi
+(θi∇sηi + (1 −θi)∇sµi)
+(6a)
+∂ψi−1
+∂zj
+= ∂ψi
+∂zj
++ ∂ψi
+∂zi
+
+θi
+∂ηi
+∂zj
++ (1 −θi)∂µi
+∂zj
+
+∀j ∈{1, . . . , i −1}
+(6b)
+∂ψ0
+∂θi
+= ∂ψi
+∂θi
+= ∂ψi
+∂zi
+∂zi
+∂θi
+= ∂ψi
+∂zi
+(ηi −µi)
+(6c)
+where we denote f = f(s, z), ψi = ψi(s, z1:i−1, θi:n), ηi = ηi(s, z1:i−1), and µi = µi(s, z1:i−1);
+this abuse of notation, where we assume these functions are evaluated at (s, z, θ) unless speciﬁed
+otherwise, will continue throughout the paper for the purposes of brevity. The subscript on ∇
+speciﬁes the arguments the derivative is with respect to, if it is left blank then we take the derivatives
+with respect to all arguments. Therefore, one can apply PGD, or other related descent algorithm to
+minimize ψ0. Moreover, the cost of computing the gradient via backpropagation is cheap (dominated
+by the cost of evaluating ∇f, ∇η, and ∇µ). However, since ψ0 is nonconvex, it is unclear whether a
+gradient based approach will ﬁnd the global optimum.
+We show that this is indeed the case in the following subsections: In section 2.3, we show that global
+minima are preserved under the nonconvex reformulation. In section 2.4, show that nondegenerate
+local optima are global optima and that projected gradient descent converges quickly to these. In
+section 2.5, we show how to modify projected gradient descent to avoid convergence to degenerate
+local optima and ensure convergence to a global optimum.
+2.3
+Nonconvex reformulation is equivalent to original convex problem
+Before arguing that the local minimizers of (3) are equal to the global minimizers of (1), it is important
+to conﬁrm that the global minimizers are equivalent. Indeed, Theorem 1 conﬁrms this.
+Theorem 1. Any feasible solution to (1) corresponds to a feasible solution for (3) with the same
+objective value. Furthermore, if µi ≤ηi for all i ∈{1, . . . , n} and (s, z) feasible to (3), then any
+feasible solution to (3) corresponds to a feasible solution for (1) with the same objective value. In
+which case, the global optimum of (3) is same as the global optimum of (1).
+Proof. Consider any feasible solution (s, z) to (1). By setting θi = zi−µi
+ηi−µi (any θi ∈[0, 1] sufﬁces if
+µi = ηi) we obtain a feasible solution to (3). On the other hand, if µi ≤ηi then (3b) and θi ∈[0, 1]
+implies µi ≤zi ≤ηi.
+Figure 2: Infeasible: Assumption 3 fails.
+A sufﬁcient condition for the premise of Theorem 1 to
+hold is Assumption 3. As Figure 2 shows, if Assump-
+tion 3 fails then the nonconvex reformulation can generate
+infeasible solutions to the original convex optimization
+problem (1b). Consider the example given by (5) except
+with S := [−1.5, 1.5] instead of S := [−1, 1]. The set of
+feasible solutions to (1) is enclosed by the two curves. At
+s1 = 1.2 and θ = 1, µ(s1) > η(s1), which is infeasible.
+2.4
+Analysis of nondegenerate local optima
+This section is devoted to proving that under a nondegen-
+eracy assumption, the ﬁrst-order stationary points of (3) are global minimizers. Degeneracy issues
+arise when ηi = µi. In this situation, if θi changes, then z will remain the same, and therefore from
+the perspective of the convex formulation, the solution is the same. However, from the perspective
+of the function ψ0 there is an important difference. In particular, as θi changes the gradient of ψ0
+changes. Consequently, certain values of θi may generate spurious local minimizers. Recall example
+(5), i.e., S := [−1, 1], f(s1, z1) := z1, η1(s1) := 1 −s2
+1 and µ1(s1) := s2
+1 −1. In this instance,
+ψ0 = θ1(1 −s2
+1) + (1 −θ1)(s2
+1 −1) = (1 −2θ1)(s2
+1 −1),
+∂ψ0
+∂s1
+= (1 −2θ1)(2s1 −1).
+As illustrated in Figure 3, the global minimizer is s1 = 0, θ = 0 ⇒z1 = −1. If s1 ± 1 then for all
+θ1 ∈[0, 1] we have z1 = 0. Moreover, the points s1 ± 1, θ1 ∈(0.5, 1] are spurious local minimizers.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+To see this, note for all θ1 ∈[0.5, 1], and s1 ∈S that ψ0(s1, θ1) ≥0 = ψ0(1, θ1). In contrast, the
+points s1 ± 1, θ ∈[0, 0.5) are not local minimizers, because for s1 ± 1 and θ1 ∈[0, 0.5) we have
+∂ψ0
+∂s1 > 0 implying that gradient descent steps move away from the boundary. We conclude that if
+µi = ηi certain values of θi could be spurious local minimizers. We emphasize the word certain
+because, as Section 2.5 details, there is always a value of θi that enables escape.
+The nondegeneracy assumption we make is that for some γ ≥0 the set
+Kγ(s, θ) :=
+
+i ∈{1, . . . , n} :
+z = Forward(s, θ),
+ηi −µi ≤γ,
+θi
+∂ψi
+∂zi
++
++ (1 −θi)
+∂ψi
+∂zi
+−
+> 0
+
+is empty, where (·)+ := max{·, 0} and (·)−:= min{·, 0}. If the set K0(s, θ) is non-empty then any
+coordinate i ∈K0(s, θ) could be causing a spurious local minimizer. Values of γ strictly greater
+than zero ensures that we do not get arbitrarily close to a degenerate point. We will show this
+nondegeneracy assumption guarantees that ﬁrst-order stationary points are global minimizers.
+Plot of original convex problem
+Plot of nonconvex reformulation ψ0(s1, θ1)
+Figure 3: Example of degeneracy causing spurious local minimizers when s1 ± 1.
+While our nondegeneracy assumption holds it will sufﬁce to run PGD which is deﬁned as
+(s+, θ+) ←(s, θ) + argmin
+d∈D(s,θ)
+∇ψ0 · d + L
+2 ∥d∥2
+2,
+where D(s, θ) := {d : (s, θ) + d ∈S × [0, 1]n} is the set of feasible search directions and L
+is the smoothness of ψ0 (see Deﬁnition 1). A useful fact is that PGD satisﬁes ψ0(s+, θ+) ≤
+ψ0(s, θ) −δL(s, θ) for
+δL(s, θ) := −minimize
+d∈D(s,θ) ∇ψ0 · d + L
+2 ∥d∥2
+2.
+See [19, Lemma 2.3.] for a proof. In other words, δL(s, θ) represents the minimum progress of
+PGD. Once again for brevity we will denote δL(s, θ) by δL. Note that if δL is zero then we are at a
+ﬁrst-order stationary point of ψ0. The remainder of this section focuses on proving that δL provides
+an upper bound on the optimality gap. To form this bound we use Lagrangian duality. In particular,
+the Lagrangian of (1) is:
+L(s, z, y) := f +
+n
+X
+i=1
+(y+
+i µi −y−
+i ηi −yizi)
+where y+
+i = max{yi, 0}, and y−
+i = max{−yi, 0}. We will denote L(s, z, y) by L. Deﬁne,
+∆(s, θ) :=
+n
+X
+i=1
+(yizi −y+
+i µi + y−
+i ηi) +
+sup
+(ˆs,ˆz)∈S×Z
+∇s,zL · (ˆs −s, ˆz −z)
+(7)
+with z = FORWARD(s, θ) and yi = ∂ψi
+∂zi . If (s, z) is feasible to (1) we conclude ∆(s, θ) is a valid
+duality gap, i.e., provides global guarantees, because by duality, convexity and (7),
+f∗≥
+inf
+(ˆs,ˆz)∈S×Z L(ˆs, ˆz, y) ≥L +
+inf
+(ˆs,ˆz)∈S×Z ∇s,zL · (ˆs −s, ˆz −z) = f −∆(s, θ).
+(8)
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+To compute ∆(s, θ), one needs to be able to efﬁciently minimize a linear function over the set Z. For
+this reason, one should choose Z to have a simple form (i.e., bound constraints).
+Assumption 4. There exists a constant c > 0 such that ∥η −µ∥2 +Ds∥∇sη −∇sµ∥2 +Dz∥∇zη −
+∇zµ∥2 ≤c for all (s, z) that are feasible to (1b).
+In Assumption 4, observe that ∇sη −∇sµ and ∇zη −∇zµ are matrices so ∥· ∥2 is the spectral
+norm. Also, note that Assumption 1 and 2 imply that Assumption 4 must hold. However, we add
+Assumption 4 because it makes the constant c explicit.
+Lemma 1 (Nondegenerate ﬁrst-order stationary points are optimal). Suppose Assumption 2 and
+4 hold. Suppose also that Kγ(s, θ) = ∅with γ ∈(0, ∞), and that δL ≤L/2. Then ∆(s, θ)2 ≤
+L
+ Ds
+√
+2 + 2γ−1c
+2 δL.
+In the nondegenerate case (i.e., Kγ(s, θ) = ∅), δL upper bounds ∆(s, θ). In particular, as Lemma 1
+demonstrates small progress by gradient steps implies small duality gaps. The proof of Lemma 1
+appears in Section C.1 and is technical. The core part of the proof of Lemma 1 is bounding
+θiy+
+i + (1 −θi)y−
+i for yi = ∂ψi
+∂zi in terms of γ−1 and δL. When θiy+
+i + (1 −θi)y−
+i ≈0 one can
+show that ∆(s, θ) ≈supˆs∈S ∇sL · (ˆs −s) ≈supˆs∈S ∇sψ · (ˆs −s) ≤Ds
+√2LδL.
+2.4.1
+Analysis of projected gradient descent
+Lemma 1 provides the tool we need to prove the convergence of PGD in the nondegenerate case. The
+algorithm we analyze (Algorithm 1) includes termination checks for optimality. Furthermore, the
+PGD steps can be replaced by any algorithm that makes at least as much function value reduction as
+PGD would make in the worst-case. For example, gradient descent with a backtracking line search
+and an Armijo rule [20, Chapter 3], or a safeguarded accelerated scheme [21] would sufﬁce.
+Algorithm 1 Local search algorithm for minimizing ψ0 in the nondegenerate case.
+1: function SIMPLE-PSI-MINIMIZATION(s1, θ1, ϵ)
+2:
+Suppose ψ0 is L-smooth. Note L ∈(0, ∞) need not be known.
+3:
+for k = 1, . . . , ∞do
+4:
+Termination checks:
+5:
+if ∆(sk, θk) ≤ϵ then
+6:
+Found an ϵ-optimal solution:
+7:
+return (sk, θk)
+8:
+end if
+9:
+Reduce the function at least as much as PGD would:
+10:
+(sk+1, θk+1) ∈{(s, θ) : ψ0(s, θ) ≤ψ0(sk, θk) −δL(sk, θk)}
+11:
+end for
+12: end function
+Theorem 2 (PGD converges to global minimizer under nondegeneracy assumption). Suppose As-
+sumption 2, 3 and 4 hold. Suppose ψ0 is L-smooth, ϵ, γ ∈(0, ∞), (s1, θ1) ∈S × [0, 1]n, and
+Kγ(sk, θk) = ∅for all iterates of the algorithm SIMPLE-PSI-MINIMIZATION(s1, θ1, ϵ). Then, the
+algorithm terminates after at most
+1 + 2∆(s1, θ1)
+L
++ L
+ Ds
+√
+2 + 2cγ−12
+ϵ
+iterations.
+See Section C.2 for a proof of Theorem 2. The proof of Theorem 2 directly utilizes Lemma 1 using
+standard techniques, almost identical to the proof of convergence for gradient descent in the convex
+setting [13, Theorem 2.1.13].
+Remark 2. It is worth discussing the premise in Theorem 2 that ψ0 is L-smooth. The composition
+of smooth functions is smooth, implying ψ0 is smooth. Moreover, since S × [0, 1]n is a bounded set
+we deduce that ψ0 is L-smooth for some L > 0. Therefore the premise that ψ0 is L-smooth is valid.
+However, the value of L could be extremely large, for example, if ηi(s, z1:i−1) = µi(s, z1:i−1) =
+2zi−1 for i > 1, η1(s) = µ1(s) = s1, and f(s, z) = 1
+2z2
+n then ψ0(s, θ) = 1
+2(2ns)2 and L = 4n.
+Note this occurs despite the fact that each component function is well-behaved (i.e., ηi, µi, f are
+1-smooth and 2-Lipschitz with respect to the Euclidean norm).
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+Remark 3. Consider (2), the hard example for standard ﬁrst-order methods. Note that starting from
+the origin (i.e., x1 = 0, θ = 0), then for sufﬁciently large step size PGD on ψ0 will take exactly one
+iteration to ﬁnd the optimal solution (x1 = 1, θ = 1).
+Remark 4. Suppose that we are solving a neural network veriﬁcation problem (Section 3 and A.2).
+Then this approach is strongly related to adversarial attack heuristics. In particular, freezing θ = 0
+in SIMPLE-PSI-MINIMIZATION yields a typical gradient based attack on the network [22].
+2.5
+Analysis of degenerate local optima
+Section 2.4 proved convergence of PGD to the global minimizer under a nondegeneracy assump-
+tion (i.e., Kγ(sk, θk) = ∅). This section develops a variant of PGD that requires no degeneracy
+assumptions but still converges to the global minimizer.
+2.5.1
+Escaping exact local minimizers
+Our main result, presented in Section 2.5.2, proves convergence under minimal assumptions. The
+key to the result is developing an algorithm for escaping basins of local minimizers. However, the
+algorithm and analysis is very technical. To give intuition for it this section considers the easier case
+of escaping exact local minimizers (Lemma 2).
+The high level idea is illustrated in Figure 4b. Recall from Figure 3 that if we are at a spurious
+local minimizer then the set Kγ(s, θ) must be nonempty. In particular, in this instance the set
+K0(s, θ) = {1} is nonempty. In this setting, θ1 corresponds to an edge that we can move along where
+ψ0(s, θ) is constant. ESCAPE-EXACT-LOCAL-MIN(s, θ) moves us along this edge from (s, θ) to
+(s, ˆθ) at which K0(s, ˆθ) is empty and therefore we have escaped the local minimizer.
+1: function ESCAPE-EXACT-LOCAL-MIN(s, θ)
+2:
+z = FORWARD(s, θ), ˆθ ←copy(θ)
+3:
+for i = n, . . . , 1 do
+4:
+if i ∈K0(s, θ1:i, ˆθi+1:n) then
+5:
+ˆθi =
+(
+0
+∂ψi(s,z1:i,ˆθi+1:n)
+∂zi
+> 0
+1
+∂ψi(s,z1:i,ˆθi+1:n)
+∂zi
+< 0
+6:
+end if
+7:
+end for
+8:
+return (s, ˆθ)
+9: end function
+(a) Algorithm
+(b) The high level idea of the algorithm is shown by the
+blue arrow.
+Figure 4: An algorithm for escaping exact local minimizers
+Lemma 2 (Escaping exact local minimizers). Suppose that Assumption 1 holds and let (s, ˆθ) =
+ESCAPE-EXACT-LOCAL-MIN(s, θ). Then FORWARD(s, θ) = FORWARD(s, ˆθ), and K0(s, ˆθ) = ∅.
+Proof. By the deﬁnition of K0, if i ∈K0(s, θ) then ηi = µi. Therefore FORWARD(s, θ1:i−1, ˆθi:n) =
+FORWARD(s, θ1:i, ˆθi+1:n), and by induction FORWARD(s, θ) = FORWARD(s, ˆθ).
+Next, we show that i̸ ∈K0(s, θ1:i−1, ˆθi:n). If i̸ ∈K0(s, θ1:i, ˆθi+1:n) then θi = ˆθi so the result
+trivially holds. On the other hand, if i ∈K0(s, θ1:i, ˆθi+1:n) then by deﬁnition of ˆθi,
+ˆθi
+ 
+∂ψi(s, z1:i, ˆθi+1:n)
+∂zi
+!+
++ (1 −ˆθi)
+ 
+∂ψi(s, z1:i, ˆθi+1:n)
+∂zi
+!−
+= 0
+(9)
+which implies i̸
+∈
+K0(s, θ1:i−1, ˆθi:n).
+Further note that FORWARD(s, θ1:i−1, ˆθi:n)
+=
+FORWARD(s, θ1:i, ˆθi+1:n) implies if j ≤i and j̸ ∈K0(s, θ1:j−1, ˆθj:n) then j̸ ∈K0(s, θ1:i−1, ˆθi:n).
+By induction we deduce K0(s, θ1:i−1, ˆθi:n) ⊆{1, . . . , i −1} and hence K0(s, ˆθ) is empty.
+A critical feature of ESCAPE-EXACT-LOCAL-MIN(s, θ) is that we work backwards (i.e., i = n, . . . , 1
+rather than i = 1, . . . , n). This is critical because if we work forwards instead of backwards then (9)
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+would become
+ˆθi
+∂ψi(s, z1:i, θi+1:n)
+∂zi
++
++ (1 −ˆθi)
+∂ψi(s, z1:i, θi+1:n)
+∂zi
+−
+= 0
+which, due to the replacement of θ with ˆθ inside ψi, is insufﬁcient to establish K0(s, ˆθ) is empty.
+Finally, we remark that gi := ∂ψi(s,z1:i,ˆθi+1:n)
+∂zi
+can be computed via the recursion
+gi ←∂f
+∂zi
++
+n
+X
+j=i+1
+gj
+
+ˆθj
+∂ηj
+∂zi
++ (1 −ˆθj)∂µj
+∂zi
+
+,
+and therefore calling ESCAPE-EXACT-LOCAL-MIN takes the same time as computing ∇θψ0.
+2.5.2
+Escaping the basin of a local minimizer
+If we modify SIMPLE-PSI-MINIMIZATION to run ESCAPE-EXACT-LOCAL-MIN(s, θ) whenever
+the set K0(sk, θk) is nonempty then we would escape exact local minimizers. However, that does
+not exclude the possibility of asymptotically converging to a local minimizer. Therefore we need
+a method that will escape the basin of a local minimizer. In particular, we must be able to change
+the value of the θi variables with i ∈Kγ(s, θ) for γ > 0. This, however, introduces technical
+complications because if ηi > µi then as we change θi the value of zi:n could change.
+Due to these technical complications we defer the algorithm and analysis to Appendix D, and
+informally state the main result here. The proof of Theorem 3 appears in Appendix D.1. The
+discussion given in Remark 2 also applies to Theorem 3 and means that the constant C could be large.
+Theorem 3. Suppose that Assumptions 1, 2, and 3 hold. Then there exists an algorithm obtaining an
+ϵ-duality gap after Cϵ−3 + 1 computations of ∇ψ0 where C is a problem dependent constant.
+3
+Experiments
+We evaluate our method on robustness veriﬁcation of models trained on CIFAR10 [23]. We benchmark
+on three sizes of networks trained with adversarial training [24]. The tiny network has two fully
+connected layers, with 100 units in the hidden layer. The small network has two convolutional layers,
+and two fully connected layers, with a total of 8308 hidden units. The medium network has four
+convolutional layers followed by three fully connected layers, with a total of 46912 hidden units.
+Veriﬁcation of these networks is relaxed to a stage-wise convex problem (Appendix A.2). We
+compare three strategies for solving this relaxation: (i) NonConvex, our nonconvex reformulation
+using SIMPLE-PSI-MINIMIZATION augmented with momentum and backtracking linesearch, (ii)
+DeepVerify [6] (DV) that performs Lagrangian relaxation on the bound computation problem, (iii) a
+direct encoding of the relaxation into CVXPY [28], with SCS [26] and ECOS [27] backends2. We
+2We also ran tests on an internal primal-dual hybrid gradient implementation. It was not remotely competitive
+(failing to converge after 100,000 iterations on trialed instances) so we did not include it in the results.
+ReLU Activation
+Average Bound
+Runtime (ms)
+Tiny
+Small
+Medium Tiny
+Small
+Medium
+IBP [25]
+17.0
+743
+2.4e+6
+5.5
+3.1
+3.3
+DeepVerify [6]
+13.7
+544
+1.6e+6
+349
+711
+1.1e+3
+NonConvex (Ours)
+5.68
+434.9
+1.5e+6
+91.2
+177
+175
+CVXPY (SCS) [26]
+5.64
+-
+-
+1.7e+5
+-
+-
+CVXPY (ECOS) [27]5.64
+-
+-
+4.3e+4
+-
+-
+SoftPlus Activation
+Average Bound
+Runtime (ms)
+Tiny
+Small
+Medium Tiny
+Small
+Medium
+IBP [25]
+18.3
+6.5e+3
+2.0e+9
+4
+2.5
+3.3
+DeepVerify [6]
+13.7
+5.1e+3
+1.5e+9
+414
+855
+1.7e+3
+NonConvex (Ours)
+5.97
+3.93e+3
+1.3e+9
+7.8
+65
+214
+CVXPY (SCS) [26]
+5.97
+-
+-
+2.9e+5
+-
+-
+Table 1: Benchmark
+For each model, we report the
+average bound achieved on the
+adversarial objective and the av-
+erage runtime in milliseconds
+to obtain it, over the CIFAR-
+10 test set. IBP [25] does not
+perform any optimization so
+it has an extremely small run-
+time but the bounds it generates
+are much weaker. The off-the-
+shelf solvers are signiﬁcantly
+slower than the ﬁrst-order meth-
+ods DeepVerify and NonCon-
+vex and were not feasible to run
+beyond the tiny network.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+100
+101
+102
+Iterations
+10−2
+10−1
+100
+Relative Duality Gap
+NonConvexBound
+DeepVerifyBound
+0.5
+1.0
+Time (in s)
+10−2
+10−1
+100
+Relative Duality Gap
+NonConvexBound
+DeepVerifyBound
+(a) Evolution of the relative duality gap as a function of time or number
+of iteration, for the NonConvex and DeepVerify Solver.
+0
+20
+40
+Iterations
+10−1
+100
+Distance to corner
+Min
+1th percentile
+5th percentile
+10th percentile
+(b) Distribution of distance to po-
+tentially degenerate points.
+Figure 5: Evaluation on the Medium-sized network with SoftPlus activation function
+terminate (i) after 50 iteration or when the relative duality gap is less than 10−2, (ii) after 500 iterations
+or when its dual value is larger than the ﬁnal value of NonConvex (NC) (details in Appendix F).
+Table 1 shows that, compared with the specialized ﬁrst-order method DV, our method is faster by a
+factor between 3 and 50 depending on the network architecture, and always produces tighter bounds.
+As the two methods solve problems that have the same optimal value, we hypothesize that the
+discrepancy is because the Lagrangian relaxation of DV contains an inner-maximization problem that
+makes its objective extremely non-smooth, slowing convergence.
+In most problems, DV reaches the imposed iterations limit before convergence. This is quantiﬁed in
+Table 2 where we show that beyond the tiny network, DV does not reach a small enough dual gap to
+achieve early stopping. On the other hand, we observe that for NC, the scale of the network does not
+signiﬁcantly impact the required number of iterations. Figure 5a shows an example of the evolution
+of the computed bound, where we can see that the objective of DV plateaus, while NC converges in
+few iterations. Since the time per iteration for both methods is roughly the same, our runtime is lower.
+After a single iteration, the duality gap achieved by our method is considerably smaller. The variables
+of DV exist on an unbounded feasible domain and appropriate initial values are therefore difﬁcult to
+estimate, leading to large initial duality gap. Our method does not suffer from this problem, as all
+our variables are constrained between 0 and 1, and we can therefore initialize them all to 0.5, which
+empirically gives us good performance.
+Early stopping % Avg iteration count
+DV
+NC
+DV
+NC
+Tiny ReLU
+37%
+73%
+384
+18
+Small ReLU
+0%
+97%
+500
+9
+Medium ReLU
+63%
+100%
+284
+5
+Tiny SoftPlus
+14 %
+100%
+467
+4
+Small SoftPlus
+0 %
+100%
+500
+7
+Medium SoftPlus 0 %
+59%
+500
+25
+Table 2: Proportion of bound computations on CIFAR-
+10 where the algorithm converges within the iteration
+budget, and average number of iterations.
+Nondegeneracy in practice. In Section 2.4, we
+described a simple version of our algorithm un-
+der the assumption that the algorithm does not
+enter a degenerate region. In the context of Neu-
+ral Network veriﬁcation, due to the structure of
+the problem, the only possibility for a small gap
+between ηi −µi is at the boundary of the fea-
+sible domain of the convex hull relaxation of
+activation. Even points close to the corner are
+not necessarily degenerate as they also need to
+satisfy a condition on the gradients. Through-
+out optimization, we measure min{zi−li,ui−zi}
+ui−li
+where li and ui are lower and upper bounds on
+zi (corresponding to the corners), as shown in Figure 5b. We can observe that this value is strictly
+positive for all i which means we are not entering the degenerate region. This explains why, for these
+problems, SIMPLE-PSI-MINIMIZATION was able to converge to good solutions.
+Conclusion: We have developed a novel algorithm for a class of stage-wise convex optimization
+problems. Our experiments showed that our algorithm is efﬁcient at solving standard relaxations
+of neural network veriﬁcation problems. We believe that these results will generalize to stronger
+relaxations [29], as well as other stage-wise convex problems such as those arising in optimal control
+and generalized isotonic regression.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+Broader Impact
+Our work leads to new scalable algorithms for verifying properties of neural networks and solve
+certain kinds of structured regression problems. On the positive side, these can have an impact in
+terms of better methods to evaluate the reliability and trustworthiness of state of the art deep learning
+systems, thereby catching any unseen failure modes and preventing undesirable consequences of
+deep learning models. On the negative sign, the algorithms are agnostic to the type of properties
+being veriﬁed and may facilitate abuses by allowing attackers to verify that their attacks can reliabily
+induces speciﬁc failure modes in a deep learning model. Further, any applications of these techniques
+is reliant on carefully designing desirable speciﬁcations or properties of a deep learning model - if this
+is not done carefully, even systems that are veriﬁable with these algorithms may exhibit undesirable
+behavior (arising from bias in the data or the speciﬁcation).
+Acknowledgments and Disclosure of Funding
+We thank Miles Lubin for establishing the connections between the authors and helpful feedback on
+the paper. We’d also like to thank Ross Anderson, Christian Tjandraatmadja, and Juan Pablo Vielma
+for helpful discussions.
+References
+[1] Frank L Lewis, Draguna Vrabie, and Vassilis L Syrmos. Optimal control. John Wiley & Sons,
+2012.
+[2] H Brendan McMahan, Geoffrey J Gordon, and Avrim Blum. Planning in the presence of cost
+functions controlled by an adversary. In Proceedings of the 20th International Conference on
+Machine Learning (ICML-03), pages 536–543, 2003.
+[3] David Gamarnik and Julia Gaudio. Sparse high-dimensional isotonic regression. In Advances
+in Neural Information Processing Systems, pages 12852–12862, 2019.
+[4] Ronny Luss, Saharon Rosset, Moni Shahar, et al. Efﬁcient regularized isotonic regression with
+application to gene–gene interaction search. The Annals of Applied Statistics, 6(1):253–283,
+2012.
+[5] Rudy R Bunel, Ilker Turkaslan, Philip Torr, Pushmeet Kohli, and Pawan K Mudigonda. A
+uniﬁed view of piecewise linear neural network veriﬁcation. Advances in Neural Information
+Processing Systems, 2018.
+[6] Krishnamurthy Dvijotham, Robert Stanforth, Sven Gowal, Timothy A Mann, and Pushmeet
+Kohli. A dual approach to scalable veriﬁcation of deep networks. UAI, 2018.
+[7] Eric Wong and J Zico Kolter. Provable defenses against adversarial examples via the convex
+outer adversarial polytope. ICML, 2018.
+[8] Hadi Salman, Greg Yang, Huan Zhang, Cho-Jui Hsieh, and Pengchuan Zhang. A convex
+relaxation barrier to tight robustness veriﬁcation of neural networks. Advances in Neural
+Information Processing Systems, 2019.
+[9] Arkadi Nemirovski. Prox-method with rate of convergence o (1/t) for variational inequali-
+ties with lipschitz continuous monotone operators and smooth convex-concave saddle point
+problems. SIAM Journal on Optimization, 15(1):229–251, 2004.
+[10] Antonin Chambolle and Thomas Pock. A ﬁrst-order primal-dual algorithm for convex problems
+with applications to imaging. Journal of mathematical imaging and vision, 40(1):120–145,
+2011.
+[11] Andrew R Conn, Nick Gould, and Ph L Toint. Numerical experiments with the LANCELOT
+package (release a) for large-scale nonlinear optimization. Mathematical Programming, 73(1):
+73, 1996.
+[12] Naum Zuselevich Shor. Minimization methods for non-differentiable functions, volume 3.
+Springer Science & Business Media, 2012.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+[13] Yurii Nesterov. Introductory Lectures on Convex Optimization: A Basic Course, volume 87.
+Springer Science & Business Media, 2013.
+[14] Nicolas Boumal, Vlad Voroninski, and Afonso Bandeira. The non-convex Burer-Monteiro ap-
+proach works on smooth semideﬁnite programs. In Advances in Neural Information Processing
+Systems, pages 2757–2765, 2016.
+[15] Samuel Burer and Renato DC Monteiro. A nonlinear programming algorithm for solving
+semideﬁnite programs via low-rank factorization. Mathematical Programming, 95(2):329–357,
+2003.
+[16] Samuel Burer and Renato DC Monteiro. Local minima and convergence in low-rank semideﬁnite
+programming. Mathematical Programming, 103(3):427–444, 2005.
+[17] Yu Nesterov. Smooth minimization of non-smooth functions. Mathematical programming, 103
+(1):127–152, 2005.
+[18] Damek Davis and Dmitriy Drusvyatskiy. Stochastic subgradient method converges at the rate
+O(k−1/4) on weakly convex functions. arXiv preprint arXiv:1802.02988, 2018.
+[19] Amir Beck and Marc Teboulle. A fast iterative shrinkage-thresholding algorithm for linear
+inverse problems. SIAM journal on imaging sciences, 2(1):183–202, 2009.
+[20] Jorge Nocedal and Stephen Wright. Numerical Optimization. Springer Science & Business
+Media, 2006.
+[21] Huan Li and Zhouchen Lin. Accelerated proximal gradient methods for nonconvex program-
+ming. In Advances in neural information processing systems, pages 379–387, 2015.
+[22] Christian Szegedy, Wojciech Zaremba, Ilya Sutskever, Joan Bruna, Dumitru Erhan, Ian Good-
+fellow, and Rob Fergus. Intriguing properties of neural networks. International Conference on
+Learning Representations, 2013.
+[23] Alex Krizhevsky. Learning multiple layers of features from tiny images. Technical report,
+University of Toronto, 2009.
+[24] Aleksander Madry, Aleksandar Makelov, Ludwig Schmidt, Dimitris Tsipras, and Adrian Vladu.
+Towards deep learning models resistant to adversarial attacks. ICLR, 2018.
+[25] Sven Gowal, Krishnamurthy (Dj) Dvijotham, Robert Stanforth, Rudy Bunel, Chongli Qin,
+Jonathan Uesato, Relja Arandjelovic, Timothy Mann, and Pushmeet Kohli. Scalable veriﬁed
+training for provably robust image classiﬁcation. ICCV, 2019.
+[26] Brendan O’Donoghue, Eric Chu, Neal Parikh, and Stephen Boyd. Conic optimization via
+operator splitting and homogeneous self-dual embedding. Journal of Optimization Theory and
+Applications, 169(3):1042–1068, 2016.
+[27] Alexander Domahidi, Eric Chu, and Stephen Boyd. Ecos: An socp solver for embedded systems.
+European Control Conference (ECC), 2013.
+[28] Steven Diamond and Stephen Boyd. CVXPY: A Python-embedded modeling language for
+convex optimization. JMLR, 2016.
+[29] Ross Anderson, Joey Huchette, Will Ma, Christian Tjandraatmadja, and Juan Pablo Vielma.
+Strong mixed-integer programming formulations for trained neural networks. Mathematical
+Programming, pages 1–37, 2020.
+[30] L Lasdon, S Mitter, and A Waren. The conjugate gradient method for optimal control problems.
+IEEE Transactions on Automatic Control, 12(2):132–138, 1967.
+[31] Guy Katz, Clark Barrett, David L Dill, Kyle Julian, and Mykel J Kochenderfer. Reluplex:
+An efﬁcient SMT solver for verifying deep neural networks. In International Conference on
+Computer Aided Veriﬁcation, pages 97–117. Springer, 2017.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+[32] Rudy Bunel, Alessandro De Palma, Alban Desmaison, Krishnamurthy Dvijotham, Pushmeet
+Kohli, Philip HS Torr, and M Pawan Kumar. Lagrangian decomposition for neural network
+veriﬁcation. UAI, 2020.
+[33] Moonkyung Ryu, Yinlam Chow, Ross Anderson, Christian Tjandraatmadja, and Craig Boutilier.
+CAQL: Continuous action Q-learning. ICLR, 2020.
+[34] Sven Gowal, Krishnamurthy Dvijotham, Robert Stanforth, Rudy Bunel, Chongli Qin, Jonathan
+Uesato, Relja Arandjelovic, Timothy Mann, and Pushmeet Kohli. On the effectiveness of interval
+bound propagation for training veriﬁably robust models. arXiv preprint arXiv:1810.12715,
+2018.
+[35] Gagandeep Singh, Timon Gehr, Markus Püschel, and Martin Vechev. An abstract domain for
+certifying neural networks. Proceedings of the ACM on Programming Languages, 3(POPL):
+1–30, 2019.
+[36] Huan Zhang, Tsui-Wei Weng, Pin-Yu Chen, Cho-Jui Hsieh, and Luca Daniel. Efﬁcient neural
+network robustness certiﬁcation with general activation functions. In Advances in neural
+information processing systems, pages 4939–4948, 2018.
+[37] Shiqi Wang, Kexin Pei, Justin Whitehouse, Junfeng Yang, and Suman Jana. Efﬁcient formal
+safety analysis of neural networks. In Advances in Neural Information Processing Systems,
+pages 6367–6377, 2018.
+[38] Krishnamurthy Dvijotham, Robert Stanforth, Sven Gowal, Timothy A Mann, and Pushmeet
+Kohli. A dual approach to scalable veriﬁcation of deep networks. In UAI, volume 1, page 2,
+2018.
+[39] Matthew Rosencrantz, Geoffrey Gordon, and Sebastian Thrun. Locating moving entities in
+indoor environments with teams of mobile robots. In Proceedings of the second international
+joint conference on Autonomous agents and multiagent systems, pages 233–240, 2003.
+[40] Joseph B Kruskal. Multidimensional scaling by optimizing goodness of ﬁt to a nonmetric
+hypothesis. Psychometrika, 29(1):1–27, 1964.
+[41] Guillaume Obozinski, Gert Lanckriet, Charles Grant, Michael I Jordan, and William Stafford
+Noble. Consistent probabilistic outputs for protein function prediction. Genome Biology, 9(1):
+S6, 2008.
+[42] Michael J Best and Nilotpal Chakravarti. Active set algorithms for isotonic regression; a
+unifying framework. Mathematical Programming, 47(1-3):425–439, 1990.
+[43] Junyu Zhang, Mingyi Hong, and Shuzhong Zhang. On lower iteration complexity bounds for
+the saddle point problems. arXiv preprint arXiv:1912.07481, 2019.
+[44] Yuyuan Ouyang and Yangyang Xu. Lower complexity bounds of ﬁrst-order methods for
+convex-concave bilinear saddle-point problems. Mathematical Programming, pages 1–35,
+2019.
+[45] Sébastien Bubeck. Convex optimization: Algorithms and complexity. Foundations and Trends
+in Machine Learning, 8:231–357, 2015.
+[46] Diederik P Kingma and Jimmy Ba. Adam: A method for stochastic optimization. ICLR, 2015.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+A
+Examples of optimization problems with this structure
+A.1
+Linear quadratic control and extensions
+Linear quadratic control problems [1] take the form:
+minimize
+x
+1
+2
+M
+X
+t=1
+x(t)T Q(t)x(t) + u(t)T R(t)u(t)
+(10a)
+x(t + 1) = A(t)x(t) + B(t)u(t)
+(10b)
+x(0) = xinitial
+(10c)
+where A(t), B(t) ∈Rn×n are matrices, Q(t), R(t) ∈Rn×n are symmetric positive deﬁnite matrices,
+and x(t) ∈Rn represents the system state, u(t) ∈Rn the input, the initial system state is xinitial ∈
+Rn, and the positive integer M is the number of time steps. This problem can be solved by dynamic
+programming using O(Mn3).
+Another approach [30] is to reformulate by eliminating the x variables by forward propagation,
+thereby rewriting the problem as
+minimize
+u
+h(u).
+(11)
+The gradient of (11) can be computed by backpropagation which takes time proportional to the total
+number of non-zeros in A(t), B(t), Q(t), and R(t). One can therefore solve this problem using
+gradient descent and due to the lower iteration cost, potentially ﬁnd an approximate minimizer faster
+than using dynamic programming. The function h(u) is a convex quadratic, which implies gradient
+descent ﬁnds the global minimizer. It is worth noting that applying our nonconvex reformulation to
+(10) by letting s ←u and z ←x yields h(u) = ψ0(u, θ). Therefore, for linear quadratic control our
+approach and the approach of Lasdon et al. [30] are essentially equivalent.
+However, one beneﬁt of our approach is that we can tackle a wider range of problems than these
+classical methods. For example, we can support more complex dynamics where x(t + 1) is wedged
+between a convex and concave function.
+A.2
+Veriﬁcation of neural networks robustness to adversarial attacks
+To provide guarantees on the behaviour of neural networks, there has been a surge of interest in
+verifying that the output classiﬁcation of a trained model remains stable when the input is slightly
+perturbed (adversarially) [5–7]. In particular, consider an input s0 with label c∗. We wish to show
+there exists no adversarial example close to s0 such that the network outputs c̸ = c∗. Deﬁne S as
+the restriction of the input domain over which we want to perform veriﬁcation. In the context of
+robustness to adversarial attacks, this would typically correspond to S = {s | ∥s −s0∥∞≤ϵ}. The
+set of feasible activation values for a feedfoward neural network for any input s ∈S satisfy,
+s ∈S
+(12a)
+z1:j(1) = σ(W0s + b0)
+(12b)
+zj(k)+1:j(k+1) = σ(Wkzj(k−1)+1:j(k) + bk),
+∀k ∈{1, . . . , K −1},
+(12c)
+where k represents layers, j(0), . . . , j(K) partitions the vector z such that zj(k−1)+1:j(k) is the
+activation values for layer k, Wk is the weight matrix for the kth layer, and σ represents the activation
+function (e.g., ReLU). By splitting the matrices Wk into a sequence of vectors wi and the vectors bk
+into a sequence of numbers hi this can be rewritten in the form
+s ∈S
+(13a)
+zi = σ([s, z1:i−1] · wi + hi)
+∀i ∈{1, . . . , n}.
+(13b)
+To make the deﬁnitions precise, wi = [0, [W(k)]i−j(k−1)] where k is the unique solution to
+j(k −1) + 1 ≤i ≤j(k), and [W(k)]i−j(k−1) denotes the i −j(k −1)th row of W(k); hi =
+[bk]i−j(k−1). Note that (13) is more general than (12) as it could capture more than just feedforward
+networks.
+We now describe a procedure to verify the network. Let C be the set of possible output classes from
+the network and vc a weight vector for each class c ∈C. Typically neural networks classify an
+example according to the rule
+argmax
+c∈C
+vc · z.
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+Usually, vc is a sparse vector with zeros in all entries except those corresponding to the last layer of
+the network.
+Therefore to verify that the network will output class c∗for all inputs in S it sufﬁces to solve
+minimize
+z
+(vc∗−vc) · z
+subject to
+(13),
+for each c ∈C \ {c∗}. If the minimum value of each of these subproblems is positive then the
+network is robust to adversarial perturbations.
+Unfortunately, this problem is intractable as the feasible region given by (13) is nonconvex, and
+moreover the problem is in general NP-hard [31]. However, this does not preclude the possibility of
+verifying the neural network by forming a convex relaxation of (13). To form this convex relaxation
+of (13), we need lower and upper bounds on the possible values for each value of [s, z1:i−1] · wi.
+These bounds can be obtained either by optimization over the partially constructed problem or by
+simple bound propagation [25]. Let us denote these bounds by li and ui. In the case where σ is a
+ReLU we deﬁne the convex relaxation in the form of (1) with
+f(s, z) = (vc −vc′) · z
+and for all i ∈{1, . . . , n},
+µi(s, z1:i−1) = σ([s, z1:i−1] · wi + hi) = max{[s, z1:i−1] · wi + hi, 0}
+ηi(s, z1:i−1) =
+
+
+
+ui
+ui−li ([s, z1:i−1] · wi + hi −li)
+0 ∈[li, ui]
+[s, z1:i−1] · wi + hi
+li ≥0
+0
+ui ≤0
+where µi and ηi are depicted in Figure 6. Since ReLU is a convex function, this feasible region is
+convex. Deﬁnition of the constraints corresponding to the convex hull relaxation of different type of
+non-linearities have been previously published in the literature [8, 32].
+Due to the way that the lower and upper bounds are constructed, this convex relaxation satisﬁes
+Assumption 3. In particular, if we form the bounds by optimizing over the partially constructed
+problem, i.e.,
+lj = hj + minimize
+(s,z)∈S×Rn [s, z1:j−1] · wj
+s.t.
+µi(s, z1:i−1) ≤zi ≤ηi(s, z1:i−1)
+∀i ∈{1, . . . , j −1}
+uj = hj + maximize
+(s,z)∈S×Rn [s, z1:j−1] · wj
+s.t.
+µi(s, z1:i−1) ≤zi ≤ηi(s, z1:i−1)
+∀i ∈{1, . . . , j −1}
+then we can see that given we have a feasible solution [s, z1:j−1] to µi(s, z1:i−1) ≤zi ≤
+ηi(s, z1:i−1) ∀i ∈{1, . . . , j −1} then [s, z1:j−1]·wj +hj ∈[li, ui] which implies that for 0̸ ∈[li, ui]
+that ηj(s, z1:j−1) −µj(s, z1:j−1) ≥0 by deﬁnition and if 0 ∈[li, ui] then
+ηj(s, z1:j−1) −µj(s, z1:j−1) =
+ui
+ui −li
+([s, z1:i−1] · wi −li) −max{[s, z1:i−1] · wi, 0}
+≥min
+
+ui
+ui −li
+(ui −li),
+ui
+ui −li
+(li −li)
+
+= 0
+as required to establish Assumption 3 (intuition for this can be given by contrasting Figure 2 with
+Figure 6). By a similar argument, simple bound propagation [25] to compute li and ui will also
+guarantee Assumption 3 holds. In general, if a relaxation is constructed in an inductive fashion
+Assumption 3 tends to naturally hold.
+There exists tighter linear programming bounds for neural network veriﬁcation that require an
+(implicit) exponential number of inequalities [29]. Ignoring smoothness issues, these also can be cast
+into our framework. Using our approach to solve these linear programs is an interesting avenue for
+future work. These types of relaxations also have applications in reinforcement learning [33].
+Related work on Deep Network veriﬁcation
+The convex relaxation was proposed by Ehlers
+[Ehlers, ATVA 2017] but the high computational cost of solving it with off-the-shelf LP solvers
+was prohibitive for large instances. A large number of papers such as IBP [34], DeepPoly [35],
+Crown [36], Neurify [37], LP-relaxed-dual [7] focused on looser relaxations to allow for fast, closed
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+Figure 6: Comparison of original feasible region with convex relaxation when σ is ReLU.
+form solutions of the bound computation problem scaling to larger networks. In parallel, work was
+done to reformulate the optimization problem to allow the use of better algorithms: DeepVerify [38]
+introduced an unconstrained dual reformulation of the non-convex problem and showed equivalence
+with the convex relaxation. Proximal [32] performed lagrangian decomposition and used proximal
+methods to solve the problem faster. The application of our method to network certiﬁcation follows
+this research direction of speeding up the computation of network bounds without compromising on
+tightness.
+A.3
+Finite horizon Markov decision processes with cost function controlled by an adversary
+Consider a ﬁnite horizon Markov Decision Process with uncertain rewards. In particular, at each time
+stage t ∈{1, . . . , T} we take an action a ∈A and move from state k ∈K to a state k′ ∈K with
+probability Pa,k,k′,t and earn reward Ra,k,t. Further suppose the rewards are uncertain but we know
+R ∈R where R is a convex set. We wish to know what the optimal policy is given we start in state 1.
+This can be written as the following optimization problem
+min
+R∈R,v
+v1,1
+(14a)
+max
+a∈A
+X
+k′∈K
+Pa,k,k′,tvk′,t+1 + Ra,k,t ≤vk,t
+(14b)
+where vk,T = 0. McMahan et al. [2] develops a specialized algorithm for this problem. This
+algorithm is used for robots playing laser tag [39].
+We can also cast this problem in our framework. Suppose we have an upper bound on the rewards
+Rmax
+a,k,t (Rmax
+a,k,t ≥Ra,k,t for all R ∈R) then applying standard dynamic programming we can
+compute vmax
+k,t
+allowing us to rewrite (14) in the form,
+min
+R∈R,v
+v1,1
+max
+a∈A
+X
+k′∈K
+Pa,k,k′,tvk′,t+1 + Ra,k,t ≤vk,t ≤vmax
+k,t .
+For this problem one can show Assumption
+2 and 3 are satisﬁed.
+The only issue is that
+maxa∈A
+P
+k′∈S Pa,k,k′,tvk′,t+1 + Ra,k,t is a nonsmooth function. Although, as we mention in
+Remark 1, this problem is likely surmountable.
+A.4
+Generalized Isotonic regression
+Classic isotonic regression considers the following problem
+min
+z
+n
+X
+i=1
+(zi −yi)2
+s.t.
+zj ≤zi
+∀j ≺i.
+(15)
+This problem has applications in genetics [3, 4], psychology [40], and biology [41]. When ≺is a
+total ordering then there exists efﬁcient algorithms that use only linear time [42]. However, for the
+general case developing efﬁcient algorithms is an area of active research [4].
+Our approach offers a new way of solving these problems. In particular, if we add the mild assumption
+that zi is bounded in [l, u] then (15) reduces to
+min
+z
+n
+X
+i=1
+(zi −yi)2
+s.t.
+max{zj, l} ≤zi ≤u
+∀j ≺i.
+(16)
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+Note that if ≺is a partial ordering then there exists a total ordering that is consistent with this partial
+ordering. We can represent such a total ordering by a permutation π : {1, . . . , n} →{1, . . . , n}
+where i ⪯j ⇒π(i) ≤π(j). Therefore, without loss of generality assume that that i ⪯j ⇒i ≤j.
+This allows us to write the problem in the form of (1), as
+min
+z
+n
+X
+i=1
+(zi −yi)2
+s.t.
+µi(z1:i−1) ≤zi ≤ηi(z1:i−1),
+∀i ∈{1, . . . , n},
+where µi(z1:i−1) = max
+
+l, maximum
+j:j≺i
+zj
+
+and ηi(z1:i−1) = u. Given µi(z1:i−1) ≤ηi(z1:i−1) for
+all i < j then zi ≤u which implies that ηj(z1:j−1) ≤u, i.e., Assumption 3 holds.
+B
+Sketch of lower bounds
+Here we brieﬂy sketch how to use to show that solving (2) requires at least n −1 iterations of saddle
+point methods. We only provide a sketch since very similar results are already known [43, 44]. Before
+reading this section we recommend reading a standard reference on lower bounds (e.g., [45, Section
+3.5], [13, Section 2.1.2]) and a standard reference on saddle point methods (e.g., [45, Section 5.2]).
+We can reformulate (2) as a saddle point problem as follows
+minimize
+x∈X
+maximize
+y∈Y
+−eT
+nx + yT Ax
+where en is a vector with a one in the nth entry and all other values zero, X := {x ∈Rn : x ≥
+−1, x1 ∈[0, 1]}, Y := {y ∈Rn−1 : y ≥0} and
+A =
+
+
+
+1
+−1
+1
+−1
+. . .
+1
+−1
+
+
+.
+After appropriate reindexing the iterates {(xt, yt)}∞
+t=0, saddle point algorithms such as primal-dual
+hybrid gradient [10] and mirror-prox [9] satisfy
+ˆxt+1 ∈xt + span(AT y0, . . . , AT yt)
+xt+1 = ΠX(ˆxt+1)
+ˆyt+1 ∈yt + span(Ax0, . . . , Axt)
+yt+1 = ΠY (ˆyt+1)
+where ΠX and ΠY projects onto the set X and Y respectively.
+Deﬁne Zt
+X = {x ∈Rn : xi = 0, ∀i ∈{1, . . . , n −t}} and Zt
+Y = {y ∈Rn−1 : yi = 0, ∀i ∈
+{1, . . . , n −t −1}}. Now, if t ∈{0, . . . n −2}, x0, . . . , xt ∈Zt
+X and y0, . . . , yt ∈Zt
+Y then
+• ˆxt+1 ∈x0 + span(AT y0, . . . , AT yt) ⊆xt + Zt+1
+X
+= Zt+1
+X
+⇒xt+1 ∈Zt+1
+X .
+• ˆyt+1 ∈y0 + span(Ax0, . . . , Axt) ⊆yt + Zt+1
+Y
+= Zt+1
+Y
+⇒yt+1 ∈Zt+1
+Y
+where given a set S and a vector s′ we deﬁne the addition of them by S + s′ := {s + s′ : s ∈S}.
+Therefore if x0 = 0 ∈Z0
+X and y0 = 0 ∈Z0
+X then by induction xt
+1 = 0 for t < n.
+C
+Proof results from Section 2.4
+We will use the following fact throughout the proofs.
+Fact 1. Let (s, θ) ∈S × [0, 1]n and z = FORWARD(s, θ). If Assumption 3 holds then µi ≤ηi.
+As discussed in Section 2.3, this follows immediately from Theorem 1.
+C.1
+Proof of Lemma 1
+Lemma 3 is a standard result on the relationship between progress made by a gradient step and the
+gradient of a function.
+Lemma 3. Suppose s ∈S. If Assumption 2 holds then supˆs∈S ∇sψ0 · (s −ˆs) ≤Ds
+√2LδL.
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+Proof. Note that for any ˆs ∈S,
+δL(s, θ) ≥−minimize
+α∈R
+α∇sψ0 · (ˆs −s) + L
+2 ∥ˆs −s∥2
+2α2 = (∇sψ0 · (s −ˆs))2
+2L∥ˆs −s∥2
+2
+where the equality uses that α = ∇sψ0·(s−ˆs)
+L∥ˆs−s∥2
+2
+minimizes the quadratic. Rearranging yields,
+∇sψ0 · (s −ˆs) ≤∥ˆs −s∥2
+p
+2LδL(s, θ).
+Lemma 4. Suppose Assumption 2 holds, then
+sup
+(ˆs,ˆz)∈S×Z
+∇s,zL · (s −ˆs, z −ˆz) ≤Ds
+p
+2LδL + Ds∥∇sL −∇sψ∥2 + Dz∥∇zL∥2.
+Proof. Moreover,
+sup
+(ˆs,ˆz)∈S×Z
+∇s,zL · (s −ˆs, z −ˆz)
+= sup
+ˆs∈S
+∇sL · (s −ˆs) + sup
+ˆz∈Z
+∇zL · (z −ˆz)
+≤sup
+ˆs∈S
+∇ψs · (s −ˆs) + sup
+ˆs∈S
+(∇sL −∇sψ) · (s −ˆs) + sup
+z∈Z
+∇zL · (z −ˆz)
+≤Ds
+p
+2LδL + Ds∥∇sL −∇sψ∥2 + Dz∥∇zL∥2
+where the ﬁnal inequality uses supˆs∈S ∇ψs·(s−ˆs) ≤Ds
+√2LδL (Lemma 3) and Assumption 2.
+Display (8) establishes that ∆(s, θ) is a valid duality gap. Moreover, Lemma 4 shows that to provide
+an upper bound on ∆(s, θ) it will sufﬁce to upper bound
+n
+X
+i=1
+(yizi −y+
+i µi + y−
+i ηi) + Ds
+p
+2LδL + Ds∥∇sL −∇sψ∥2 + Dz∥∇zL∥2.
+Lemma 5 is our ﬁrst step towards bounding these quantities. Before proceeding with Lemma 5 we
+prove a fact we will ﬁnd useful.
+Fact 2. Let γ, t, α, β ∈R then
+(γ+β −γ−α) −γ(tα + (1 −t)β) = (β −α)(γ+t + γ−(1 −t)).
+Proof. Observe that
+γ+(β −(tα + (1 −t)β)) = γ+t(β −α)
+γ−(−α + (tα + (1 −t)β)) = γ−(1 −t)(β −α),
+adding the two expressions together gives the result.
+Lemma 5. Suppose Assumption 4 holds. Let yi = ∂ψi
+∂zi and ri = θiy+
+i + (1 −θi)y−
+i , then
+∥∇sL −∇sψ0∥2 ≤∥∇sµ −∇sη∥2∥r∥2
+(17a)
+∥∇zL∥2 ≤∥∇zµ −∇zη∥2∥r∥2
+(17b)
+n
+X
+i=1
+(yizi −y+
+i µi + y−
+i ηi) ≤∥η −µ∥2∥r∥2.
+(17c)
+Proof. Consider the expansion of (6a) and (6b) using ψn = f:
+∇sψi = ∇sf +
+n
+X
+j=i+1
+∂ψj
+∂zj
+(θj∇sηj + (1 −θj)∇sµj)
+∂ψi
+∂zk
+= ∂f
+∂zk
++
+n
+X
+j=i+1
+∂ψj
+∂zj
+
+θj
+∂ηj
+∂zk
++ (1 −θj)∂µj
+∂zk
+
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+for each i ∈{1, . . . , n} and k ∈{1, . . . , i}. Setting k = i gives
+∇sψ0 = ∇sf +
+n
+X
+j=1
+∂ψj
+∂zj
+(θj∇sηj + (1 −θj)∇sµj)
+(18a)
+∂ψi
+∂zi
+= ∂f
+∂zi
++
+n
+X
+j=i+1
+∂ψj
+∂zj
+
+θj
+∂ηj
+∂zi
++ (1 −θj)∂µj
+∂zi
+
+.
+(18b)
+Contrast (18) with
+∇sL = ∇sf +
+n
+X
+j=1
+ y+
+j ∇sµj −y−
+j ∇sηj
+
+(19a)
+∂L
+∂zi
+= ∂f
+∂zi
+−yi +
+n
+X
+j=i+1
+
+y+
+j
+∂µj
+∂zi
+−y−
+j
+∂ηj
+∂zi
+
+.
+(19b)
+One can see (18) and (19) share a very similar structure which we will exploit. In particular,
+∇sL −∇sψ0 =
+n
+X
+i=1
+ y+
+j ∇sµj −y−
+j ∇sηj −yj (θj∇sηj + (1 −θj)∇sµj)
+
+=
+n
+X
+j=1
+(∇sµj −∇sηj)
+ θjy+
+j + (1 −θj)y−
+j
+
+.
+where the ﬁrst equality subtracts (18a) from (19a), and the second equality uses Fact 2. We conclude
+(17a) holds. Similarly,
+∂L
+∂zi
+=
+n
+X
+j=i+1
+
+y+
+j
+∂µj
+∂zi
+−y−
+j
+∂ηj
+∂zi
+−yj
+
+θj
+∂ηj
+∂zi
++ (1 −θj)∂µj
+∂zi
+
+=
+n
+X
+j=i+1
+∂µj
+∂zi
+−∂ηj
+∂zi
+  θjy+
+j + (1 −θj)y−
+j
+
+.
+where the ﬁrst equality substitutes yi = ∂ψi
+∂zi into (19b) and then subtracts (18b) from (19b), and the
+second equality uses Fact 2. We conclude (17b) holds. Finally, zi −µi = (1 −θi)µi + θiηi −µi =
+θi(ηi −µi) and ηi −zi = (1 −θi)(ηi −µi) which implies
+n
+X
+i=1
+y+
+i (zi −µi) + y−
+i (ηi −zi) =
+n
+X
+i=1
+(ηi −µi)(y+
+i θi + y−
+i (1 −θi)) =
+n
+X
+i=1
+ri(ηi −µi),
+establishing (17c).
+Lemma 6. Suppose Assumption 2 holds. Let yi = ∂ψi
+∂zi and ri = θiy+
+i + (1 −θi)y−
+i , then ∆(s, θ) ≤
+Ds
+√2LδL + (∥η −µ∥2 + Ds∥∇sµ −∇sη∥2 + Dz∥∇zµ −∇zη∥2) ∥r∥2.
+Proof. Note that by (8), Lemma 4 and 5,
+∆(s, θ) ≤
+n
+X
+i=1
+(yizi −y+
+i µi + y−
+i ηi) + Ds
+p
+2LδL + Ds∥∇sL −∇sψ∥2 + Dz∥∇zL∥2
+≤
+
+∥η −µ∥2∥r∥2 + Ds
+p
+2LδL + ∥∇sµ −∇sη∥2∥r∥2
+
++ Dz∥∇zµ −∇zη∥2∥r∥2
+
+.
+We will ﬁnd Lemma 6 useful later in Section D.
+Next, deﬁne
+ti,L := −minimize
+θi+di∈[0,1]
+∂ψ0
+∂θi
+di + L
+2 d2
+i
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+which represent the guaranteed reduction from a gradient step, contributed by θi, assuming the
+function ψ0 is L-smooth.
+While Lemma 6 represents useful progress in bounding ∆(s, θ). We would like our ﬁnal bound on
+∆(s, θ) to depend only on δL and problem constants. Lemma 7 allows us to do that.
+Lemma 7. Suppose ηi −µi > 0. Let yi = ∂ψi
+∂zi and ri = θiy+
+i + (1 −θi)y−
+i , then
+ri ≤max
+p
+2Lti,L, 2ti,L
+	
+ηi −µi
+.
+(20)
+Proof. Suppose ∂ψ0
+∂θi ≥0 and θi ≤1
+L
+∂ψ0
+∂θi then
+ti,L ≥θi
+∂ψ0
+∂θi
+−Lθi
+2
+
+≥θi
+2
+∂ψ0
+∂θi
+.
+If ∂ψ0
+∂θi ≥0 and θi ≥1
+L
+∂ψ0
+∂θi then ti,L ≥
+1
+2L
+
+∂ψ0
+∂θi
+2
+. Therefore, if ∂ψ0
+∂θi ≥0 then
+ti,L ≥1
+2 min
+(
+1
+L
+∂ψ0
+∂θi
+2
+, θi
+∂ψ0
+∂θi
+)
+(21)
+which implies that
+(ηi −µi)∂ψi
+∂zi
+θi = ∂ψ0
+∂θi
+θi ≤max
+n
+θi
+p
+2Lti,L, 2ti,L
+o
+(22)
+where the equality uses (6c) and the inequality rearranges (21). By the same argument, if ∂ψ0
+∂θi ≤0
+then
+−(ηi −µi)∂ψi
+∂zi
+(1 −θi) ≤max
+n
+(1 −θi)
+p
+2Lti,L, 2ti,L
+o
+.
+(23)
+By (22) and (23) we deduce (20).
+Proof of Lemma 1. Observe that
+γ2∥r∥2
+2 ≤
+n
+X
+i=1
+max
+
+2Lti,L, 4t2
+i,L
+	
+≤
+n
+X
+i=1
+2Lti,L + 4t2
+i,L ≤2LδL + 4δ2
+L ≤4LδL
+(24)
+where the ﬁrst inequality uses (20), the second inequality uses that Pn
+i=1 ti,L ≤δL and last inequality
+uses the assumption that δL ≤L/2. Combining equation (24), Lemma 6 and Assumption 4 gives the
+result.
+C.2
+Proof of Theorem 2
+Rather than directly prove the Theorem 2, we ﬁrst prove Lemma 8 which is a generic statement on
+the convergence of algorithms to minimizers. We will ﬁnd Lemma 8 useful later in Section D.
+Lemma 8. Let ζ1, ζ2, ζ3 ∈(0, ∞). Consider a sequence (sk, θk)∞
+k=0 satisfying
+ f(sk, θk) −f∗
+ζ1+1 ≤ζ2(f(sk, θk) −f(sk+1, θk+1))
+(25)
+for all
+f(s1,θ1)−f∗
+f(sk,θk)−f(sk+1,θk+1) ≤ζ3. Then for K > ζ3
+f(sk, θk) −f∗≤
+
+ζ2
+K −ζ3
+1/ζ1
+.
+Proof. Deﬁne, f(sk, θk) −f∗= vk. First consider the case that f(sk,θk)−f(sk+1,θk+1)
+f(s1,θ1)−f∗
+≤ζ3, then by
+(25) and vk −vk+1 = f(sk, θk) −f(sk+1, θk+1) we deduce
+(vk)ζ1+1
+ζ2
+≤vk −vk+1 ⇒vk+1 ≤vk
+ 
+1 −
+ vkζ1
+ζ2
+!
+.
+19
+
+================================================================================
+PAGE 20
+================================================================================
+
+Dividing both sides by vk+1(vk)ζ1 and using that vk+1 ≤vk yields
+1
+(vk)ζ1 ≤
+vk
+vk+1
+
+1
+(vk)ζ1−1 −1
+ζ2
+
+≤
+1
+(vk+1)ζ1 −1
+ζ2
+.
+(26)
+Furthermore, if f(sk,θk)−f(sk+1,θk+1)
+f(s1,θ1)−f∗
+≥ζ3 then
+vk+1 ≤vk −f(s1, θ1) −f∗
+ζ3
+(27)
+and this can happen at most ζ3 times. Therefore if K > ζ3 then
+1
+(vK)ζ1 ≥
+1
+(vK)ζ1 −
+1
+(v1)ζ1 =
+K−1
+X
+k=1
+1
+(vk+1)ζ1 −
+1
+(vk)ζ1 ≥K −ζ3
+ζ2
+where the ﬁrst inequality uses that v1 ≥0, and second inequality uses (26). Rearranging gives the
+result.
+Proof of Theorem 2. Deﬁne
+ζ1 = 1
+ζ2 = L
+
+Ds
+√
+2 + 2 c
+γ
+2
+ζ3 = 2∆(s1, θ1)
+L
+.
+Lemma 1 shows that if δL(sk, θk) ≤∆(s1, θ1)/ζ3 then ∆(sk, θk)2 ≤ζ2δL(sk, θk). Furthermore,
+δL(sk, θk) ≤ψ0(sk, θk) −ψ0(sk+1, θk+1) = f(sk, zk) −f(sk+1, zk+1) by line 10 of Algorithm 1
+and the deﬁnition of ψ0 respectively. Combining these two inequalities yields (f(sk, zk) −f∗)2 ≤
+ζ2(f(sk, zk) −f(sk+1, zk+1)). Applying Lemma 8 to the latter inequality yields the result.
+D
+Escaping the basin of a local minimizer
+For this section, we consider an alternative set to Kγ:
+C(s, θ, q) :=
+(
+i : θi
+∂ψi
+∂zi
++
++ (1 −θi)
+∂ψi
+∂zi
+−
+> 2q(ηi −µi)
+)
+this set identiﬁes the indices where the degeneracy could cause a convergence issue. We then modify
+SIMPLE-PSI-MINIMIZATION (yielding SAFE-PSI-MINIMIZATION) to detect when the set C(s, θ, q)
+is empty and take appropriate action, i.e., call FIX-DEGENERACY. FIX-DEGENERACY extends
+ESCAPE-EXACT-LOCAL-MIN to allow us to escape from the basin of a local minimizer. To see this,
+note that if (s, θ) is ﬁxed then setting q sufﬁciently large will cause FIX-DEGENERACY(s, θ, q) to
+reduce to ESCAPE-EXACT-LOCAL-MIN(s, θ). However, the value of q needed to achieve this could
+be arbitrarily large.
+20
+
+================================================================================
+PAGE 21
+================================================================================
+
+Algorithm 2 Local search algorithm that will ﬁnd the global minimizer of ψ0.
+1: function SAFE-PSI-MINIMIZATION(s1, θ1, L, q1, ϵ)
+2:
+for k = 1, . . . , ∞do
+3:
+Take corrective action if degeneracy is an issue:
+4:
+if C(sk, θk, qk)̸ = ∅then
+5:
+(sk, ˆθk, status) ←FIX-DEGENERACY(sk, θk, qk)
+6:
+if status = FAILURE then
+7:
+qk+1 ←10qk
+8:
+end if
+9:
+else
+10:
+ˆθk ←θk
+11:
+end if
+12:
+Termination checks:
+13:
+if ∆(sk, ˆθk) ≤ϵ then
+14:
+return (sk, θk)
+15:
+end if
+16:
+Reduce the function at least as much as PGD would:
+17:
+(sk+1, θk+1) ∈{(s, θ) : ψ0(s, θ) ≤ψ0(sk, ˆθk) −δL(sk, ˆθk)}
+18:
+end for
+19: end function
+Algorithm 3 Algorithm for ﬁxing convergence issues in degenerate case
+1: function FIX-DEGENERACY(s, θ, q)
+2:
+z = FORWARD(s, θ)
+3:
+ˆθ ←copy(θ)
+4:
+The minimum reduction in ψ0 if q ≥Q:
+5:
+v ←0
+6:
+7:
+for i = n, . . . , 1 do
+8:
+Approximately compute ∂ψi(s,z1:i,ˆθi+1:n)
+∂zi
+:
+9:
+gi ←∂f
+∂zi + Pn
+j=i+1 gj
+
+ˆθj
+∂ηj
+∂zi + (1 −ˆθj) ∂µj
+∂zi
+
+10:
+Estimate the distance that z has moved:
+11:
+ωi ←Pn
+j=i+1
+θj −ˆθj
+(ηj −µj)
+12:
+pi ←g+
+i θi + g−
+i (1 −θi)
+13:
+if pi > 2q(ωi + ηi −µi) then
+14:
+Fix degeneracy in index i:
+15:
+ˆθi ←
+0
+gi > 0
+1
+gi < 0
+16:
+v ←v + 1
+2pi(ηi −µi)
+17:
+end if
+18:
+end for
+19:
+20:
+ω0 ←Pn
+j=1
+θj −ˆθj
+(ηj −µj)
+21:
+if ψ0(s, ˆθ) > ψ0(s, θ) −v then
+22:
+return (s, θ, FAILURE)
+23:
+else if
+gi −∂ψi(s,ˆz1:i,ˆθi+1:n)
+∂ˆzi
+ ≤qω0, ∀i then
+24:
+return (s, ˆθ, SUCCESS)
+25:
+else
+26:
+return (s, ˆθ, FAILURE)
+27:
+end if
+28: end function
+21
+
+================================================================================
+PAGE 22
+================================================================================
+
+Remark 5. With careful implementation the cost of running FIX-DEGENERACY is the same as one
+backpropagation.
+Remark 6. If C(s, θ, q) = ∅then (s, ˆθ, status) ←FIX-DEGENERACY(s, θ, q) satisﬁes ˆθ = θ and
+status = SUCCESS. In other words, removing Line 4 and Line 9-11 of SAFE-PSI-MINIMIZATION
+does not change the behaviour of the Algorithm (although it may create unnecessary computation).
+This section introduces two new assumptions (Assumption 5 and 6). We defer justifying these
+assumptions to Section E where we show that Assumptions 1, 2, and 3 imply that these introduced
+assumptions hold.
+Assumption 5. Let z ←FORWARD(s, θ),
+gi = ∂f
+∂zi
++
+n
+X
+j=i+1
+gj
+
+ˆθj
+∂ηj
+∂zi
++ (1 −ˆθj)∂µj
+∂zi
+
+,
+and ˆz ←FORWARD(s, ˆθ). Then there exists a constant Q > 0 such that
+gi −∂ψi(s, ˆz1:i, ˆθi+1:n)
+∂ˆzi
+ ≤Q
+n
+X
+i=1
+θi −ˆθi
+|ηi −µi|.
+Lemma 9. Suppose Assumption 3 and 5 holds.
+If q
+≥
+Q then (s, ˆθ, status)
+←
+FIX-DEGENERACY(s, θ, q) has status = SUCCESS.
+Proof. By Lines 21 to 27 of FIX-DEGENERACY we can see for status = SUCCESS we need both
+gi −∂ψi(s, ˆz1:i, ˆθi+1:n)
+∂ˆzi
+ ≤qω0, ∀i
+(28)
+and
+ψ0(s, ˆθ) ≤ψ0(s, θ) −v.
+(29)
+We establish each of these in turn. First observe that (28)holds immediately by Assumption 5 and
+deﬁnition of ω0 in line 20 of FIX-DEGENERACY.
+Next we show (29) by bounding each of the right hand side terms in the equality
+ψ0(s, ˆθ) −ψ0(s, θ) =
+n
+X
+i=1
+ψ0(s, θ1:i−1, ˆθi:n) −ψ0(s, θ1:i, ˆθi+1:n).
+(30)
+22
+
+================================================================================
+PAGE 23
+================================================================================
+
+Recall the deﬁnition of pi, ωi, and ˆθi from FIX-DEGENERACY. If pi > 2q(ωi + ηi −µi) then
+ψ0(s, θ1:i−1, ˆθi:n) −ψ0(s, θ1:i, ˆθi+1:n)
+=
+Z ˆθi
+θi
+∂ψ0(s, θ1:i−1, γ, ˆθi+1:n)
+∂γ
+∂γ
+=
+Z ˆθi
+θi
+∂ψi(s, z1:i−1, t, ˆθi+1:n)
+∂t
+(ηi −µi)∂t
+by (6c)
+=
+Z ˆθi
+θi
+gi(ηi −µi)∂t +
+Z ˆθi
+θi
+ 
+∂ψi(s, z1:i−1, t, ˆθi+1:n)
+∂t
+−gi
+!
+(ηi −µi)∂t
+≤gi(ηi −µi)
+Z ˆθi
+θi
+∂t + Q
+
+
+n
+X
+j=i+1
+θj −ˆθj
+(ηj −µj)
+
+(ηi −µi)
+
+Z ˆθi
+θi
+∂t
+
+by Assumption 5
+= gi(ηi −µi)
+Z ˆθi
+θi
+∂t + Qωi(ηi −µi)
+
+Z ˆθi
+θi
+∂t
+
+by deﬁnition of ωi
+= gi(ηi −µi)(ˆθi −θi) + Qωi(ηi −µi)
+ˆθi −θi
+
+≤gi(ηi −µi)(ˆθi −θi) + qωi(ηi −µi)
+ˆθi −θi
+
+by Q ≤q
+≤gi(ηi −µi)(ˆθi −θi) + qωi(ηi −µi)
+as θi, ˆθi ∈[0, 1]
+= (ηi −µi)(qωi −pi)
+by deﬁnition of pi and ˆθi
+≤−pi(ηi −µi)
+2
+,
+(31)
+where the last inequality uses pi > 2qωi.
+If pi ≤2q(ωi + ηi −µi) then
+ψ0(s, θ1:i−1, ˆθi:n) −ψ0(s, θ1:i, ˆθi+1:n) = 0
+(32)
+Therefore, by (30), (31), (32), and deﬁnition of v we establish (29).
+Assumption 6. Denote z = FORWARD(s, θ) and ˆz = FORWARD(s, ˆθ). There exists a constant
+P > 0 such that
+|ηi −µi −(ˆηi −ˆµi)| ≤P
+n
+X
+i=1
+θi −ˆθi
+|ηi −µi|,
+∀s ∈S, ∀θ, ˆθ ∈[0, 1]n, ∀i ∈{1, . . . , n} with ˆηi := ηi(s, ˆz1:i−1) and ˆµi := µ(s, ˆz1:i−1).
+Lemma 10. Suppose that Assumption 3 and 6 hold. Let (s, ˆθ, status) ←FIX-DEGENERACY(s, θ, q),
+and ˆz = FORWARD(s, ˆθ). If status = SUCCESS then
+ˆθi
+ 
+∂ψi(s, ˆz1:i, ˆθi+1:n)
+∂ˆzi
+!+
++ (1 −ˆθi)
+ 
+∂ψi(s, ˆz1:i, ˆθi+1:n)
+∂ˆzi
+!−
+≤q((3 + P)ω0 + ˆηi −ˆµi)
+(33)
+and ω0 ≤
+p
+2v/q.
+Proof. Denote ˆψi := ψi(s, ˆz1:i, ˆθi+1:n). From Line 23 of SAFE-PSI-MINIMIZATION
+gi −∂ˆψi
+∂ˆzi
+ ≤qω0.
+(34)
+Therefore,
+ˆθi
+ 
+∂ˆψi
+∂ˆzi
+!+
++ (1 −ˆθi)
+ 
+∂ˆψi
+∂ˆzi
+!−
+≤g+
+i ˆθi + g−
+i (1 −ˆθi) + qω0
+(35)
+23
+
+================================================================================
+PAGE 24
+================================================================================
+
+where the inequality uses (34) and ˆθi ∈[0, 1]. From Line 12-15 if pi > 2q(ωi + ηi −µi) then
+g+
+i ˆθi + g−
+i (1 −ˆθi) = 0 ⇒ˆθi
+ 
+∂ˆψi
+∂ˆzi
+!+
++ (1 −ˆθi)
+ 
+∂ˆψi
+∂ˆzi
+!−
+≤qω0
+where the implication uses (35). On the other hand, if
+g+
+i θi + g−
+i (1 −θi) = pi ≤2q(ωi + ηi −µi)
+then by ˆθi = θi and (35),
+ˆθi
+ 
+∂ˆψi
+∂ˆzi
+!+
++ (1 −ˆθi)
+ 
+∂ˆψi
+∂ˆzi
+!−
+≤pi + qω0 = q(3ω0 + ηi −µi).
+(36)
+Furthermore, by Assumption 6
+|ηi −µi −(ˆηi −ˆµi)| ≤Pω0
+which combined with (36) yields (33).
+It remains to show that ω0 ≤
+p
+2v/q. Note that
+ηi −µi ≥
+θi −ˆθi
+(ηi −µi) = ωi−1 −ωi
+(37)
+where the inequality uses θi, ˆθi ∈[0, 1]. Deﬁne I := {i ∈{1, . . . , n} : θi̸ = ˆθi}. Finally,
+v = 1
+2
+X
+i∈I
+(ηi −µi)pi
+by deﬁnition of v
+≥1
+2
+X
+i∈I
+(ωi−1 −ωi)pi
+by (37)
+> q
+X
+i∈I
+(ωi−1 −ωi)ωi−1
+by pi > 2q(ωi + ηi −µi) > 2ωi for i ∈I
+= q
+n
+X
+i=1
+(ωi−1 −ωi)ωi−1
+by ωi−1 −ωi for i̸ ∈I
+= q
+n
+X
+i=1
+n
+X
+j=i
+(ωi−1 −ωi)(ωj−1 −ωj)
+≥q(ω0 −ωn)2
+2
+by Fact 3
+= qω2
+0
+2
+since ωn = 0.
+Rearranging this inequality gives the result.
+Fact 3. Let δ1, . . . , δn ∈R then
+ n
+X
+i=1
+δi
+!2
+≤2
+n
+X
+i=1
+n
+X
+j=i
+δiδj.
+Proof. It follows by
+ n
+X
+i=1
+δi
+!2
+=
+n
+X
+i=1
+n
+X
+j=1
+δiδj =
+n
+X
+i=1
+δ2
+i +
+n
+X
+i=1
+n
+X
+j=i+1
+δiδj +
+n
+X
+i=1
+i−1
+X
+j=1
+δiδj
+=
+n
+X
+i=1
+δ2
+i + 2
+n
+X
+i=1
+n
+X
+j=i+1
+δiδj
+= −
+n
+X
+i=1
+δ2
+i + 2
+n
+X
+i=1
+n
+X
+j=i
+δiδj.
+24
+
+================================================================================
+PAGE 25
+================================================================================
+
+Lemma 11. Suppose that Assumption 3 and 6 hold. Let (s, ˆθ, status) ←FIX-DEGENERACY(s, θ, q),
+and ˆz = FORWARD(s, ˆθ). If status = SUCCESS then for all i ∈{1, . . . , n},
+ˆri ≤√q
+
+(3 + P)√v + max
+
+4q
+2Lˆti,L,
+q
+2ˆti,L
+
+.
+with ˆyi := ∂ψi(s,ˆz1:i,ˆθi+1:n)
+∂ˆzi
+, ˆri := ˆθiˆy+
+i + (1 −ˆθi)ˆy−
+i , and ˆti,L := −minimize
+ˆθi+di∈[0,1]
+∂ψi(s,ˆz1:i,ˆθi+1:n)
+∂ˆθi
+di +
+L
+2 d2
+i .
+Proof. Deﬁne
+γi :=
+(
+1
+ˆηi−ˆµi
+ˆηi −ˆµi̸ = 0
+∞
+otherwise.
+a := max
+q
+2Lˆti,L, 2ˆti,L
+
+b := q(3 + P)ω0
+c := q.
+By Lemma 7, ˆri ≤aγi and by Lemma 10, ˆri ≤b + c/γi. Therefore,
+ˆri ≤min{aγi, b + c/γi}.
+Maximizing the upper bound with for γi ∈[0, ∞] gives
+aγi = b + c/γi ⇒aγ2
+i −bγi −c = 0 ⇒γi = b +
+√
+b2 + 4ac
+2a
+where the second implication uses the quadratic formula and γi ≥0. Plugging this back in gives
+ˆri ≤b +
+√
+b2 + 4ac
+2
+⇒ˆri ≤b + √ac.
+Therefore, using ω0 ≤
+p
+2v/q from Lemma 10 and the deﬁnition of a, b, c we get
+ˆri ≤(3 + P)
+p
+2vq +
+s
+q max
+q
+2Lˆti,L, 2ˆti,L
+
+.
+Lemma 12. Suppose that Assumption 2, 3, 4, and 6 holds. Deﬁne τ := δL(s, ˆθ) + v. If
+τ ≤min
+
+2L,
+2L
+n(3 + P)4 , 4D4
+sL2
+c4
+
+(38)
+then
+∆(s, ˆθ)4 ≤96c4q2Lτ.
+Proof. First observe that
+∥r∥4
+2 ≤q2 
+(3 + P)4nv2 + 4δL(s, ˆθ)2 + 2LδL(s, ˆθ)
+
+≤q2  (3 + P)4nτ 2 + 4τ 2 + 2Lτ
+
+≤6q2Lτ
+(39)
+where the ﬁrst inequality uses Lemma 11, the second inequality uses the deﬁnition of τ, and the third
+inequality uses (38).
+Next,
+∆(s, ˆθ) ≤Ds
+q
+2LδL(s, ˆθ) + c∥r∥2
+≤Ds
+√
+2Lτ + c
+4p
+6q2Lτ
+≤2c
+4p
+6q2Lτ
+where the ﬁrst inequality uses Lemma 6 and Assumption 4, the second inequality uses (39), and the
+third uses (38).
+25
+
+================================================================================
+PAGE 26
+================================================================================
+
+Theorem 4. Suppose that Assumption 2, 3, 4, 5, and 6 hold. Deﬁne
+ζ2 = 96c4q2L
+ζ3 =
+∆(s1, θ1)
+min
+n
+2L,
+2L
+n(3+B)4 , 4D4sL2
+c4
+o
+where L is the smoothness constant for ψ0. Then for k > ζ3 SAFE-PSI-MINIMIZATION satisﬁes
+∆(sk, θk) ≤
+
+ζ2
+k −ζ3
+1/3
+Proof. Follows by Lemma 12 and Lemma 8 with ζ1 = 3.
+D.1
+Proof of Theorem 3
+Proof. Assumption 1 and 2 imply that f, ηi, and µi are β-smooth and B-Lipschitz for some constant
+β, B > 0. Since µi and ηi are Lipschitz Assumption 4 holds. Lemma 14 implies Assumption 5 holds.
+Corollary 1 implies Assumption 6 holds. Note that Corollary 1 and Lemma 14 appear in Section E
+With Assumption 5, and 6 established, the result holds by Theorem 4.
+E
+Justifying assumptions
+The purpose of this section is to show that if Assumptions 1 and 2 hold then Assumption 5 and 6
+hold.
+Deﬁnition 2. A function h : X →R is L-smooth with respect to ∥· ∥if ∥∇h(x) −∇h(x′)∥∗≤
+L∥x −x′∥for all x, x′ ∈X.
+Deﬁnition 3. A function h : X →R is B-Lipschitz with respect to ∥·∥if |h(x) −h(x′)| ≤B∥x−x′∥
+for all x, x′ ∈X .
+Fact 4. Suppose that h : X →R differentiable and B-Lipschitz with respect to ∥· ∥, then
+∥∇h(x)∥∗≤B for all x ∈X.
+Fact 5. Suppose that the function h : X →R is smooth and X is bounded. Then (for any given
+norm) there exists constant B and β such that h is B-Lipschitz and β-smooth.
+E.1
+Proof Assumption 6 holds
+Lemma 13. Suppose that ηi −µi is B-Lipschitz with respect to the ℓ1-norm for B > 0. Let
+z = FORWARD(s, θ) and ˆz = FORWARD(ˆs, ˆθ). Then
+∥z −ˆz∥1 ≤B−1(1 + B)n
+n
+X
+i=1
+θi −ˆθi
+|ηi −µi| + ∥s −ˆs∥1
+
+for all θ ∈[0, 1]n.
+Proof. Denote ηi(s, z1:i−1), µi(s, z1:i−1), ηi(ˆs, ˆz1:i−1), µi(ˆs, ˆz1:i−1) by ηi, µi, ˆηi and ˆµi respec-
+tively. Observe that
+|zi −ˆzi| =
+θiηi + (1 −θi)µi −(ˆθiˆηi + (1 −ˆθi)ˆµi)
+
+=
+(θi −ˆθi)(ηi −µi) + (1 −ˆθi)(µi −ˆµi) + ˆθi(ηi −ˆηi)
+
+≤
+(θi −ˆθi)(ηi −µi)
+ + |µi −ˆµi + ηi −ˆηi|
+≤
+(θi −ˆθi)(ηi −µi)
+ + B(∥s −ˆs∥1 + ∥z1:i−1 −ˆz1:i−1∥1).
+(40)
+Applying (40) for i = 1 we have |z1 −ˆz1| ≤
+(θi −ˆθi)(ηi −µi)
+ + B∥s −ˆs∥1. Suppose that,
+∥z1:i −ˆz1:i∥1 ≤
+i
+X
+j=1
+(B + 1)i−j 
+B∥s −ˆs∥1 +
+(θj −ˆθj)(ηj −µj)
+
+
+26
+
+================================================================================
+PAGE 27
+================================================================================
+
+then by (40) we deduce
+∥z1:i+1 −ˆz1:i+1∥1 ≤
+i+1
+X
+j=1
+(B + 1)1+i−j 
+B∥s −ˆs∥1 +
+(θj −ˆθj)(ηj −µj)
+
+
+.
+By induction and the fact Pn
+j=1(1 + B)n−j ≤B(B + 1)n, the result holds.
+Corollary 1. Suppose that ηi −µi is B-Lipschitz with respect to the ℓ1-norm for B > 0. Let
+z = FORWARD(s, θ) and ˆz = FORWARD(ˆs, ˆθ). Then
+|ηi −µi −(ηi(ˆs, ˆz1:i−1) −µi(ˆs, ˆz1:i−1))| ≤β∥s−ˆs∥1+βB−1(1+B)n
+n
+X
+i=1
+θi −ˆθi
+|ηi −µi| + ∥s −ˆs∥1
+
+for all θ ∈[0, 1]n.
+Proof. Follows from the assumption ηi −µi is β-smooth and Lemma 13.
+Therefore, if Assumptions 1 and 2 hold then, by Fact 5 and Corollary 1, we conclude Assumption 6
+holds.
+E.2
+Proof Assumption 5 holds
+Fact 6. Let a ∈Rn, b ∈Rn+1. Suppose
+ai := bn+1 +
+n
+X
+j=i+1
+ajbj,
+then ∥a∥1 ≤(1 + ∥b∥∞)n.
+Proof. Note that
+|ai| ≤∥b∥∞+ ∥ai+1:n∥1∥b∥∞⇒∥ai:n∥1 ≤∥b∥∞+ ∥ai+1:n∥1(1 + ∥b∥∞).
+Therefore, if
+∥ai:n∥1 ≤
+n−i
+X
+j=1
+∥b∥∞(1 + ∥b∥∞)j.
+(41)
+then
+∥ai−1:n∥1 ≤∥b∥∞+
+n−i
+X
+j=1
+∥b∥∞(1 + ∥b∥∞)j+1 =
+n−(i−1)
+X
+j=1
+∥b∥∞(1 + ∥b∥∞)j.
+Since (41) holds for i = n by induction (41) holds for all i. By the bound on the sum of a geometric
+series the result holds.
+Fact 7. Let a, c ∈Rn, b ∈Rn×n. Suppose
+ai := ci +
+n
+X
+j=i+1
+ajbi,j,
+ˆai := ˆci +
+n
+X
+j=i+1
+ˆajˆbi,j,
+then
+∥a −ˆa∥1 ≤
+
+∥c −ˆc∥∞+ (1 + ∥ˆb∥∞)n∥ˆb −b∥∞
+ (1 + ∥b∥∞)n
+∥b∥∞
+.
+Proof. Note that
+|ai −ˆai| =
+
+ci −ˆci +
+n
+X
+j=i+1
+(ajbi,j −ˆajˆbi,j)
+
+=
+
+ci −ˆci +
+n
+X
+j=i+1
+((aj −ˆaj)bj −ˆaj(ˆbi,j −bi,j))
+
+≤∥ai+1:n −ˆai+1:n∥1∥b∥∞+ ∥c −ˆc∥∞+ ∥ˆa∥1∥ˆb −b∥∞
+≤∥ai+1:n −ˆai+1:n∥1∥b∥∞+ ∥c −ˆc∥∞+ (1 + ∥ˆb∥∞)n∥ˆb −b∥∞
+27
+
+================================================================================
+PAGE 28
+================================================================================
+
+where the last inequality uses Fact 6. By induction,
+∥ai:n −ˆai:n∥1 ≤
+
+∥c −ˆc∥∞+ (1 + ∥ˆb∥∞)n∥ˆb −b∥∞
+ n−i
+X
+j=1
+(1 + ∥b∥∞)j.
+By the bound on the sum of a geometric series the result holds.
+Lemma 14. Suppose f, ηi, and µi are β-smooth functions with respect to the ℓ1-norm. Also, suppose
+f, ηi and µi are B-Lipschitz with respect to the ℓ1-norm and ˆθ, θ ∈[0, 1]n. Let z ←FORWARD(s, θ),
+gi := ∂f
+∂zi
++
+n
+X
+j=i+1
+gj
+
+ˆθj
+∂ηj
+∂zi
++ (1 −ˆθj)∂µj
+∂zi
+
+,
+and ˆz ←FORWARD(s, ˆθ). Then there exists Q ≤2βB−2(1 + B)3n s.t.
+n
+X
+i=1
+gi −∂ψi(s, ˆz1:i−1, ˆθi+1:n)
+∂ˆzi
+ ≤Q
+n
+X
+i=1
+θi −ˆθi
+|ηi −µi|.
+Proof. Denote ηi(s, z1:i−1), µi(s, z1:i−1), ηi(s, ˆz1:i−1), µi(s, ˆz1:i−1), ψi(s, ˆz1:i−1, ˆθi+1:n) by
+ηi, µi, ˆηi, ˆµi, and ˆψi respectively. This proof is based on Fact 7. Deﬁne,
+ai = ∂ψi
+∂zi
+,
+bi,j = ˆθj
+∂ηj
+∂zi
++ (1 −ˆθj)∂µj
+∂zi
+,
+ci = ∂f
+∂zj
+ˆai = ∂ˆψi
+∂ˆzi
+,
+ˆbi,j = ˆθj
+∂ˆηj
+∂zi
++ (1 −ˆθj)∂ˆµj
+∂zi
+,
+ˆci = ∂ˆf
+∂zj
+.
+Moreover, observe that by our assumptions
+bi,j −ˆbi,j
+ ≤ˆθj
+
+∂ηj
+∂zi
+−∂ˆηj
+∂ˆzi
+ + (1 −ˆθj)
+
+∂µj
+∂zi
+−∂ˆµj
+∂ˆzi
+ ≤β∥z −ˆz∥1
+(42a)
+∥c −ˆc∥∞≤β∥z −ˆz∥1
+(42b)
+max{∥b∥∞, ∥ˆb∥∞} ≤B.
+(42c)
+Therefore,
+∥a −ˆa∥1 ≤(β∥z −ˆz∥1 + (1 + B)nβ∥z −ˆz∥1) (1 + B)n
+B
+≤2βB−1(1 + B)2n∥z −ˆz∥1
+≤2βB−2(1 + B)3n
+n
+X
+i=1
+θi −ˆθi
+|ηi −µi|
+where the ﬁrst inequality uses (42) and Fact 7, the second inequality uses (1 + B)n ≥1, and the
+third uses Lemma 13.
+Therefore, if Assumptions 1 and 2 hold then, by Fact 5 and Lemma 14, we conclude Assumption 5
+holds.
+F
+Implementation details
+The fastest known way to derive bounds on the values taken by neural network is Interval Bound
+Propagation (IBP) [25]. It does not attempt to solve the optimization problem of the type of (1)
+which we deﬁne in Appendix A.2 but simply performs interval analysis to derive loose bounds on the
+values taken by the neural network. As a result, running IBP is a very fast procedure, whose cost
+is analogous to performing a forward pass through the network, but will give much looser bounds
+than solving the optimization problem. We include it in Table 1 as a lower bound on the runtime that
+can be achieved by any of the method. We also use it to derive the intermediate bounds li and ui
+required for the deﬁnition of the constraints (14a) when formulating the optimization problems for
+the methods we are benchmarking.
+28
+
+================================================================================
+PAGE 29
+================================================================================
+
+For DeepVerify [6], we use the code released by the authors. The Lagrangian dual is optimized using
+a sub-gradient method. We use the Adam optimizer [46], starting with an initial step size of 10−2 and
+decreasing it by a factor of 10 every 100 steps. We run the algorithm for a maximum of 500 steps, but
+allow early stopping if the dual objective value reaches the value returned by the dual objective of our
+NonConvex reformulation. In its original formulation, DeepVerify does not have access to a primal
+objective and can therefore not be provided with an appropriate stopping criterion. We provide it here
+with one in order to generate a more fair comparison,
+Our NonConvex relaxation is solved following the principle of SIMPLE-PSI-MINIMIZATION. To
+optimize the objective function (line 10 of Algorithm 1), we use the FISTA with backtracking
+linesearch [19] algorithm. We initialize our step size to a high value of 100, and at each optimization
+step, perform a line-search starting from the previous step-size, progressively shrinking it by a
+backtracking coefﬁcient of 0.8 until sufﬁcient progress can be guaranteed. In order to prevent the
+use of too small learning rates, we increase the step-size by a factor of 1.5 when no backtracking
+was necessary, and clip the step size to a minimum of 10−5. We run a maximum of 50 steps of this
+algorithm, unless we ﬁrst reach a situation where the relative gap between the primal and the dual
+objective becomes smaller than 10−2.
+For the CVXPY [28] based solvers, we used the default settings.
+G
+Benchmarking on Robustly trained Networks
+In addition to the results reported in Section 3, we provide additional results for networks trained
+with Interval Bound Propagation (IBP) [25], to achieve robustness against L∞-bounded perturbations
+of size ϵ = 8.0/255. Because of the strong regularization effect of IBP, there is very little difference
+between the solution to the optimization problem described in Section A.2 and the bounds produced
+by IBP, so better optimization algorithms do not prove as useful.
+For these experiments, we didn’t employ the relative duality gap criterion and instead optimized until
+the duality gap reached a value smaller than 1e-4.
+Even on those networks for which the solution should be easier to obtain, we observe similar results.
+Off-the-shelf solvers based on CVXPY do not scale beyond the Tiny network, and the runtime for
+DeepVerify is signiﬁcantly larger than for our nonconvex solver, as shown in Table 3. The discrepancy
+in runtime comes from the fact that DeepVerify does not manage to converge to an accurate enough
+solution, as shown by the low percentage of early stopping in Table 4 and the observable plateaus in
+Figure 7a.
+We note that as opposed to networks trained with adversarial training, Figure 7b reveals that when
+computing bounds on networks trained to achieve certiﬁable robustness, activations do get close to
+potentially degenerate points, which might be problematic for the optimization procedure and require
+us to employ Algorithm 3 to ﬁnd optimal solutions.
+Methods
+ReLU activation
+SoftPlus activation
+Tiny
+Small Medium
+Tiny
+Small Medium
+IBP [25]
+3.4
+2.8
+3.2
+3.9
+2.3
+2.8
+DeepVerify [6]
+338
+658
+1171
+403
+842
+1620
+NonConvex (ours)
+93
+176
+297
+6.1
+61
+210
+Solver (SCS) [26]
+78.4 · 103
+-
+-
+32.1 · 104
+-
+-
+Solver (ECOS) [27] 41.2 · 103
+-
+-
+-
+-
+-
+Table 3: Runtime of bound com-
+putation, in milliseconds. Results
+correspond to the computation of
+a lower bound on the gap between
+ground truth and all other classes for
+a network subject to an L∞adver-
+sarial attack with budget 8.0
+255, aver-
+aged over the CIFAR-10 test set, on
+network trained with IBP.
+29
+
+================================================================================
+PAGE 30
+================================================================================
+
+Proportion of
+early stopping
+Average number
+of iterations
+DeepVerify NonConvex
+DeepVerify NonConvex
+Tiny ReLU
+92%
+99%
+242
+6.5
+Small ReLU
+25%
+99%
+479
+5.5
+Medium ReLU
+3%
+100%
+491
+4.92
+Tiny SoftPlus
+91 %
+100%
+238.33
+7.4
+Small SoftPlus
+0%
+99%
+500
+8.5
+Medium SoftPlus
+0%
+98%
+500
+9.8
+Table 4: Proportion of bound com-
+putations on CIFAR-10 where the
+algorithm converges within the iter-
+ation budget, and average number
+of iterations for each ﬁrst order al-
+gorithm for an IBP trained network.
+100
+101
+102
+Iterations
+10−3
+10−1
+101
+103
+Duality Gap
+NonConvexBound
+DeepVerifyBound
+1
+2
+Time (in s)
+10−3
+10−1
+101
+103
+Duality Gap
+NonConvexBound
+DeepVerifyBound
+(a) Evolution of the duality gap as a function of time or number of
+iteration, for the NonConvex and DeepVerify Solver.
+0
+20
+40
+Iterations
+10−4
+10−2
+100
+Distance to boundary
+Min
+1th percentile
+5th percentile
+10th percentile
+(b) Distribution of distance to po-
+tentially degenerate point.
+Figure 7: Evaluation on the Medium-sized network with SoftPlus activation function trained with
+IBP.
+30

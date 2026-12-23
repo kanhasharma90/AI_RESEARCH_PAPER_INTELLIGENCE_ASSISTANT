@@ -1,0 +1,821 @@
+PAPER ID: 1809.10253v3
+NUMBER OF PAGES: 12
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Scaling simulation-to-real transfer by learning
+composable robot skills
+Ryan Julian∗, Eric Heiden∗, Zhanpeng He, Hejia Zhang,
+Stefan Schaal, Joseph J. Lim, Gaurav Sukhatme, and Karol Hausman
+Abstract We present a novel solution to the problem of simulation-to-real transfer,
+which builds on recent advances in robot skill decomposition. Rather than focus-
+ing on minimizing the simulation-reality gap, we learn a set of diverse policies that
+are parameterized in a way that makes them easily reusable. This diversity and pa-
+rameterization of low-level skills allows us to ﬁnd a transferable policy that is able
+to use combinations and variations of different skills to solve more complex, high-
+level tasks. In particular, we ﬁrst use simulation to jointly learn a policy for a set
+of low-level skills, and a “skill embedding” parameterization which can be used to
+compose them. Later, we learn high-level policies which actuate the low-level poli-
+cies via this skill embedding parameterization. The high-level policies encode how
+and when to reuse the low-level skills together to achieve speciﬁc high-level tasks.
+Importantly, our method learns to control a real robot in joint-space to achieve these
+high-level tasks with little or no on-robot time, despite the fact that the low-level
+policies may not be perfectly transferable from simulation to real, and that the low-
+level skills were not trained on any examples of high-level tasks. We illustrate the
+principles of our method using informative simulation experiments. We then verify
+its usefulness for real robotics problems by learning, transferring, and composing
+free-space and contact motion skills on a Sawyer robot using only joint-space con-
+trol. We experiment with several techniques for composing pre-learned skills, and
+ﬁnd that our method allows us to use both learning-based approaches and efﬁcient
+search-based planning to achieve high-level tasks using only pre-learned skills.
+1 Introduction
+Motivation
+The Constructivist hypothesis proposes that humans learn to perform new behav-
+iors by using what they already know [1]. To learn new behaviors, it proposes that
+humans leverage their prior experiences across behaviors, and that they also gener-
+alize and compose previously-learned behaviors into new ones, rather than learning
+them from scratch [2]. Whether we can make robots learn so efﬁciently is an open
+R. Julian, E. Heiden, Z. He, H. Zhang, S. Schaal, J.J. Lim, and G. Sukhatme
+University of Southern California, Los Angeles, CA,
+e-mail: {rjulian, heiden, zhanpenh, hejiazha, sschaal, limjj, gaurav}@usc.edu
+K. Hausman
+Google Brain, Mountain View, CA, e-mail: karolhausman@google.com
+∗Equal contribution
+1
+arXiv:1809.10253v3  [cs.LG]  13 Nov 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+2
+R. Julian, E. Heiden, Z. He, H. Zhang, et al.
+question. Much recent work on robot learning has focused on “deep” reinforcement
+learning (RL), inspired by achievements of deep RL in continuous control [3] and
+game play domains [4]. While recent attempts in deep RL for robotics are encour-
+aging [5, 6, 7], performance and generality on real robots remains challenging.
+A major obstacle to widespread deployment of deep RL on real robots is
+data efﬁciency: most deep RL algorithms require millions of samples to con-
+verge [8]. Learning from scratch using these algorithms on a real robot is therefore
+a resource-intensive endeavor, e.g. by requiring multiple robots to learn in parallel
+for weeks [9]. One promising approach is to train deep RL algorithms entirely in
+faster-than-real-time simulation, and transfer the learned policies to a real robot.
+Problem Statement
+Our contribution is a method for exploiting hierarchy, while retaining the ﬂexibility
+and expressiveness of end-to-end RL approaches.
+Consider the illustrative example of block stacking. One approach is to learn a
+single monolithic policy which, given any arrangement of blocks on a table, grasps,
+moves, and stacks each block to form a tower. This formulation is succinct, but re-
+quires learning a single sophisticated policy. We observe that block stacking–and
+many other practical robotics tasks–is easily decomposed into a few reusable prim-
+itive skills (e.g. locate and grasp a block, move a grasped block over the stack lo-
+cation, place a grasped block on top of a stack), and divide the problem into two
+parts: learning to perform and mix the skills in general, and learning to combine
+these skills into particular policies which achieve high-level tasks.
+Related Work
+Our approach builds on the work of Hausman et al. [10], that learns a latent space
+which parameterizes a set of motion skills, and shows them to be temporally com-
+posable using interpolation between coordinates in the latent space. In addition to
+learning reusable skills, we present a method which learns to compose them to
+achieve high-level tasks, and an approach for transferring compositions of those
+skills from simulation to real robots. Similar latent-space methods have been re-
+cently used for better exploration [11, 12] and hierarchical RL [13, 14, 15].
+Our work is related to parameter-space meta-learning methods, which seek to
+learn a single shared policy which is easily generalized to all skills in a set, but do
+not address skill sequencing speciﬁcally. Similarly, unlike recurrent meta-learning
+methods, which implicitly address sequencing of a family of sub-skills to achieve
+goals, our method addresses generalization of single skills while providing an ex-
+plicit representation of the relationship between skills. We show that explicit repre-
+sentation allows us to combine our method with many algorithms for robot auton-
+omy, such as optimal control, search-based planning, and manual programming, in
+addition to learning-based methods. Furthermore, our method can be used to aug-
+ment most existing reinforcement learning algorithms, rather than requiring the for-
+mulation of an entirely new family of algorithms to achieve its goals.
+Previous works proposed frameworks such as Associative Skill Memories [16]
+and probabilistic movement primitives [17] to acquire a set of reusable skills. Other
+
+================================================================================
+PAGE 3
+================================================================================
+
+Scaling simulation-to-real transfer by learning composable robot skills
+3
+approaches introduce particular model architectures for multitask learning, such as
+Progressive Neural Networks [18] or Attention Networks [19].
+Common approaches to simulation-to-real transfer learning include randomizing
+the dynamic parameters of the simulation [20], and varying the visual appearance
+of the environment [21]. Another approach is explicit alignment: given a mapping
+of common features between the source and target domains, domain-invariant state
+representations [22], or priors on the relevance of input features [23], can further
+improve transferability.
+Our method can leverage these techniques to improve the stability of the transfer
+learning process in two ways: (1) by training transferable skills which generalize to
+nearby skills from the start and (2) by intentionally learning composable parameter-
+izations of those skills, to allow them to be easily combined before or after transfer.
+2 Technical Approach
+Fig. 1 Block diagram of
+proposed architecture for
+transfer learning. Shared low-
+level skill components are
+shown in green. The high
+level task-speciﬁc component
+is shown in blue.
+Our work synthesizes two recent methods in deep RL–pre-training in simula-
+tion and learning composable motion policies–to make deep reinforcement learning
+more practical for real robots. Our strategy is to split the learning process into a
+two-level hierarchy (Fig. 1), with low-level skill policies learned in simulation, and
+high-level task policies learned or planned either in simulation or on the real robot,
+using the imperfectly-transferred low-level skills.
+Skill Embedding Learning Algorithm
+In our multi-task RL setting, we pre-deﬁne a set of low-level skills with IDs T =
+{1,...,N}, and accompanying, per-skill reward functions rt∈T(s,a).
+In parallel with learning the joint low-level skill policy πθ as in conventional RL,
+we learn an embedding function pφ which parameterizes the low-level skill library
+using a latent variable z. Note that the true skill identity t is hidden from the policy
+behind the embedding function pφ. Rather than reveal the skill ID to the policy, once
+per rollout we feed the skill ID t, encoded as s one-hot vector, through the stochastic
+embedding function pφ to produce a latent vector z. We feed this same value of z to
+the policy for the entire rollout, so that all steps in a trajectory are correlated with
+the same value of z.
+L(θ,φ,ψ) = max
+π Eπ(a,z|s,t)
+t∈T
+"
+∞
+∑
+i=0
+γiˆr(si,ai,z,t)
+si+1 ∼p(si+1|ai,si)
+#
+(1)
+where
+
+================================================================================
+PAGE 4
+================================================================================
+
+4
+R. Julian, E. Heiden, Z. He, H. Zhang, et al.
+ˆr(si,ai,z,t) = α1Et∈T
+
+H{pφ(z|t)}
+
++α2 logqψ(z|sH
+i )+α3H{πθ(ai|si,z)}
++rt(si,ai)+
+To aid in learning the embedding function, we learn an inference function qψ
+which, given a trajectory window sH
+i of length H, predicts the latent vector z which
+was fed to the low-level skill policy when it produced that trajectory. This allows
+us to deﬁne an augmented reward which encourages the policy to produce distinct
+trajectories for different latent vectors. We learn qψ in parallel with the policy and
+embedding functions, as shown in Eq. 1.
+We also add a policy entropy bonus H{πθ(ai|si,z)}, which ensures that the policy
+does not collapse to a single solution for each low-level skill, and instead encodes a
+variety of solutions. All the above reward augmentations arise naturally from apply-
+ing a variational lower bound to an entropy-regularized, multi-task RL formulation
+which uses latent variables as the task context input to the policy. For a detailed
+derivation, refer to [10].
+The full robot training and transfer method consists of three stages.
+Stage 1: Pre-Training in Simulation while Learning Skill Embeddings
+We begin by training in simulation a multi-task policy πθ for all low-level skills,
+and a composable parameterization of that library pφ(z|t) (i.e. a skill embedding).
+This stage may be performed using any deep RL algorithm, along with the modi-
+ﬁed policy architecture and loss function described above. Our implementation uses
+Proximal Policy Optimization [24] and the MuJoCo physics engine [25].
+The intuition behind our pre-training process is as follows. The policy obtains
+an additional reward if the inference function is able to predict the latent vector
+which was sampled from the embedding function at the beginning of the rollout.
+This is only possible if, for every latent vector z, the policy produces a distinct
+trajectory of states sH
+i , so that the inference function can easily predict the source
+latent vector. Adding these criteria to the RL reward encourages the policy to explore
+and encode a set of diverse policies that can perform each low-level skill in various
+ways, parameterized by the latent vector.
+Stage 2: Learning Hierarchical Policies
+In the second stage, we learn a high-level “composer” policy, represented in general
+by a probability distribution ρχ(z|s) over the latent vector z. The composer actu-
+ates the low-level policy πθ(a|s,z) by choosing z at each time step to compose the
+previously-learned skills. This hierarchical organization admits our novel approach
+to transfer learning: by freezing the low-level skill policy and embedding functions,
+and exploring only in the pre-learned latent space to acquire new tasks, we can
+transfer a multitude of high-level task policies derived from the low-level skills.
+This stage can be performed directly on the the real robot or in simulation. As we
+show in Sec. 3, composer policies may treat the latent space as either a discrete or
+continuous space, and may be found using learning, search-based planning, or even
+manual sequencing and interpolation. To succeed, the composer policy must explore
+the latent space of pre-learned skills, and learn to exploit the behaviors the low-level
+policy exhibits when stimulated with different latent vectors. We hypothesize that
+this is possible because of the richness and diversity of low-level skill variations
+
+================================================================================
+PAGE 5
+================================================================================
+
+Scaling simulation-to-real transfer by learning composable robot skills
+5
+learned in simulation, which the composer policy can exploit by actuating the skill
+embedding.
+Stage 3: Transfer and Execution
+Lastly, we transfer the low-level skill policy, embedding and high-level composer
+policies to a real robot and execute the entire system to perform high-level tasks.
+3 Experiments
+Point Environment
+Before experimenting on complex robotics problems, we evaluate our approach in
+a point mass environment. Its low-dimensional state and action spaces, and high in-
+terpretability, make this environment our most basic test bed. We use it for verifying
+the principles of our method and tuning its hyperparameters before we deploy it to
+more complex experiments. Portrayed in Fig. 2 is a multi-task instantiation of this
+environment with four goals (skills).
+At each time step, the policy receives as state the point’s position and chooses a
+two-dimensional velocity vector as its action. The policy receives a negative reward
+equal to the distance between the point and the goal position.
+After 15,000 time steps, the embedding network learns a multimodal embed-
+ding distribution to represent the four tasks (Fig. 2). Introducing entropy regulariza-
+tion [10] to the policy alters the trajectories signiﬁcantly: instead of steering to the
+goal position in a straight line, the entropy-regularized policy encodes a distribution
+over possible solutions. Each latent vector produces a different solution. This illus-
+trates that our approach is able to learn multiple distinct solutions for the same skill,
+and that those solutions are addressable using the latent vector input.
+−2
+−1
+0
+1
+2
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Embedding dimension 0
+−2
+−1
+0
+1
+2
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Embedding dimension 1
+−4
+−2
+0
+2
+4
+x
+−4
+−2
+0
+2
+4
+y
+Trajectories
+Fig. 2: Skill embedding distribution which successfully disentangles four different
+tasks using the embedding function.
+Sawyer Experiment: Reaching
+We ask the Sawyer robot to move its gripper to within 5 cm of a goal point in
+3D space. The policy receives a state observation with the robot’s seven joint an-
+gles, plus the cartesian position of the robot’s gripper, and chooses incremental joint
+movements (up to 0.04 rad) as actions.
+We trained the low-level policy on eight goal positions in simulation, forming a
+3D cuboid enclosing a volume in front of the robot (Fig. 4). The composer policies
+
+================================================================================
+PAGE 6
+================================================================================
+
+6
+R. Julian, E. Heiden, Z. He, H. Zhang, et al.
+Fig. 3: Multitask environment in simulation (left) and reality (right) for the reaching
+experiment. In pre-training, the robot learns a low-level skill for servoing its gripper
+to each of eight goal positions.
+feed latent vectors to the pre-trained low-level skill policy to achieve high-level tasks
+such as reaching previously-unvisited points (Fig. 5).
+Fig. 4: Gripper position trajectories for each skill from the low-level pre-trained
+reaching policy, after 100 training iterations. Left: simulation, right: real robot.
+Composition Experiments
+All Sawyer composition experiments use the same low-level skill policy, pre-trained
+in simulation. We experimented both with composition methods which directly
+transfer the low-level skills to the robot (direct), and with methods which use the
+low-level policy for a second stage of pre-training in simulation before transfer
+(sim2real).
+−0.3
+−0.2
+−0.1
+0.0
+0.1
+0.2
+0.3
+x
+0.50
+0.55
+0.60
+0.65
+0.70
+y
+Start
+Goal 3
+Goal 4
+Goal 8
+Goal 7
+x
+0.425
+0.450
+0.475
+0.500
+0.525
+0.550
+0.575
+0.600
+0.625
+y
+0.000
+0.025
+0.050
+0.075
+0.100
+0.125
+0.150
+0.175
+0.200
+z
+0.16
+0.18
+0.20
+0.22
+0.24
+0.26
+Start position
+End position
+Desired position
+−0.4
+−0.3
+−0.2
+−0.1
+0.0
+0.1
+0.2
+0.3
+0.4
+y
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+z
+Gripper position
+Latent 0
+Latent 1
+Latent 2
+Latent 3
+Latent 4
+Latent 6
+Fig. 5: 1. Gripper position trajectory while interpolating latents between task 3,
+4, 8 and 7 for the embedded reaching skill policy on the real robot. 2. Gripper
+position for composed reaching policy, trained with DDPG to reach an unseen point.
+3. Gripper position trajectory reaching points (black) in a triangle within a radius of
+5 cm composed by search-based planning in the latent space.
+
+================================================================================
+PAGE 7
+================================================================================
+
+Scaling simulation-to-real transfer by learning composable robot skills
+7
+Task interpolation in the latent space (direct)
+We evaluate the embedding function to obtain the mean latent vector for each of
+the 8 pre-training tasks, then feed linear interpolations of these means to the latent
+input of the low-level skill policy, transferred directly to the real robot. For a latent
+pair (za,zb), our experiment feeds za for 1 s, then zi = λiza + (1 −λi)zb for λi ∈
+[0,1] for 1 s, and ﬁnally zb for 1 s. We observe that the linear interpolation in latent
+space induces an implicit motion plan between the two points, despite the fact that
+pre-training never experienced this state trajectory. In one experiment, we used this
+method iteratively to control the Sawyer robot to draw a U-shaped path around the
+workspace (Fig. 5.1).
+End-to-end learning in the latent space (sim2real)
+Using DDPG [3], an off-policy reinforcement learning algorithm, we trained a com-
+poser policy to modulate the latent vector to reach a previously-unseen point. We
+then transferred the composer and low-level policies to the real robot. The policy
+achieved a gripper distance error of 5 cm, the threshold for task completion as de-
+ﬁned by our reward function (Fig. 5.2).
+Search-based planning in the latent space (sim2real and direct)
+We used Uniform Cost Search in the latent space to ﬁnd a motion plan (i.e. sequence
+of latent vectors) for moving the robot’s gripper along a triangular trajectory. Our
+search space treats the latent vector corresponding to each skill ID as a discrete
+option. We execute a plan by feeding each latent in in the sequence to the low-level
+policy for ∼1 s, during which the low-level policy executes in closed-loop.
+In simulation, this strategy found a plan for tracing a triangle in less than 1 min,
+and that plan successfully transferred to the real robot (Fig. 5.3). We replicated this
+experiment directly on the real robot, with no intermediate simulation stage. It took
+24 min of real robot execution time to ﬁnd a motion plan for the triangle tracing
+task.
+Sawyer Experiment: Box Pushing
+Fig. 6: Multitask environment in simulation (left) and reality (right) for the box
+pushing experiment. Four goals are located on the table at a distance of 15 cm from
+the block’s initial position.
+We ask the Sawyer robot to push a box to a goal location relative to its start-
+ing position, as deﬁned by a 2D displacement vector in the table plane. The policy
+receives a state observation with the robot’s seven joint angles, plus a relative carte-
+
+================================================================================
+PAGE 8
+================================================================================
+
+8
+R. Julian, E. Heiden, Z. He, H. Zhang, et al.
+sian position vector between the robot’s gripper and the box’s centroid. The policy
+chooses incremental joint movements (up to ±0.04 rad) as actions. In the real ex-
+perimental environment, we track the position of the box using motion capture and
+merge this observation with proprioceptive joint angles from the robot.
+0.15
+0.20
+0.25
+0.30
+0.600
+0.625
+0.650
+0.675
+0.700
+0.725
+0.750
+0.775
+0.800
+0.15
+0.20
+0.25
+0.30
+0.35
+0.50
+0.55
+0.60
+0.65
+0.70
+0.75
+target
+block
+gripper
+block start
+gripper start
+0.20
+0.25
+0.30
+0.35
+0.50
+0.55
+0.60
+0.65
+0.70
+0.10
+0.15
+0.20
+0.25
+0.30
+0.55
+0.60
+0.65
+0.70
+0.75
+0.80
+Fig. 7: Trajectories of the block (blue) and gripper position (orange) created by
+execution of the embedded skill policy for each of the four pre-trained skills (red
+dots).
+We trained the low-level pushing policy on four goal positions in simulation: up,
+down, left, and right of the box’s starting point (Fig. 7). The composer policies feed
+latent vectors to the pre-trained skill policy to push the box to positions which were
+never seen during training (Figs. 8 and 9).
+Composition Experiments
+Task interpolation in the latent space (direct)
+0.20
+0.25
+0.30
+0.35
+0.625
+0.650
+0.675
+0.700
+0.725
+0.750
+0.775
+task a
+task b
+block
+gripper
+block start
+gripper start
+0.20
+0.25
+0.30
+0.35
+0.50
+0.55
+0.60
+0.65
+0.70
+0.10
+0.15
+0.20
+0.25
+0.30
+0.50
+0.55
+0.60
+0.65
+0.70
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.60
+0.65
+0.70
+0.75
+0.80
+Fig. 8: Trajectories of the block (blue) and gripper position (orange) created by
+executing the pre-trained embedded skill policy while feeding the mean latent vector
+of two neighboring skills. The robot pushes the block to positions between the goal
+locations of the two pre-trained skills.
+We evaluated the embedding function to obtain the mean latent vector for each
+of the four pre-trained pushing skills (i.e. up, down, left, and right of start position).
+We then fed the mean letant of adjacent skills (e.g. zup-left ∼mean{zup,zleft}) while
+executing the pre-trained policy directly on the robot (Fig. 8).
+We ﬁnd that in general this strategy induces the policy to move the block to a
+position between the two pre-trained skill goals. However, magnitude and direction
+of block movement was not easily predictable from the pre-trained goal locations,
+and this behavior was not reliable for half of the synthetic goals we tried.
+Search-based planning in the latent space (sim2real)
+
+================================================================================
+PAGE 9
+================================================================================
+
+Scaling simulation-to-real transfer by learning composable robot skills
+9
+0.4
+0.5
+0.6
+0.7
+x
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+y
+Composing task 1
+Latent 0
+Latent 1
+Latent 2
+Latent 3
+0.4
+0.5
+0.6
+0.7
+x
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+y
+Composing task 2
+0.6
+0.7
+0.8
+x
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+y
+Composing task 3
+0.6
+0.7
+0.8
+x
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+y
+Composing task 4
+Fig. 9: Search-based planning in the latent space achieves plans for pushing tasks
+where the goal position (orange dot) for the block is outside the region of tasks
+(red dots) on which the low-level skill was trained. Colored line segments trace the
+path of the robot gripper, and indicate which skill latent was used for that trajectory
+segment. The block’s position is traced by the gray lines.
+Similar to the search-based composer on the reaching experiment, we used Uni-
+form Cost Search in the latent space to ﬁnd a motion plan (sequence of latent vec-
+tors) for pushing the block to unseen goal locations (Fig. 9). We found that search-
+based planning was able to ﬁnd a latent-space plan to push the block to any location
+within the convex hull formed by the four pre-trained goal locations. Additionally,
+our planner was able to push blocks to some targets signiﬁcantly outside this area
+(up to 20 cm). Unfortunately, we were not able to reliably transfer these composed
+policies to the robot.
+We attribute these failures to transfer partially to the non-uniform geometry of
+the embedding space, and partially to the difﬁculty of transferring contact-based
+motion policies learned in simulation, and discuss these results further in Sec. 4.
+4 Main Experimental Insights
+The point environment experiments verify the principles of our method, and the
+single-skill Sawyer experiments demonstrate its applicability to real robotics tasks.
+Recall that all Sawyer skill policies used only joint space control to actuate the robot,
+meaning that the skill policies and composer needed to learn how using the robot to
+achieve task-space goals without colliding the robot with the world or itself.
+The Sawyer composition experiments provide the most insight into the poten-
+tial of latent skill decomposition methods for scaling simulation-to-real transfer in
+robotics. The method allows us to reduce a complex control problem–joint-space
+control to achieve task-space objectives–into a simpler one: control in latent skill-
+space to achieve task-space objectives.
+We found that the method performs best on new skills which are interpolations
+of existing skills. We pre-trained on just eight reaching skills with full end-to-end
+learning in simulation, and all skills were always trained starting from the same
+initial position. Despite this narrow initialization, our method learned a latent rep-
+resentation which allowed later algorithms to quickly ﬁnd policies which reach to
+virtually any goal inside the manifold of the pre-training goals. Composed policies
+
+================================================================================
+PAGE 10
+================================================================================
+
+10
+R. Julian, E. Heiden, Z. He, H. Zhang, et al.
+were also able to induce non-colliding joint-space motion plans between pre-trained
+goals (Fig. 5).
+Secondly, a major strength of the method is its ability to combine with a vari-
+ety of existing, well-characterized algorithms for robotic autonomy. In addition to
+model-free reinforcement learning, we successfully used manual programming (in-
+terpolation) and search-based planning on the latent space to quickly reach both
+goals and sequences of goals that were unseen during pre-training (Figs. 5, 8, and
+9). Interestingly, we found that the latent space is useful for control not only in its
+continuous form, but also via a discrete approximation formed by the mean latent
+vectors of the pre-training skills. This opens the method to combination with large
+array of efﬁcient discrete planning and optimization algorithms, for sequencing low-
+level skills to achieve long-horizon, high-level goals.
+Conversely, algorithms which operate on full continuous spaces can exploit the
+continuous latent space. We ﬁnd that a DDPG-based composer with access only to
+a discrete latent space (formed from the latent means of eight pre-trained reaching
+skills and interpolations of those skills) is signiﬁcantly outperformed by a DDPG
+composer that leverages the entire embedding space as its action space (Fig. 10).
+This implies that the embedding function contains information on how to achieve
+skills beyond the instantiations the skill policy was pre-trained on.
+Fig. 10 Training returns for
+a composing policy using an
+embedding trained on eight-
+goal reacher to reach a new
+point between the trained
+goals.
+0
+100
+200
+300
+400
+Steps
+−40
+−30
+−20
+−10
+0
+10
+Average Return
+Training Progress
+Full embedding
+Interpolated latents
+The method in its current form has two major challenges.
+First is the difﬁculty of the simulation-to-real transfer problem even in the single-
+skill domain. We found in the Sawyer box-pushing experiment (Fig. 7) that our abil-
+ity to train transferable policies was limited by our simulation environment’s ability
+to accurately model friction. This is a well-known weakness in physics simulators
+for robotics. A more subtle challenge is evident in Figure 4, which shows that our
+reaching policy did not transfer with complete accuracy to the real robot despite it
+being free-space motion task. We speculate that this is a consequence of the policy
+overﬁtting to the latent input during pre-training in simulation. If the skill latent vec-
+tor provides all the information the policy needs to execute an open-loop trajectory
+to reach the goal, it is unlikely to learn closed-loop behavior.
+The second major challenge is constraining the properties of the latent space,
+and reliably training good embedding functions, which we found somewhat unsta-
+ble and hard to tune. The present algorithm formulation places few constraints on
+the algebraic and geometric relationships between different skill embeddings. This
+leads to counterintuitive results, such as the mean of two pushing policies pushing
+in the expected direction but with unpredictable magnitude (Fig. 8), or the latent
+
+================================================================================
+PAGE 11
+================================================================================
+
+Scaling simulation-to-real transfer by learning composable robot skills
+11
+vector which induces a reach directly between two goals (e.g A and B) actually re-
+siding much closer to the latent vector for goal A than for goal B (Fig. 5). This lack
+of constraints also makes it harder for composing algorithms to plan or learn in the
+latent space.
+5 Conclusion
+Our experiments illustrate the promise and challenges of applying of state-of-the-
+art deep reinforcement learning to real robotics problems. For instance, our policies
+were able to learn and generalize task-space control and even motion planning skills,
+starting from joint-space control, with no hand-engineering for those use cases. Si-
+multaneously, the training and transfer process requires careful engineering and
+some hand-tuning. In the case of simulation-to-real techniques, our performance
+is also bounded by our ability to build and execute reasonable simulations of our
+robot and its environment, which is not a trivial task.
+In future work, we plan to study how to learn skill embedding functions more
+reliably and with constraints which make them even more amenable to algorith-
+mic composition, and further exploring how to learn and plan in latent space effec-
+tively. We also plan to combine our method with other transfer learning techniques,
+such as dynamics randomization [20], to improve the transfer quality of embed-
+ded skill policies in future experiments. Our hope is to reﬁne the method into a
+easily-applicable method for skill learning and reuse. We also look forward to fur-
+ther exploring the relationship between our method and meta-learning techniques,
+and the combination of our method with techniques for learning representations of
+the observation space.
+6 Acknowledgements
+The authors would like to thank Angel Gonzalez Garcia, Jonathon Shen, and Chang
+Su for their work on the garage2 reinforcement learning for robotics framework, on
+which the software for this work was based. This research was supported in part by
+National Science Foundation grants IIS-1205249, IIS-1017134, EECS-0926052, the
+Ofﬁce of Naval Research, the Okawa Foundation, and the Max-Planck-Society. Any
+opinions, ﬁndings, and conclusions or recommendations expressed in this material
+are those of the author(s) and do not necessarily reﬂect the views of the funding
+organizations.
+References
+1. P.A. Cooper. Paradigm shifts in designed instruction: From behaviorism to cognitivism to
+constructivism. Educational technology, 33(5):12–19, 1993.
+2. G.L. Drescher. Made-up minds: a constructivist approach to artiﬁcial intelligence. MIT press,
+1991.
+2 https://github.com/rlworkgroup/garage
+
+================================================================================
+PAGE 12
+================================================================================
+
+12
+R. Julian, E. Heiden, Z. He, H. Zhang, et al.
+3. T.P. Lillicrap, J.J. Hunt, A. Pritzel, N. Heess, T. Erez, Y. Tassa, D. Silver, and D. Wierstra.
+Continuous control with deep reinforcement learning. CoRR, abs/1509.02971, 2015.
+4. V. Mnih, K. Kavukcuoglu, D. Silver, A.A. Rusu, J. Veness, M.G. Bellemare, A. Graves,
+M. Riedmiller, A.K. Fidjeland, G. Ostrovski, S. Petersen, C. Beattie, A. Sadik, I. Antonoglou,
+H. King, D. Kumaran, D. Wierstra, S. Legg, and D. Hassabis. Human-level control through
+deep reinforcement learning. Nature, 518(7540):529–533, 2015.
+5. S. Levine, C. Finn, T. Darrell, and P. Abbeel. End-to-end training of deep visuomotor policies.
+JMLR, 17(1):1334–1373, 2016.
+6. Y. Chebotar, K. Hausman, M. Zhang, G. Sukhatme, S. Schaal, and S. Levine. Combining
+model-based and model-free updates for trajectory-centric reinforcement learning. 2017.
+7. S. Gu, E. Holly, T. Lillicrap, and S. Levine. Deep reinforcement learning for robotic manipu-
+lation with asynchronous off-policy updates. In ICRA. IEEE, 2017.
+8. Y. Duan, X. Chen, J. Schulman, and P. Abbeel. Benchmarking Deep Reinforcement Learning
+for Continuous Control. arXiv, 48:14, 2016.
+9. S. Levine, P. Pastor, A. Krizhevsky, J. Ibarz, and D. Quillen. Learning hand-eye coordination
+for robotic grasping with deep learning and large-scale data collection. IJRR, 37(4-5):421–
+436, 2018.
+10. K. Hausman, J.T. Springenberg, Z. Wang, N. Heess, and M. Riedmiller. Learning an embed-
+ding space for transferable robot skills. In ICLR, 2018.
+11. A. Gupta, R. Mendonca, Y. Liu, P. Abbeel, and S. Levine. Meta-reinforcement learning of
+structured exploration strategies. CoRR, abs/1802.07245, 2018.
+12. B. Eysenbach, A. Gupta, J. Ibarz, and S. Levine. Diversity is all you need: Learning skills
+without a reward function. CoRR, abs/1802.06070, 2018.
+13. N. Heess, G. Wayne, Y. Tassa, T. Lillicrap, M. Riedmiller, and D. Silver. Learning and transfer
+of modulated locomotor controllers. CoRR, abs/1610.05182, 2016.
+14. T. Haarnoja, K. Hartikainen, P. Abbeel, and S. Levine. Latent space policies for hierarchical
+reinforcement learning. CoRR, abs/1804.02808, 2018.
+15. J. D. Co-Reyes, Y. Liu, A. Gupta, B. Eysenbach, P. Abbeel, and S. Levine. Self-Consistent
+Trajectory Autoencoder: Hierarchical Reinforcement Learning with Trajectory Embeddings.
+ArXiv e-prints, June 2018.
+16. P. Pastor, M. Kalakrishnan, L. Righetti, and S. Schaal. Towards associative skill memories. In
+Humanoids, Nov 2012.
+17. E. Rueckert, J. Mundo, A. Paraschos, J. Peters, and G. Neumann. Extracting low-dimensional
+control variables for movement primitives. In ICRA, May 2015.
+18. A.A. Rusu, N.C. Rabinowitz, G. Desjardins, H. Soyer, J. Kirkpatrick, K. Kavukcuoglu, R. Pas-
+canu, and R. Hadsell. Progressive neural networks. CoRR, abs/1606.04671, 2016.
+19. J. Rajendran, P. Prasanna, B. Ravindran, and M.M. Khapra. ADAAPT: A deep architecture
+for adaptive policy transfer from multiple sources. CoRR, abs/1510.02879, 2015.
+20. X.B. Peng, M. Andrychowicz, W. Zaremba, and P. Abbeel. Sim-to-real transfer of robotic
+control with dynamics randomization. CoRR, abs/1710.06537, 2017.
+21. F. Sadeghi and S. Levine. CAD2RL: Real single-image ﬂight without a single real image. In
+RSS, 2017.
+22. E. Tzeng, C. Devin, J. Hoffman, C. Finn, X. Peng, S. Levine, K. Saenko, and T. Darrell. To-
+wards adapting deep visuomotor representations from simulated to real environments. CoRR,
+abs/1511.07111, 2015.
+23. O. Kroemer and G.S. Sukhatme. Learning relevant features for manipulation skills using
+meta-level priors. CoRR, abs/1605.04439, 2016.
+24. John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal
+policy optimization algorithms. CoRR, abs/1707.06347, 2017.
+25. MuJoCo: A physics engine for model-based control. In IROS, 2012.

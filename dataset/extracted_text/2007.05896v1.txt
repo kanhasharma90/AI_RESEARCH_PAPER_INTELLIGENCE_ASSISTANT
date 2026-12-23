@@ -1,0 +1,2265 @@
+PAPER ID: 2007.05896v1
+NUMBER OF PAGES: 19
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+Evan Zheran Liu 1 2 † Ramtin Kermati 1 Sudarshan Seshadri 1 Kelvin Guu 3 2 Panupong Pasupat 1 2
+Emma Brunskill 1 Percy Liang 1 3
+Abstract
+Model-based reinforcement learning (RL) is ap-
+pealing because (i) it enables planning and thus
+more strategic exploration, and (ii) by decoupling
+dynamics from rewards, it enables fast transfer
+to new reward functions. However, learning an
+accurate Markov Decision Process (MDP) over
+high-dimensional states (e.g., raw pixels) is ex-
+tremely challenging because it requires function
+approximation, which leads to compounding er-
+rors. Instead, to avoid compounding errors, we
+propose learning an abstract MDP over abstract
+states: low-dimensional coarse representations of
+the state (e.g., capturing agent position, ignoring
+other objects). We assume access to an abstrac-
+tion function that maps the concrete states to ab-
+stract states. In our approach, we construct an ab-
+stract MDP, which grows through strategic explo-
+ration via planning. Similar to hierarchical RL ap-
+proaches, the abstract actions of the abstract MDP
+are backed by learned subpolicies that navigate
+between abstract states. Our approach achieves
+strong results on three of the hardest Arcade
+Learning Environment games (MONTEZUMA’S
+REVENGE, PITFALL!, and PRIVATE EYE), in-
+cluding superhuman performance on PITFALL!
+without demonstrations. After training on one
+task, we can reuse the learned abstract MDP for
+new reward functions, achieving higher reward
+in 1000x fewer samples than model-free methods
+trained from scratch.1
+†Work done as a member of the Google AI Residency Pro-
+gram (g.co/airesidency)
+1Department of Computer Sci-
+ence, Stanford University, Stanford, California 2Google Research,
+Mountain View, California, USA 3Department of Statistics, Stan-
+ford University, Stanford, California. Correspondence to: Evan
+Zheran Liu <evanliu@cs.stanford.edu>.
+1 Videos of our trained agent: https://sites.google.
+com/view/abstract-models/home
+1. Introduction
+Model-based reinforcement learning (RL) offers two advan-
+tages: First, one can plan under a dynamics model, which
+produces a strategic exporation policy (Brafman & Tennen-
+holtz, 2002), which is crucial for high-dimensional, sparse
+reward settings. Second, if we want to solve multiple tasks
+(e.g., loading or unloading the dishwasher) that share the
+same dynamics (e.g., physics) but differ only in the reward
+function, the dynamics learned from a single task can be
+ported directly to other tasks without additional learning
+(Laroche & Barlier, 2017). However, learning accurate
+models in high-dimensional state spaces is extremely chal-
+lenging. As one must resort to function approximation, any
+errors in the model compound (Talvitie, 2014; 2015) across
+multiple timesteps when one tries to use the model for plan-
+ning, resulting in wildly inaccurate long-term predictions
+(Oh et al., 2015; Finn et al., 2016; Chiappa et al., 2017).
+Inspired by state abstraction from hierarchical reinforcement
+learning (Sutton et al., 1999; Dietterich, 2000b; Andre &
+Russell, 2002) we propose a method, which we call Abstract
+Exploration (ABSPLORE), for learning an abstract MDP
+which avoids compounding errors using a manager and
+worker. We assume access to an abstraction function (Li
+et al., 2006; Singh et al., 1995; Dietterich, 1998), which
+maps a high-dimensional concrete state (e.g. all pixels on
+the screen) to a low-dimensional abstract state (e.g. the
+position of the agent). We aim to learn an (abstract) Markov
+Decision Process (MDP) (Section 2) over this abstract state
+space as follows: A manager maintains an abstract MDP
+over a subset of all possible abstract states which we call
+the known set, which is grown over time (Section 3). The
+crucial property we enforce is that this abstract MDP is
+highly accurate and near deterministic on the known set,
+so we can revisit novel state regions via planning while
+avoiding compounding errors.
+Concurrently, we learn a worker policy that the manager
+uses to transition between abstract states (Section 4). The
+worker policy operates on concrete states; its goal is to hide
+the messy details of the real world from the manager (e.g.,
+jumping over monsters) so that the manager has a much
+simpler planning problem (e.g., traversing between two lo-
+cations). In our approach, the worker keeps an inventory of
+arXiv:2007.05896v1  [cs.LG]  12 Jul 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+Figure 1:
+Illustration of the abstract MDP on MON-
+TEZUMA’S REVENGE. We have superimposed a white grid
+on top of the original game. At any given time, the agent
+is in one of the grid cells – each grid cell is an abstract
+state. In this example, the agent starts at the top of a ladder
+(yellow dot). The worker then navigates transitions (abstract
+actions) between abstract states (green arrows) to follow a
+plan made by the manager (red dots).
+skills (i.e., options (Sutton et al., 1999)), each of which is a
+neural network subpolicy; the worker assigns an appropriate
+skill for each transition between abstract states. In this way,
+the worker does not “forget” (Kirkpatrick et al., 2017), and
+we ensure monotonic progress in learning the abstract MDP.
+We evaluate the strategic exploration of ABSPLORE on
+the Arcade Learning Environment (ALE) (Bellemare et al.,
+2013) games with the sparsest rewards: MONTEZUMA’S
+REVENGE, PITFALL!, and PRIVATE EYE. In PITFALL!,
+ABSPLORE achieves the superhuman performance without
+demonstrations. It also achieves strong results on MON-
+TEZUMA’S REVENGE and PRIVATE EYE, although it is not
+directly comparable many prior approaches, because it uses
+additional RAM state information in its abstraction function.
+Additionally, ABSPLORE can use the learned dynamics of
+the abstract MDP to transfer to new reward functions with-
+out re-training. When evaluated on new reward functions
+never seen during training, ABSPLORE achieves over 3x the
+reward in 1000x fewer samples than model-free methods
+explicitly trained on the new rewards from scratch.
+2. Abstract Markov Decision Processes
+We assume the world is an unknown episodic ﬁnite-horizon
+MDP with (concrete) states x ∈X and actions a ∈A. We
+further assume we have a simple predeﬁned state abstrac-
+tion function mapping concrete states x to abstract states
+s = φ(x). In MONTEZUMA’S REVENGE, for instance, a
+concrete state contains the pixels on the screen, while the
+corresponding abstract state contains the agent’s position
+and inventory (Figure 1). We assume that reward only de-
+pends on the abstract states: taking any action transitioning
+from concrete state x to x′ leads to reward R(φ(x), φ(x′)).
+Model-based approaches promise strategic exploration via
+s0
+s1
+s3
+s5
+s6
+…
+…
+s4
+s7
+s2
+(a)
+s0
+s1
+s3
+s5
+s6
+…
+…
+s4
+s7
+s2
+(b)
+Figure 2: (a) Circles represent abstract states. Shaded cir-
+cles represent states within the known set. The manager
+navigates the agent to the fringe of the known set (s3), then
+randomly explores with πd to discover new candidate tran-
+sitions near s3 (dotted box). (b) The worker extends the
+abstract MDP by learning to navigate the newly discovered
+candidate transitions (dotted arrows).
+planning and fast transfer to tasks with shared dynamics,
+but learning an accurate model over high-dimensional state
+spaces is challenging. To avoid compounding errors from
+function approximation, we propose to construct an abstract
+MDP over the abstract states deﬁned by φ, which serves as a
+low-dimensional representation of the world (we refer to the
+original MDP, the world, as the concrete MDP). Concretely,
+the abstract MDP consists of:
+• Known set S: a set of abstract states, that can be
+reached (reliably) by executing abstract actions from
+the start state.
+• Abstract actions G: abstract actions go(s, s′) ∈G,
+which will be backed by a worker policy that output
+sequences of concrete actions.
+• Abstract dynamics and rewards (P, R): With proba-
+bility P(s′|go(s, s′), s), executing go(s, s′) at abstract
+state s yields a concrete trajectory (x0, x1, · · · , xT )
+with s = φ(x0) and s′ = φ(xT ), and reward R(s, s′).
+Our proposed approach, ABSPLORE, learns the abstract
+MDP as follows: A manager maintains the known set and
+estimates of the dynamics ˆP and rewards ˆR (Section 3)
+with the key property that ˆP and ˆR are accurate on the
+S and G (the current abstract MDP), so the manager can
+plan accurately using the abstract MDP over signiﬁcant
+time horizons without suffering from compounding errors.
+Concurrently, we learn a worker policy π(a | x, (s, s′))
+which backs the abstract actions of the abstract MDP (Sec-
+tion 4). The worker deals with the messy details of the
+concrete states and actions, outputting concrete actions a
+conditioned on the concrete state x to implement the abstract
+
+================================================================================
+PAGE 3
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+Algorithm 1 MANAGER
+1: while abstract MDP not fully constructed do
+2:
+Compute the candidate exploration goals N ∪{(s, s′) ∈
+C : s ∈S}
+3:
+Score all candidates and select highest priority candidate c
+4:
+(c ∈C is either a transition (s, s′) or an abstract state s)
+5:
+Compute a plan go(s0, s1), go(s1, s2), · · · , go(sT −1, sT =
+s) with model
+6:
+for t = 1 to T do
+7:
+Call worker to execute go(st−1, st)
+8:
+end for
+9:
+if c is a transition (s, s′) to learn then
+10:
+reward, success ←LEARNWORKER(s, s′)
+11:
+Update dynamics model ˆP(s, s′) ←success rate of past
+Ntransition attempts
+12:
+Update rewards model ˆR(s, s′) ←reward
+13:
+else
+14:
+# c is an abstract state s to explore
+15:
+transitions ←DISCOVERTRANSITIONS()
+16:
+Add transitions to C
+17:
+end if
+18: end while
+action go(s, s′), allowing the manager to operate purely on
+abstract states and abstract actions; the action go(s, s′) is ex-
+actly calling the worker at a concrete state x with φ(x) = s
+on (s, s′).
+The manager obtains a set of candidate transitions C =
+{(s, s′) : navigating from s to s′ is possible} to grow the
+abstract MDP via randomized exploration at the fringes of
+the known set (Figure 2a). Then, the worker trains on the
+candidate transitions (s, s′) from C until it can reliably tra-
+verse from s to s′, at which point it adds the action go(s, s′)
+to the action set G (Figure 2b). The worker maintains an
+invariant that the action set G only contains reliable actions:
+actions go(s, s′) such that P(s′ | go(s, s′), s) ≥1 −δ.
+This enables the manager to easily revisit the fringes of the
+known set for discovering new candidate transitions. To en-
+sure actions in G do not later become unreliable from further
+updating the worker (forgetting), violating the invariant, the
+worker learns a separate skill (neural subpolicy) for each
+action, reusing skills when possible.
+3. Learning the Abstract MDP
+The manager grows the abstract MDP by adding new ac-
+tions to G. It does this in three main steps: (i) it discovers
+new candidate transition (s, s′) between nearby abstract
+states s and s′ by randomly exploring around novel states
+in the known set N ⊂S (Section 3.1); (ii) it calls the
+worker on a candidate transition (s, s′) ∈C to learn the
+abstract action go(s, s′): i.e., drive the worker’s success rate
+P(s′|go(s, s′), s) toward 1; and (iii) it updates the dynamics
+model ˆP(s, s′)2, representing the success rate of abstract
+2For simplicity, the worker estimates ˆP(s, s′) instead of
+action go(s, s′), and rewards model ˆR(s, s′) (Algorithm 1).
+The manager alternates between (i) and (ii) by maintaining
+a prioritized list of exploration goals (Section 3.2), where
+each goal is either to discover new transitions around a
+novel state s ∈N or call the worker to learn a candi-
+date transition starting in the known set: (s, s′) ∈C with
+s ∈S. On each episode, the manager selects the highest-
+priority goal (e.g., the candidate transition (s, s′)) (lines
+2 - 4), and navigates to the relevant abstract state (e.g.,
+s) via planning with its dynamics model (e.g., the plan
+go(s0, s1), · · · , go(sT −1, sT = s)) (lines 5 - 8). Then it ex-
+ecutes the selected exploration goal (e.g., the worker trains
+on (s, s′)) (line 10). Finally, the manager updates its model
+as follows: It estimates ˆP(s, s′) as the success rate of the
+worker’s past Ntransition attempts to traverse (s, s′) (line
+11), and updates ˆR(s, s′) as the reward accumulated from
+the ﬁrst successful worker traversal of (s, s′) (line 12).
+3.1. Discovering New Transitions
+Unlike the typical model-based RL setting, where the ac-
+tions are known, learning the abstract MDP requires simul-
+taneously learning actions for its action set G. Thus, the
+manager must discover candidate transition (s, s′) ∈C for
+the worker to learn as actions go(s, s′).
+To discover new candidate transitions, the manager revisits a
+novel abstract state s ∈N (selected according Section 3.2),
+where novel states are those that have been visited few times:
+N = {s ∈S : n(s) < Nvisit}. Then it follows a simple
+policy πd(at|x0:t, a0:t−1) for Td timesteps and records the
+transitions it observes (Algorithm 3). The policy πd out-
+puts randomized concrete actions at conditioned on the past
+concrete states x0:t and past concrete actions a0:t−1, where
+φ(x0) = s. During those Td timesteps, the manager adds the
+observed transitions (φ(x0), φ(x1)), · · · (φ(xT −1), φ(xT )),
+to C. Additionally, due to imperfections in the abstraction
+function, certain candidate transitions may be difﬁcult or im-
+possible for the worker to learn. To avoid getting stuck, the
+manager also adds “long-distance” transitions to C: (s, s′)
+pairs for which the manager did not directly transition from
+s to s′, but indirectly did so through a sequence of interme-
+diate states (s0 = s, s1, · · · , sT = s′). Letting d(s, s′) be
+the length of the shortest such path, the manager adds all
+transitions (s, s′) with d(s, s′) ≤dmax to C.
+Navigating to new states often requires repeating the same
+action multiple times (e.g., going down the hallway requires
+going right many times), so we bias our exploration policy
+toward repeated actions. At each timestep, πd uniformly
+samples a concrete action and a number between 1 and
+Trepeat, and repeats the action the sampled number of times.
+ˆP(s′|s, go(s, s′)), effectively treating all failures of go(s, s′) nav-
+igating to different abstract state s′′̸ = s′ equally.
+
+================================================================================
+PAGE 4
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+3.2. Choosing an Exploration Goal
+The manager grows the abstract MDP by alternating be-
+tween executing exploration goals of two types: (i) discover
+new transitions around a novel abstract state s ∈N and
+(ii) call the worker to learn a candidate transition starting in
+the known set: (s, s′) ∈C with s ∈S (it must start in the
+known set, so that the manager can navigate to the start by
+planning). To choose which goal it executes each episode,
+the manager scores all goals with a priority function and
+chooses the goal with the highest priority. Our theoretical
+results (Section 5) hold for any priority function that eventu-
+ally chooses all exploration goals. In practice, we prioritize
+novel abstract states by their visit count, prioritizing the
+abstract states that have been visited fewer times, yielding
+the priority function fn(s) = −n(s).
+We prioritize the candidate transitions that are easy to learn
+(for fast growth of the abstract MDP) and bottleneck candi-
+date transitions, transitions that, when learned, enable learn-
+ing further transitions. Candidate transitions that are shorter
+and are already successfully being traversed by the worker
+tend to be easier. Hence, we estimate how easy a candidate
+transition is with: λ1nsucc(s, s′) −nfail(s, s′) −d(s, s′)2,
+where nsucc is the number of times the worker has suc-
+cessfully traversed (s, s′) and nfail is the number of times
+the worker has failed in traversing (s, s′). A candidate
+(s, s′) transition is a bottleneck if learning it is the only
+way to reach new abstract states: i.e., there is another ab-
+stract state s′′ with (s′, s′′) ∈C and no other candidate
+transitions end in s′′. Altogether, we prioritize a candidate
+transition as fc(s, s′) = λ1nsucc(s, s′) −nfail(s, s′) −
+d(s, s′)2 + Ib(s, s′)λ2 + λ3, where Ib(s, s′) is an indica-
+tor that is 1 if (s, s′) is a bottleneck and λ3 is a constant
+to weight candidate transitions differently from novel ab-
+stract states. Additionally, to prioritize goals with high re-
+ward, we deﬁne f ′
+n(s) = fn(s) + R(s0, s) and f ′
+c(s, s′) =
+fc(s, s′) + R(s0, s), where R(s0, s) is the reward received
+by planning to go from the initial abstract state s0 to s. Then,
+the manager alternates switches between f and f ′.
+4. Learning the Worker Policy
+The worker handles the messy details of concrete states
+and concrete actions so that the manager can plan over the
+much simpler abstract state space. It accomplishes this by
+learning the subtask of reliably traversing transitions (s, s′)
+from the manager’s candidate transitions C, thus forming
+actions go(s, s′) in the action set G of the abstract MDP.
+The worker helps maintain two key properties: First, to
+enable the manager to easily visit any abstract state in the
+known set, the worker maintains the invariant that all actions
+go(s, s′) ∈G are reliable (i.e., P(s′ | go(s, s′), s) ≥1 −δ).
+Second, it learns transitions in a way that preserves the
+Markov property of the abstract MDP.
+Algorithm 2 LEARNWORKER(s, s′, x0)
+Require: a transition (s, s′) to learn, called at concrete state x0
+with φ(x0) = s
+1: Set worker horizon H = d(s, s′) × Hworker
+2: Choose a0 ∼πw(x0, (s, s′)) = πI(s,s′)(x0, s′)
+3: for t = 1 to H do
+4:
+Observe concrete state xt, extrinsic reward rE
+t
+5:
+Compute worker intrinsic reward rI
+t = R(s,s′)(xt|s′)
+6:
+Update worker on (xt−1, at−1, rI
+t , xt)
+7:
+Choose at ∼πw(xt, (s, s′)) = πI(s,s′)(xt, s′)
+8: end for
+9: Compute success = I[rI
+1 + · · · + rI
+H ≥Rhold]
+10: if ˆP(s, s′) ≥1 −δ then
+11:
+Freeze worker’s skill πI(s,s′)
+12:
+Add go(s, s′) to abstract MDP
+13: end if
+14: Return extrinsic reward rE
+1 + · · · + rE
+H, success
+While it possible to learn a single policy for all transitions, it
+is tricky to ensure that all actions stay reliable, since learning
+new transitions can have deleterious effects on previously
+learned transitions. Instead, the worker maintains an inven-
+tory of skills (Section 4.1), where each transition is learned
+by a single skill, sharing the same skill amongst many tran-
+sitions when possible. The worker uses these skills to form
+the action set of the abstract MDP following Algorithm 2:
+When the manager calls the worker on a transition (s, s′),
+the worker selects the appropriate skill from the skill inven-
+tory and begins an episode of the subtask of traversing s to
+s′ (Section 4.2) (lines 1 - 8). During the skill episode, the
+skill receives intrinsic rewards, successfully completes the
+subtask if it navigates to s′ and meets the worker’s holding
+heuristic, a heuristic for maintaining the Markov property
+by ensuring that the worker has not navigated to a concrete
+state requiring time information unobserved in the abstract
+state (line 9). The worker adds the action go(s, s′) to the
+abstract MDP once it learns to reliably traverse (s, s′) (e.g.,
+ˆP(s, s′) ≥1 −δ) (lines 10 - 13).
+4.1. Skill Repository
+The worker’s skill inventory I indexes skills so that the
+skill at index I(s, s′) reliably traverses transition (s, s′).
+Each skill is a goal-conditioned subpolicy πI(s,s′)(a|x, s′),
+which produces concrete actions a conditioned on the cur-
+rent concrete state x and the goal abstract state s′. When
+the worker traverses a transition (s, s′), it calls on the
+corresponding skill until the transition is traversed: i.e.,
+πw(a|x, (s, s′)) = πI(s,s′)(a|x, s′).
+When learning a new transition (s, s′), the worker ﬁrst tries
+to reuse its already learned skills from the skill inventory.
+For each skill πi in the skill inventory, it measures the suc-
+cess rate of πi on the new transition (s, s′) over Ntransition
+attempts. If the success rate exceeds the reliability threshold
+
+================================================================================
+PAGE 5
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+1 −δ for any skill πi, it updates the skill repository to reuse
+the skill: I(s, s′) ←πi. Otherwise, if no already learned
+skill can reliably traverse the new transition, the worker
+creates a new skill and trains it to navigate the transition by
+optimizing intrinsic rewards (Section 4.2).
+4.2. Worker Subtask
+Given a candidate transition (s, s′), the worker’s subtask is
+to navigate from abstract state s to abstract state s′, form-
+ing the actions in the abstract MDP. Each episode of this
+subtask consists of d(s, s′) × Hworker timesteps (longer
+transitions need more timesteps to traverse), where the re-
+ward at each timestep is R(s,s′)(xt) = 1 if the skill has
+successfully reached the end of the transition (φ(xt) = s′)
+and 0 otherwise. These episodes additionally terminate
+if the main episode terminates or if the manager receives
+negative environment reward.
+When solving these subtasks, the worker must be careful not
+to violate the Markov property. In particular, the concrete
+state may contain critical time information unobserved in
+the abstract state. For example, consider the task of jumping
+over a dangerous hole, consisting of three abstract states: s1
+(the cliff before the hole), s2 (the air above the hole), and s3
+(the solid ground on the other side of the hole). The worker
+might incorrectly assume that it can reliably traverse from
+s1 to s2 by simply walking off the cliff. But adding this as
+a reliable transition to the abstract MDP causes a problem:
+there is now no way to successfully traverse from s2 to s3
+due to missing timing information in the abstract state (i.e.,
+the worker will soon fall), violating the Markov property.
+On navigating a transition (s, s′), the worker avoids this
+problem by navigating to s′ and then checking for missing
+timing information with the holding heuristic. The idea is
+that if critical timing information is missing, that timing
+information would eventually cause the abstract state to
+change (e.g., in the example, the worker would eventually
+hit the bottom and die). Consequently, if the worker can
+stay in s′ for many timesteps, then the timing must not be
+important. This corresponds to only declaring the episode
+as a success if the worker accumulates at least Rhold reward
+(equivalent to being in s′ for Rhold timesteps).
+Any RL algorithm can be used to train the skills to perform
+this subtask. We choose to represent each skill as a Dueling
+DDQN (van Hasselt et al., 2016; Wang et al., 2016). For
+faster training, the skills use self-imitation (Oh et al., 2018)
+to more quickly learn from previous successful episodes,
+and count-based exploration similar to (Bellemare et al.,
+2016) to more quickly initially discover skill reward. Since
+the skill inventory can contain many skills, we save parame-
+ters by occasionally using pixel-blind skills. Appendix A.3
+fully describes our skill training and architecture.
+5. Formal Analysis
+We analyze the sample complexity (Kakade et al., 2003) of
+ABSPLORE, the number of samples required to, with high
+probability, learn a policy achieving near-optimal reward.
+Standard tabular setting results (e.g., MBIE-EB (Strehl &
+Littman, 2008)) guarantee learning a near-optimal policy,
+but require a number of timesteps polynomial in the size
+of the state space, which is vacuous in the deep RL setting,
+with exponentially large state spaces (e.g., > 10100 states).
+In contrast, assuming that our neural network policy class
+is rich enough to represent all necessary skills, with high
+probability, our approach can learn a near-optimal policy
+on a subclass of MDPs in time and space polynomial in the
+size of the abstract MDP (details in Appendix F). The key
+intuition is that instead of learning a single long-horizon
+task, ABSPLORE learns many short-horizon subtasks of nav-
+igating from one abstract state to another. This is critical, as
+many deep RL algorithms (e.g. ϵ-greedy) require a number
+of samples exponential in the time horizon to solve a task.
+6. Experiments
+Following (Aytar et al., 2018), we empirically evaluate our
+approach on three of the most challenging games from the
+ALE (Bellemare et al., 2013): MONTEZUMA’S REVENGE,
+PITFALL!, and PRIVATE EYE. We do not evaluate on sim-
+pler games (e.g., BREAKOUT), because they are already
+solved by prior state-of-the-art methods (Hessel et al., 2017)
+and do not require sophisticated exploration. We use the
+default ALE setup (Appendix A) and end the episode when
+the agent loses a life. We report rewards from periodic eval-
+uations every 4000 episodes, where the manager plans for
+optimal reward in the currently constructed abstract MDP.
+We average our approach over 4 seeds and report 1 standard
+deviation error bars in the training curves. Our experiments
+use the same set of hyperparameters (Appendix A.1) across
+all three games, where the hyperparameters were exclusively
+and minimally tuned on MONTEZUMA’S REVENGE.
+To decouple learning an abstraction from effectively lever-
+aging abstraction, we use the RAM state (available through
+the ALE simulator) to extract the bucketed location of the
+agent and the agent’s inventory for our abstraction function.
+Roughly, this distinguishes states where the agent is in dif-
+ferent locations or has picked up different items, but doesn’t
+distinguish states where other details differ (e.g. monster
+positions or obstacle conﬁgurations). Notably, the abstract
+state function does not specify what each part of the abstract
+state means, and the agent does not know the entire abstract
+state space beforehand. We describe the exact abstract states
+in Appendix A.2. Section 6.5 also presents a promising di-
+rection for automatically learning the abstraction.
+
+================================================================================
+PAGE 6
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+6.1. Transfer to New Reward Functions
+A key beneﬁt of learning a dynamics model is that it can
+facilitate transfer to other reward functions (tasks). If a new
+abstract reward function is directly provided, ABSPLORE
+can perform 0-shot transfer, by computing a good policy
+with the learned dynamics and new rewards. We show here
+that even if the new reward function is unknown, by leverag-
+ing the learned abstract MDP dynamics model, ABSPLORE
+can quickly transfer to reward functions that were not seen
+during training. It does this by revisiting the abstract MDP’s
+transitions to update the rewards model with the newly ob-
+served reward, and then computing a policy that achieves
+high reward under the new reward function via planning.
+To evaluate this, we ﬁrst train ABSPLORE on the standard
+reward function in MONTEZUMA’S REVENGE. Then, we
+transfer to 3 new reward functions: (e.g., kill spider, which
+requires the agent to navigate through 5 rooms to pick up and
+save a sword for the spider in room 13.) We compare with
+SmartHash (Tang et al., 2017)3, trained from scratch directly
+on the new reward functions for 1B (1000M) frames. Us-
+ing 1000x fewer frames, ABSPLORE successfully transfers:
+achieving about 3x as much reward as SmartHash. This
+transfer can only achieve optimality if the learned abstract
+MDP contains all the necessary abstract states in the known
+set and if the new rewards only depend on the abstract states
+(i.e., reward of transitioning from x to x′ is R(φ(x), φ(x′)).
+However, ABSPLORE can still perform well even if these
+conditions are not met, highlighting the ability of model-
+based algorithms like ours to quickly transfer to new tasks in
+the same domain. We describe the details in Appendix D.2.
+6.2. Strategic Exploration
+MONTEZUMA’S REVENGE, PITFALL!, and PRIVATE EYE
+have extremely sparse rewards (often hundreds of timesteps
+elapse between rewards) and thus require strategic explo-
+ration to solve. We compare ABSPLORE with two main
+baselines:
+• AbsHash: a direct adaptation of SmartHash, which
+uses the same RAM information as ABSPLORE to per-
+form count-based exploration on abstract states (see
+(Tang et al., 2017) for details).
+• The non-demonstration state-of-the-art approaches
+when these experiments were conducted: in MON-
+TEZUMA’S REVENGE, we compare with RND (Burda
+et al., 2018); in PITFALL!, we compare with SOORL
+(Keramati et al., 2018), which is the ﬁrst non-
+demonstration approach to achieve positive reward on
+PITFALL!, but requires extensive engineering (much
+3 SmartHash was the state-of-the-art exploration approach
+when these experiments were conducted.
+stronger than RAM state info) to identify and extract
+objects; in PRIVATE EYE, we compare with DQN-
+PixelCNN (Ostrovski et al., 2017).
+Notably, AB-
+SPLORE is not directly comparable to these approaches:
+RND and DQN-PixelCNN do not use RAM informa-
+tion, while SOORL uses even stronger information,
+but we chose the best prior approaches regardless of
+the prior knowledge they use. We also note that meth-
+ods achieving even higher rewards, e.g., GoExplore
+(Ecoffet et al., 2019) and Atari57 (Badia et al., 2020)
+have been released since 2018, when these experiments
+were conducted.
+Figure 3 shows the main results. ABSPLORE far outperforms
+AbsHash, which suggests that ABSPLORE more effectively
+leverages abstraction than prior approaches, and that RAM
+state does not trivialize the task. ABSPLORE is the (concur-
+rent) ﬁrst non-demonstration approach to achieve superhu-
+man performance on PITFALL!, achieving a ﬁnal average
+reward of 9959.6 after 8B frames of training, compared to
+average human performance: 6464 (Pohlen et al., 2018). It
+achieves more than double the reward of SOORL, which
+achieves a maximum reward of 4000 over 100 seeds and a
+mean reward of 80.52, and even signiﬁcantly outperforms
+Ape-X DQfD (Pohlen et al., 2018), which uses high-scoring
+expert demonstrations during training to achieve a ﬁnal
+mean reward of 3997.5. In MONTEZUMA’S REVENGE,
+after 2B training frames, ABSPLORE achieves compara-
+ble but slightly lower average rewards than RND, although
+ABSPLORE continues to improve even late into training
+and shortly exceeds the rewards achieved by RND. In Ap-
+pendix D.3, we present more results on the ability of AB-
+SPLORE to continue to learn without plateauing. In PRIVATE
+EYE, ABSPLORE achieves a mean reward of 32211.5, more
+than double the reward of DQN-PixelCNN, which achieves
+15806.5. Our approach performs even better (60247 at
+200M frames), approaching human performance, when a
+single hyperparameter is changed (Appendix D.4).
+To summarize, ABSPLORE successfully uses the abstract
+MDP for strategic exploration.
+In the three sparsest-
+reward ALE games, ABSPLORE achieves competitive re-
+sults, although not directly comparable with RND and DQN-
+PixelCNN, which do not use access to the RAM info used
+by ABSPLORE. After we ran our experiments, GoExplore
+(Ecoffet et al., 2019), a concurrent approach, using similar
+prior knowledge as RAM info, reported even higher reward:
+about 15x more on MONTEZUMA’S REVENGE and 6x more
+on PITFALL!; the main beneﬁt of ABSPLORE over GoEx-
+plore is its ability to transfer to new tasks and its ability to
+learn the abstract MDP.
+
+================================================================================
+PAGE 7
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+0
+500
+1000
+1500
+2000
+Training Frames (Millions)
+2000
+0
+2000
+4000
+6000
+8000
+10000
+12000
+14000
+Reward
+Montezuma's Revenge
+Absplore (ours)
+AbsHash
+RND
+(a)
+0
+1000
+2000
+3000
+4000
+5000
+6000
+7000
+8000
+Training Frames (Millions)
+2000
+0
+2000
+4000
+6000
+8000
+10000
+12000
+14000
+Reward
+Pitfall
+Absplore (ours)
+AbsHash
+SOORL (Mean of 100 runs)
+SOORL (Best of 100 runs)
+Human
+(b)
+0
+20
+40
+60
+80
+100
+120
+140
+Training Frames (Millions)
+5000
+0
+5000
+10000
+15000
+20000
+25000
+30000
+35000
+40000
+Reward
+Private Eye
+Absplore (ours)
+AbsHash
+DQN-PixelCNN
+(c)
+Figure 3: Comparison of ABSPLORE with non-demonstration state-of-the-art approaches in MONTEZUMA’S REVENGE,
+PITFALL!, and PRIVATE EYE. ABSPLORE achieves superhuman results on PITFALL! without demonstrations.
+6.3. Robustness to Stochasticity
+We additionally evaluate the performance of our approach
+on the recommended (Machado et al., 2017) form of ALE
+stochasticity (sticky actions 25% of the time) on PRIVATE
+EYE (selected because it requires the fewest frames for
+training). Figure 4 compares the performance of our method
+on the stochastic version of PRIVATE EYE with the perfor-
+mance of our method on the deterministic version of PRI-
+VATE EYE. Performance degrades slightly on the stochastic
+version, because the worker’s skills become harder to learn.
+However, both versions outperform the prior state-of-the-
+art DQN-PixelCNN, and the worker is able to successfully
+abstract away stochasticity from the manager in the stochas-
+tic version of the game so that the abstract MDP remains
+near-deterministic.
+6.4. Robustness to Variations in the Abstraction
+Function
+An important feature of ABSPLORE is its ability to perform
+well under many different abstraction functions. This en-
+ables successfully applying it to tasks without searching for
+the perfect abstraction function. To study this, we train AB-
+SPLORE with multiple variants of our abstraction function:
+Our state abstraction function buckets the agent’s (x, y) co-
+ordinates. We obtain variants of it by varying the bucketing
+size: increasing the bucketing size results in fewer, coarser
+abstract states.
+We report results in Figure 5 on ﬁve different bucket sizes
+obtained by scaling the original bucket size by 1
+4, 4
+9, 1, 9
+4,
+and 4. To adjust for the updated bucket sizes, we also scale
+the worker’s skill episode horizon Hworker by the same
+value. ABSPLORE outperforms the prior state-of-the-art
+approach DQN-PixelCNN across the entire range of bucket
+sizes, suggesting that it does not require a highly-tuned state
+abstraction function.
+0
+20
+40
+60
+80
+100
+120
+140
+Training Frames (Millions)
+5000
+0
+5000
+10000
+15000
+20000
+25000
+30000
+35000
+40000
+Reward
+Private Eye
+Absplore (ours) (deterministic)
+Absplore (ours) (stochastic)
+AbsHash
+DQN-PixelCNN
+Figure 4: ABSPLORE continues to outperform the prior
+state-of-the-art on the stochastic version of PRIVATE EYE.
+0
+20
+40
+60
+80
+100
+120
+140
+Training Frames (Millions)
+10000
+0
+10000
+20000
+30000
+40000
+50000
+Reward
+Private Eye
+Absplore (ours) (original bucket size)
+Absplore (ours) (1
+2x bucket size)
+Absplore (ours) (2
+3x bucket size)
+Absplore (ours) (3
+2x bucket size)
+Absplore (ours) (2x bucket size)
+DQN-PixelCNN
+Figure 5: ABSPLORE outperforms the prior state-of-the-art
+on all variants of the abstraction function
+6.5. Automatically Learning the State Abstraction
+While a drawback of ABSPLORE is its use of RAM infor-
+mation for the abstraction function, the Attentive Dynamics
+Model (ADM) (Choi et al., 2018) presents a promising av-
+enue for automatically learn the abstraction without RAM
+information. Speciﬁcally, the key information required from
+the RAM is the agent’s position (the other parts of our ab-
+straction can be inferred from pixels). ADM automatically
+detects the agent’s position from pixels by applying a grid
+over the screen, predicting the action between consecutive
+frames in each grid cell, and learning to attend to the cells
+
+================================================================================
+PAGE 8
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+that best predict the agent’s action. The attention naturally
+focuses on the agent’s location, because the agent’s action
+can only be predicted from the cells containing the agent.
+We compare the abstract states obtained by our RAM state
+abstraction function with those obtained by a modiﬁed ver-
+sion of ADM on over 100K frames throughout the rooms of
+MONTEZUMA’S REVENGE, PITFALL!, and PRIVATE EYE
+and ﬁnd that they yield similar abstract states 75%, 64%,
+and 81% of the time respectively (we defer the detailed
+setup of this experiment to Appendix C). While ADM still
+makes a fair number of errors, these results are a promis-
+ing proof-of-concept that the abstraction function can be
+automatically learned in future work.
+7. Related Work
+In theory, model-based RL offers improved exploration
+(Brafman & Tennenholtz, 2002) and faster transfer to new
+tasks (Laroche & Barlier, 2017). However, in practice,
+model-based approaches (Guo et al., 2014), struggle to
+match the performance of model-free methods (Hessel et al.,
+2017) in high-dimensional state spaces, due to errors in func-
+tion approximation which compound throughout planning.
+More expressive function approximators help for learning
+accurate models in relatively low-dimensional (e.g., < 100
+dimensions) state spaces (Nagabandi et al., 2018), but even
+the best high-dimensional models (Oh et al., 2015; Finn
+et al., 2016) produce poor longterm predictions due to com-
+pounding errors. Other works try to robustly plan with
+imperfect models (Weber et al., 2017; Abbeel et al., 2006;
+Sutton, 1990), but this reduces sample efﬁciency.
+Our work leverages abstraction (Dietterich, 2000a; Li et al.,
+2006) to learn accurate models. While many other works
+(Schmidhuber, 1993; Singh et al., 1995; Vezhnevets et al.,
+2017; Bacon et al., 2017) similarly leverage abstraction,
+they do not learn models, preventing them from planning for
+strategic exploration or fast transfer to new reward functions,
+as we do. Within the body of hierarchical reinforcement
+learning (HRL), two works most relate to ours. Ecoffet et al.
+(2019) concurrently developed GoExplore, which similarly
+progressively discovers new abstract states via randomized
+exploration on the fringes of the known set. Unlike AB-
+SPLORE, GoExplore does not construct a model, which
+enables it to be more sample efﬁcient on a single task, but
+prevents it from transferring to new tasks. Roderick et al.
+(2017) similarly learn models over abstract states and skills,
+but differ in critical design decisions (e.g., sharing param-
+eters between workers, leading to catastrophic forgetting),
+which leads to poor empirical performance.
+8. Conclusion
+This work presents framework for achieving effective strate-
+gic exploration and fast transfer to shared dynamics tasks
+via planning. This is particularly desirable, because many
+tasks are easily speciﬁed with sparse binary reward functions
+(Nair et al., 2017), and thus require strategic exploration.
+Also, many real-world families of tasks share the same dy-
+namics: e.g., navigating the Internet (Shi et al., 2017; Liu
+et al., 2018) or manipulating objects with a robotic arm.
+Whereas prior model-based approaches struggle in high-
+dimensional state spaces, due to compound errors from
+function approximation, ABSPLORE learns an accurate ab-
+stract model over low-dimensional abstract states by lever-
+aging the idea of abstraction from hierarchical RL. This
+brings the drawback of requiring an abstraction function,
+but Section 6.5 presents a promising avenue for future work
+to automatically learn the abstraction function.
+Reproducibility
+Our
+code
+is
+available
+at
+https://github.com/google-research/
+google-research/tree/master/strategic_
+exploration.
+ACKNOWLEDGMENTS
+This work was supported by a Google Research Award and
+a SAIL-Toyota seed grant.
+References
+Abbeel, P., Quigley, M., and Ng, A. Y. Using inaccurate
+models in reinforcement learning. In International Con-
+ference on Machine Learning (ICML), pp. 1–8, 2006.
+Andre, D. and Russell, S. J.
+State abstraction for pro-
+grammable reinforcement learning agents. In Association
+for the Advancement of Artiﬁcial Intelligence (AAAI), pp.
+119–125, 2002.
+Auer, P., Cesa-Bianchi, N., Freund, Y., and Schapire, R. E.
+Gambling in a rigged casino: The adversarial multi-armed
+bandit problem. In International Conference on Robotics
+and Automation (ICRA), pp. 322–322, 1995.
+Aytar, Y., Pfaff, T., Budden, D., Paine, T. L., Wang, Z., and
+de Freitas, N. Playing hard exploration games by watch-
+ing youtube. arXiv preprint arXiv:1805.11592, 2018.
+Bacon, P., Harb, J., and Precup, D. The option-critic archi-
+tecture. In Association for the Advancement of Artiﬁcial
+Intelligence (AAAI), pp. 1726–1734, 2017.
+Badia, A. P., Sprechmann, P., Vitvitskyi, A., Guo, D., Piot,
+B., Kapturowski, S., Tieleman, O., Arjovsky, M., Pritzel,
+A., Bolt, A., et al. Never give up: Learning directed
+
+================================================================================
+PAGE 9
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+exploration strategies. arXiv preprint arXiv:2002.06038,
+2020.
+Bellemare, M., Srinivasan, S., Ostrovski, G., Schaul, T., Sax-
+ton, D., and Munos, R. Unifying count-based exploration
+and intrinsic motivation. In Advances in Neural Infor-
+mation Processing Systems (NeurIPS), pp. 1471–1479,
+2016.
+Bellemare, M. G., Naddaf, Y., Veness, J., and Bowling, M.
+The arcade learning environment: An evaluation plat-
+form for general agents. Journal of Artiﬁcial Intelligence
+Research (JAIR), 47:253–279, 2013.
+Brafman, R. and Tennenholtz, M. R-max-a general poly-
+nomial time algorithm for near-optimal reinforcement
+learning. Journal of Machine Learning Research, pp.
+213–231, 2002.
+Burda, Y., Edwards, H., Storkey, A., and Klimov, O. Ex-
+ploration by random network distillation. arXiv preprint
+arXiv:1810.12894, 2018.
+Chiappa, S., Racaniere, S., Wierstra, D., and Mohamed,
+S. Recurrent environment simulators. arXiv preprint
+arXiv:1704.02254, 2017.
+Choi, J., Guo, Y., Moczulski, M., Oh, J., Wu, N., Norouzi,
+M., and Lee, H. Contingency-aware exploration in re-
+inforcement learning. arXiv preprint arXiv:1811.01483,
+2018.
+Dietterich, T. G. The MAXQ method for hierarchical re-
+inforcement learning. In International Conference on
+Machine Learning (ICML), 1998.
+Dietterich, T. G. Hierarchical reinforcement learning with
+the MAXQ value function decomposition. Journal of
+Artiﬁcial Intelligence Research, pp. 227–303, 2000a.
+Dietterich, T. G. State abstraction in MAXQ hierarchical re-
+inforcement learning. In Advances in Neural Information
+Processing Systems (NeurIPS), pp. 994–1000, 2000b.
+Ecoffet, A., Huizinga, J., Lehman, J., Stanley, K. O.,
+and Clune, J. Go-explore: a new approach for hard-
+exploration problems. arXiv preprint arXiv:1901.10995,
+2019.
+Finn, C., Goodfellow, I., and Levine, S. Unsupervised
+learning for physical interaction through video prediction.
+In Advances in neural information processing systems,
+pp. 64–72, 2016.
+Guo, X., Singh, S., Lee, H., Lewis, R. L., and Wang, X.
+Deep learning for real-time atari game play using ofﬂine
+monte-carlo tree search planning. In Advances in neural
+information processing systems, pp. 3338–3346, 2014.
+Henderson, P., Islam, R., Bachman, P., Pineau, J., Precup,
+D., and Meger, D. Deep reinforcement learning that
+matters. arXiv preprint arXiv:1709.06560, 2017.
+Hessel, M., Modayil, J., Hasselt, H. V., Schaul, T., Ostrovski,
+G., Dabney, W., Horgan, D., Piot, B., Azar, M., and
+Silver, D. Rainbow: Combining improvements in deep
+reinforcement learning. arXiv preprint arXiv:1710.02298,
+2017.
+Hester, T., Vecerik, M., Pietquin, O., Lanctot, M., Schaul,
+T., Piot, B., Sendonaris, A., Dulac-Arnold, G., Osband,
+I., Agapiou, J., Leibo, J. Z., and Gruslys, A. Deep Q-
+learning from demonstrations. In Association for the
+Advancement of Artiﬁcial Intelligence (AAAI), 2018.
+Kakade, S. M. et al. On the sample complexity of rein-
+forcement learning. PhD thesis, University of London,
+2003.
+Kearns, M. and Singh, S. Near-optimal reinforcement learn-
+ing in polynomial time. Machine Learning, 49(2):209–
+232, 2002.
+Keramati, R., Whang, J., Cho, P., and Brunskill, E. Strategic
+object oriented reinforcement learning. arXiv preprint
+arXiv:1806.00175, 2018.
+Kingma, D. and Ba, J. Adam: A method for stochastic
+optimization. arXiv preprint arXiv:1412.6980, 2014.
+Kirkpatrick, J., Pascanu, R., Rabinowitz, N., Veness, J., Des-
+jardins, G., Rusu, A. A., Milan, K., Quan, J., Ramalho, T.,
+Grabska-Barwinska, A., et al. Overcoming catastrophic
+forgetting in neural networks. Proceedings of the national
+academy of sciences, 2017.
+Laroche, R. and Barlier, M. Transfer reinforcement learning
+with shared dynamics. In Association for the Advance-
+ment of Artiﬁcial Intelligence (AAAI), pp. 2147–2153,
+2017.
+Li, L., Walsh, T. J., and Littman, M. L. Towards a uniﬁed
+theory of state abstraction for mdps. In International
+Symposium on Artiﬁcial Intelligence and Mathematics
+(ISAIM), 2006.
+Liu, E. Z., Guu, K., Pasupat, P., Shi, T., and Liang, P. Rein-
+forcement learning on web interfaces using workﬂow-
+guided exploration.
+In International Conference on
+Learning Representations (ICLR), 2018.
+Machado, M. C., Bellemare, M. G., Talvitie, E., Ve-
+ness, J., Hausknecht, M., and Bowling, M. Revisiting
+the arcade learning environment: Evaluation protocols
+and open problems for general agents. arXiv preprint
+arXiv:1709.06009, 2017.
+
+================================================================================
+PAGE 10
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+Martins, A. and Astudillo, R. From softmax to sparsemax: A
+sparse model of attention and multi-label classiﬁcation. In
+International Conference on Machine Learning (ICML),
+pp. 1614–1623, 2016.
+Mnih, V., Kavukcuoglu, K., Silver, D., Rusu, A. A., Veness,
+J., Bellemare, M. G., Graves, A., Riedmiller, M., Fidje-
+land, A. K., Ostrovski, G., et al. Human-level control
+through deep reinforcement learning. Nature, 518(7540):
+529–533, 2015.
+Nagabandi, A., Kahn, G., Fearing, R. S., and Levine, S.
+Neural network dynamics for model-based deep rein-
+forcement learning with model-free ﬁne-tuning. In Inter-
+national Conference on Robotics and Automation (ICRA),
+pp. 7559–7566, 2018.
+Nair, A., McGrew, B., Andrychowicz, M., Zaremba, W.,
+and Abbeel, P. Overcoming exploration in reinforce-
+ment learning with demonstrations.
+arXiv preprint
+arXiv:1709.10089, 2017.
+Nair, V. and Hinton, G. E. Rectiﬁed linear units improve re-
+stricted boltzmann machines. In International Conference
+on Machine Learning (ICML), pp. 807–814, 2010.
+Oh, J., Guo, X., Lee, H., Lewis, R. L., and Singh, S. Action-
+conditional video prediction using deep networks in atari
+games. In Advances in neural information processing
+systems, pp. 2863–2871, 2015.
+Oh, J., Guo, Y., Singh, S., and Lee, H. Self-imitation learn-
+ing. arXiv preprint arXiv::1806.05635, 2018.
+Ostrovski, G., Bellemare, M. G., Oord, A., and Munos, R.
+Count-based exploration with neural density models. In
+International Conference on Machine Learning (ICML),
+pp. 2721–2730, 2017.
+Pohlen, T., Piot, B., Hester, T., Azar, M. G., Horgan, D.,
+Budden, D., Barth-Maron, G., van Hasselt, H., Quan, J.,
+Veˇcer’ık, M., et al. Observe and look further: Achiev-
+ing consistent performance on ATARI. arXiv preprint
+arXiv:1805.11593, 2018.
+Roderick, M., Grimm, C., and Tellex, S. Deep abstract
+Q-networks. arXiv preprint arXiv:1710.00459, 2017.
+Schmidhuber, J. Planning simple trajectories using neu-
+ral subgoal generators. In From Animals to Animats 2:
+Proceedings of the Second International Conference on
+Simulation of Adaptive Behavior, volume 2, 1993.
+Shi, T., Karpathy, A., Fan, L., Hernandez, J., and Liang, P.
+World of bits: An open-domain platform for web-based
+agents. In International Conference on Machine Learning
+(ICML), 2017.
+Singh, S. P., Jaakkola, T., and Jordan, M. Reinforcement
+learning with soft state aggregation. Advances in neural
+information processing systems, pp. 361–368, 1995.
+Strehl, A. L. and Littman, M. L. An analysis of model-
+based interval estimation for markov decision processes.
+Journal of Computer and System Sciences, 74(8):1309–
+1331, 2008.
+Sutton, R. S. Integrated architectures for learning, plan-
+ning, and reacting based on approximating dynamic pro-
+gramming. Machine Learning Proceedings, pp. 216–224,
+1990.
+Sutton, R. S., Precup, D., and Singh, S. Between mdps
+and semi-mdps: A framework for temporal abstraction
+in reinforcement learning. Articial intelligence, 112:181–
+211, 1999.
+Talvitie, E. Model regularization for stable sample rollouts.
+In Uncertainty in Artiﬁcial Intelligence (UAI), pp. 780–
+789, 2014.
+Talvitie, E. Agnostic system identiﬁcation for monte carlo
+planning. In Association for the Advancement of Artiﬁcial
+Intelligence (AAAI), pp. 2986–2992, 2015.
+Tang, H., Houthooft, R., Foote, D., Stooke, A., Chen, X.,
+Duan, Y., Schulman, J., DeTurck, F., and Abbeel, P. #ex-
+ploration: A study of count-based exploration for deep
+reinforcement learning. In Advances in Neural Infor-
+mation Processing Systems (NeurIPS), pp. 2753–2762,
+2017.
+van Hasselt, H., Guez, A., and Silver, D. Deep reinforce-
+ment learning with double Q-learning. In Association
+for the Advancement of Artiﬁcial Intelligence (AAAI),
+volume 16, pp. 2094–2100, 2016.
+Vezhnevets, A. S., Osindero, S., Schaul, T., Heess, N.,
+Jaderberg, M., Silver, D., and Kavukcuoglu, K. Feudal
+networks for hierarchical reinforcement learning. arXiv
+preprint arXiv:1703.01161, 2017.
+Wang, Z., Schaul, T., Hessel, M., Hasselt, H. V., Lanctot,
+M., and Freitas, N. D. Dueling network architectures for
+deep reinforcement learning. In International Conference
+on Machine Learning (ICML), 2016.
+Watkins, C. Learning from delayed rewards. King’s College,
+Cambridge, 1989.
+Weber, T., Racani`ere, S., Reichert, D. P., Buesing, L., Guez,
+A., Rezende, D. J., Badia, A. P., Vinyals, O., Heess,
+N., Li, Y., et al. Imagination-augmented agents for deep
+reinforcement learning. arXiv preprint arXiv:1707.06203,
+2017.
+
+================================================================================
+PAGE 11
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+A. Experiment Details
+Following Mnih et al. (2015), the pixel concrete states are
+downsampled and cropped to 84 by 84 and then are con-
+verted to grayscale. To capture velocity information, the
+worker receives as input the past four frames stacked to-
+gether. Every action is repeated 4 times.
+In addition, MONTEZUMA’S REVENGE and PITFALL! are
+deterministic by default. As a result, the manager determin-
+istically navigates to the fringes of the known set by calling
+on the worker’s deterministic, saved skills. To minimize
+wallclock training time, we save the states at the fringes of
+the known set and enable the worker to teleport to those
+states, instead of repeatedly re-simulating the entire trajec-
+tory. When the worker teleports, we count all the frames it
+would have had to simulate as part of the training frames.
+Importantly, this only affects wallclock time, and does not
+beneﬁt or change the agent in any way. Notably, this does
+not apply to PRIVATE EYE, where the initial state is stochas-
+tically chosen from two similar possible states.
+A.1. Hyperparameters
+All of our hyperparameters are only tuned on MON-
+TEZUMA’S REVENGE. Our skills are trained with the Adam
+optimizer (Kingma & Ba, 2014) with the default hyperpa-
+rameters. Table 1 describes all hyperparameters and the
+values used during experiments (bolded), as well as other
+values that we tuned over (non-bolded). Most of our hyper-
+parameters were selected once and never tuned.
+A.2. State Abstraction Function
+In MONTEZUMA’S REVENGE, each abstract state is a (buck-
+eted agent x-coordinate, bucketed agent y-coordinate, agent
+room number, agent inventory, current room objects, agent
+inventory history) tuple. These are given by the RAM state
+at indices 42 (bucketed by 20), 43 (bucketed by 20), 3, 65,
+and 66 respectively. The agent inventory history is a counter
+of the number of times the current room objects change (the
+room objects change when the agent picks up an object).
+In PITFALL!, each abstract state is a (bucketed agent x-
+coordinate, bucketed agent y-coordinate, agent room num-
+ber, items that the agent has picked up) tuple. These are
+given by the RAM state at indices 97 (bucketed by 20), 105
+(bucketed by 20), 1, and 113 respectively.
+In PRIVATE EYE, each abstract state is a (bucketed agent
+x-coordinate, bucketed agent y-coordinate, agent room num-
+ber, agent inventory, agent inventory history, tasks com-
+pleted by the agent) tuple. These are given by the RAM
+state at indices 63 (bucketed by 40), 86 (bucketed by 20),
+92, 60, 72, and 93 respectively.
+A.3. Skill Training and Architecture
+Architecture.
+Our skills are represented as Dueling
+DDQNs (van Hasselt et al., 2016; Wang et al., 2016),
+which produce the state-action value Q(s,s′)(x, a)
+=
+A(s,s′)(x, a) + V(s,s′)(x), where A(s,s′)(x, a) is the advan-
+tage and V(s,s′)(x) is the state-value function. The skills
+recover a policy πK(s,s′)(a|x, (s, s′)) by greedily selecting
+the action with the highest Q-value at each concrete state x.
+The skill uses the standard architecture (Mnih et al., 2015)
+to represent A(s,s′)(x, a) and V(s,s′)(x) with a small mod-
+iﬁcation to also condition on the transition (s, s′). First,
+after applying the standard ALE pre-processing, the skill
+computes the pixel embedding ex of the pixel state x by
+applying three square convolutional layers with (ﬁlters, size,
+stride) equal to (32, 8, 4), (64, 4, 2), and (64, 4, 2) respec-
+tively with rectiﬁer non-linearities (Nair & Hinton, 2010),
+and applying a ﬁnal rectiﬁed linear layer with output size
+512. Next, the skill computes the transition embedding
+e(s,s′) by concatenating [er; ediff] and applying a ﬁnal rec-
+tiﬁed linear layer with output size 64, where:
+• er is computed as the cumulative reward received by
+the skill during the skill episode, represented as one-
+hot, and passed through a single rectiﬁed linear layer
+of output size 32.
+• ediff is computed as s′ −s passed through a single
+rectiﬁed linear layer of output size 96.
+Finally, ex and e(s,s′) are concatenated and passed through
+a ﬁnal linear layer to obtain A(s,s′)(x, a) and V(s,s′)(x).
+To prevent the skill from changing rapidly as it begins
+to converge on the optimal policy, we keep a sliding
+window estimate of its success rate psuccess.
+At each
+timestep, with probability 1 −psuccess, we sample a batch
+of (x, a, r, x′) tuples for transition (s, s′) from the replay
+buffer and update the policy according the DDQN loss
+function: L = ||Q(s,s′)(x, a) −target||2
+2, where target =
+(r + Qtarget(x′, arg maxa′∈A Q(s,s′)(x′, a′))). Additionally,
+since the rewards are intrinsically given, the optimal Q-value
+is known to be between 0 and Rhold. We increase stability
+by clipping target between these values.
+Pixel blindness.
+In addition, some skills are easy to learn
+(e.g. move a few steps to the left) and don’t require pixel
+inputs to learn at all. To prevent the skills from unnecessarily
+using millions of parameters for these easy skills, the worker
+ﬁrst attempts to learn pixel-blind skills for simple transitions
+(s, s′) with d(s, s′) = 1 (i.e. (s, s′) was directly observed
+by the manager). The pixel-blind skills only compute e(s,s′)
+and pass this through a ﬁnal layer to compute the advantage
+and value functions (they do not compute or concatenate
+with ex). If the worker fails to learn a pixel-blind skill, (e.g.
+
+================================================================================
+PAGE 12
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+Hyperparameter
+Value
+Success weight λ1
+(1 (stochastic), 10, 100 (deterministic))
+New transition exploration goal weight λ2
+5000
+Abstract state exploration goal weight λ3
+-2000
+Discovery exploration horizon Td
+50
+Discovery visit threshold Nvisit
+500
+Discovery repeat action range
+1 to 10, 1 to 20, 1 to 30
+Worker horizon Hworker
+(10, 15, 20, 30, 45)
+Skill failure tolerance δ
+(0.05, 0.1)
+Skill holding heuristic Rhold
+4
+Maximum transition distance dmax
+15
+Dynamics sliding window size Ntransition
+100
+Adam learning rate
+0.001
+Max buffer size of each skill
+5000
+Skill DQN target sync frequency
+75
+Skill batch size
+32
+Skill minimum buffer size
+50
+Gradient norm clipping
+3.0
+Count-based weight β
+0.63
+Margin weight λ
+0.5
+Table 1: Table of all hyperparameters and the values used in the experiments.
+if the skill actually requires pixel inputs, such as jumping
+over a monster) it will later try to learn a pixel-aware skill
+instead.
+Epsilon schedule.
+The skills use epsilon-greedy explo-
+ration, where at each timestep, with probability ϵ, a random
+action is selected instead of the one produced by the skill’s
+policy (Watkins, 1989). Once a skill becomes frozen, ϵ is
+permanently set to 0.
+The number of episodes required to learn each skill is not
+known in advance, since some skills require many episodes
+to learn (e.g. traversing a difﬁcult obstacle), while other
+skills learn in few episodes (e.g. moving a little to the left).
+Because of this, using an epsilon schedule that decays over
+a ﬁxed number of episodes, which is typical for many RL
+algorithms, is insufﬁcient. If epsilon is decayed over too
+many episodes, the simple skills waste valuable training
+time making exploratory actions, even though they’ve al-
+ready learned near-optimal behavior. In contrast, if epsilon
+is decayed over too few episodes, the most difﬁcult skills
+may never observe reward, and may consequently fail to
+learn. To address this, we draw motivation from the dou-
+bling trick in online learning (Auer et al., 1995) to create an
+epsilon schedule, which accomodates skills requiring vary-
+ing number of episodes to learn. Instead of choosing a ﬁxed
+horizon, we decay epsilon over horizons of exponentially
+increasing length, summarized in Figure 6. This enables
+skills that learn quickly to achieve low values of epsilon
+early on in training, while skills that learn slowly will later
+Figure 6: The saw-tooth epsilon schedule used by our skills
+explore with high values of epsilon over many episodes.
+Count-based exploration.
+Our skill additionally use
+count-based exploration similar to Tang et al. (2017); Belle-
+mare et al. (2016) to learn more quickly. Each skill main-
+tains a count of the number of times visit(s) it has visited
+each abstract state s. Then, the skill provides itself with
+additional intrinsic reward to motivate itself to visit novel
+states, equal to
+β
+√
+visit(s) each time it visits abstract state s.
+We choose β = 0.63, an intrinsic reward of approximately
+2
+√
+10×visit(s).
+Self-imitation.
+When learning to traverse difﬁcult obsta-
+cles (e.g. jumping over a disappearing ﬂoor), the skill may
+observe a few successes long before successfully learning
+a policy to reliably traverse the difﬁcult obstacle. We use a
+variant of the self-imitation described in (Oh et al., 2018)
+
+================================================================================
+PAGE 13
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+to decrease this time. Whenever a skill successfully tra-
+verses a transition, it adds the entire successful trajectory to
+a separate replay buffer and performs imitation learning on
+the successful trajectories. These successful trajectories are
+actually optimal skill trajectories because the skill episode
+uses undiscounted reward, so all successful trajectories are
+equally optimal. To update on these skills, the skill peri-
+odically samples from this replay buffer and updates on
+an imitation loss function Limitation(θ) = L1(θ) + L2(θ),
+where θ is the skill’s parameters, and L1 and L2 are deﬁned
+as below:
+• Let Gt = PT
+i=t rt be the reward to-go for a suc-
+cessful trajectory (x0, a0, r0), · · · , (xT , aT , rT ). L1
+directly regresses Q(s,s′)(x, a) on the reward to-go of
+the successful trajectory, because Gt is actually the
+optimal Q-value on successful trajectories (all suc-
+cessful trajectories are equally optimal): i.e., L1 =
+||Gt −Q(s,s′)(xt, at)||2.
+• We use the margin-loss from Hester et al. (2018) for
+L2. When sampling a transition (x, aE, r, x′), L2 =
+maxa∈A[Q(s,s′)(x, a)+λ1[a = aE]]−Q(s,s′)(s, aE).
+Intuitively, L2 encourages the skill to replay the actions
+that led to successful trajectories over other actions. We
+use λ = 0.5, which was chosen with no hyperparame-
+ter tuning.
+B. Final Performance
+Table 2 compares the ﬁnal performance of our method with
+the previous state-of-the-art after training.
+C. Detailed Setup for Automatically Learning
+the Abstraction Function
+A drawback of ABSPLORE is that it uses RAM information
+to construct the abstraction function. Speciﬁcally, in all
+three games, the abstraction function uses the following
+information from the RAM: (i) the agent’s location, (ii) the
+objects the agent has picked up, and (iii) the agent’s current
+room number. The objects that the agent has picked up
+can be inferred from the cumulative episodic reward. The
+agent’s current room number can be inferred by clustering
+frames by visual similarity (Choi et al., 2018) and treating
+each cluster as a different room. Multiple rooms may look
+the same, and therefore end up in the same cluster, but
+they can be disambiguated if the agent’s location can be
+accurately predicted, by looking at the total distance traveled
+by the agent. When the agent arrives at different rooms, it
+will have traveled a different amount to get there.
+Thus, the main information our approach requires from
+the RAM is the agent’s location. The Attentive Dynamics
+Model (ADM) from Choi et al. (2018) automatically learns
+to extract the agent’s location via self-supervised inverse-
+model loss function. Using this would enable our approach
+to operate directly on pixels, without additional RAM infor-
+mation. We summarize ADM here, but defer to Choi et al.
+(2018) for the full details: ADM applies a 9 x 9 grid over
+the screen and learns an inverse dynamics model from each
+grid cell (predicting the action taken between consecutive
+frames). Then, it learns an attention mechanism to place
+attention on the grid cells that best predict the agent’s action.
+These cells are exactly the grid cells containing the agent,
+because, for example, predicting that the agent took the left
+action can only be done from the cells containing the agent.
+We use ADM with the following modiﬁcations:
+1. The attention weights are obtained with softmax in-
+stead of sparsemax (Martins & Astudillo, 2016) for
+implementation simplicity.
+2. We found that that the entropy regularization loss Lent
+did not help in learning, so we do not use that term.
+3. We added a temporal consistency loss term Lc to the
+objective with weight 0.1 to encourage the attention to
+be similar across consecutive frames. Speciﬁcally, at
+timestep t, Lc = ||αt −αt−1||2, where αt is the cur-
+rent attention and αt−1 is the attention in the previous
+timestep.
+We evaluate the position extracted by our modiﬁed ADM
+on MONTEZUMA’S REVENGE, PITFALL!, and PRIVATE
+EYE, and compare it to the actual position of the agent,
+extracted ﬁnding the cells containing the hard-coded colors
+matching the agent’s sprite. To integrate ADM with AB-
+SPLORE, everytime ABSPLORE encountered a new room,
+we would collect some frames of training data in the new
+room via random exploration for ADM. Then, we would
+train ADM on this data (and the data collected from past
+rooms) and then freeze ADM on this room, to always pro-
+duce the same abstract states in this room. We simulate
+this process by training ADM in a progression of rooms
+obtained from ABSPLORE trained with the RAM abstract
+state. On each encounter of a new room, we collect 10000
+frames of data to train ADM on, and a separate 5000 frames
+to test ADM on by following the simple exploration pol-
+icy πd from Section 3.1. We report the accuracy of ADM
+averaged over all the rooms in table 3, counting successes
+as any time ADM predicts a grid cell containing the agent,
+or a grid cell one-away from the agent (an amount of error
+tolerable by ABSPLORE).
+As is, ADM makes too many errors to effectively combine
+it with ABSPLORE. However, this result is a promising
+proof-of-concept that it’s possible to automatically learn the
+abstraction function without RAM information. Future work
+that improves the accuracy of ADM may make it possible
+to directly combine with ABSPLORE.
+
+================================================================================
+PAGE 14
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+Envinronment
+ABSPLORE
+State-of-the-art
+MONTEZUMA’S REVENGE (2B Frames)
+7625
+8152 (RND (Burda et al., 2018))
+PITFALL! (8B Frames)
+9959.6
+80.52 (SOORL (Keramati et al., 2018))
+PRIVATE EYE (150M Frames)
+32211.5
+15806.5 (DQN-PixelCNN (Ostrovski et al., 2017))
+Table 2: ABSPLORE achieves state-of-the-art performance on the hardest games from the ALE, although the results are not
+directly comparable, because ABSPLORE uses RAM information not available to RND and DQN-PixelCNN. SOORL uses
+even stronger information than ABSPLORE.
+Envinronment
+ADM Accuracy
+MONTEZUMA’S REVENGE
+75%
+PITFALL!
+64%
+PRIVATE EYE
+81%
+Table 3: Average ADM accuracy
+0
+50
+100
+150
+200
+Skill Index
+0
+20
+40
+60
+80
+100
+120
+140
+Number of Uses
+Skill Reuse in Montezuma's Revenge
+(a)
+0
+50
+100
+150
+200
+Skill Index
+0
+20
+40
+60
+80
+100
+Number of Uses
+Skill Reuse in Pitfall!
+(b)
+0
+5
+10
+15
+20
+25
+Skill Index
+0
+10
+20
+30
+40
+50
+Number of Uses
+Skill Reuse in Private Eye
+(c)
+Figure 7: The number of different transitions each skill can
+traverse. Skills are sorted by decreasing usage.
+D. Additional Results
+D.1. Skill Sharing
+The worker learns skills that successfully apply in to many
+similar transitions. Figure 7 depicts the number of different
+transitions each skill is used on in MONTEZUMA’S RE-
+VENGE, PITFALL!, and PRIVATE EYE. The simplest skills
+(e.g. move to the left) enjoy the highest number of reuses,
+while more esoteric skills (e.g. jump over a particular mon-
+ster) are only useful in few scenarios.
+Figure 8 provides an example of a skill in MONTEZUMA’S
+REVENGE with relatively high reuse. The arrows denote the
+movement of the agent when it executes the skill. The same
+skill that jumps over a monster in the ﬁrst room (Figure 8(a))
+can also climb up ladders. In Figure 8(b), the skill appears
+to know how to climb up all parts of the ladder except for
+this middle. This occurs because the spider occasionally
+blocks the middle of the ladder, and a different special skill
+must be used to avoid the spider. However, the skill reuse is
+not perfect. For example, in Figure 8(a), the skill can climb
+up the top half of ladders, but a separate skill climbs the
+bottom half of the ladders.
+(a)
+(b)
+Figure 8: Skill reuse in MONTEZUMA’S REVENGE. The
+same skill is useful in multiple rooms and can both climb
+up ladders and jump over a monster.
+D.2. Generalization to New Tasks
+To evaluate the ability of our approach to generalize to
+new reward functions, we train our approach on the basic
+MONTEZUMA’S REVENGE reward function and then test
+it on three challenging new reward functions (illustrated in
+Figure 9), not seen during training:
+• Get key: the agent receives 1000 reward for picking up
+the key in room 14 (6 rooms away from the start). In
+addition, the agent receives -100 reward for picking up
+any other objects or opening any other doors.
+• Kill spider: the agent receives 1000 reward for killing
+the spider in room 13 (5 rooms away from the start). To
+kill the spider, the agent must ﬁrst pick up the sword
+in room 6 (3 rooms away from the start) and save
+the sword for the spider. The agent receives no other
+reward.
+• Enter room 8: the agent receives 1000 reward for en-
+tering room 8 (6 rooms away from the start). The agent
+receives no other reward.
+In all three tasks, the episode ends when the agent completes
+its goal and receives positive reward.
+Our approach trains on the basic MONTEZUMA’S REVENGE
+reward function for 2B frames, and then is allowed to ob-
+serve the new reward functions for only 1M frames. We
+
+================================================================================
+PAGE 15
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+Figure 9: Display of all the rooms of the MONTEZUMA’S REVENGE pyramid. The agent starts in room 1 and must navigate
+through the pyramid, picking up objects and dodging monsters to complete the new tasks. The end of each task is marked
+with a star. Example paths for each task are marked with different colors. Multiple colors indicate sections of the paths that
+are shared across multiple tasks. (Red: Get key, Yellow: Kill spider, Blue: Enter room 8).
+0
+200
+400
+600
+800
+1000
+Training Frames (Millions)
+0
+200
+400
+600
+800
+1000
+Reward
+Task: Enter Room 8
+SmartHash
+Optimal
+Ours
+(a)
+0
+200
+400
+600
+800
+1000
+Training Frames (Millions)
+0
+200
+400
+600
+800
+1000
+Reward
+Task: Get Key
+SmartHash
+Optimal
+Ours
+(b)
+0
+200
+400
+600
+800
+1000
+Training Frames (Millions)
+0
+200
+400
+600
+800
+1000
+Reward
+Task: Kill Spider
+SmartHash
+Optimal
+Ours
+(c)
+Figure 10: Training curves of SmartHash on other reward
+functions in MONTEZUMA’S REVENGE, compared with the
+performance of our approach generalizing to the new task.
+Our approach quickly transfer with 1M frames, whereas
+SmartHash trains from scratch for 1000x more frames, and
+still achieves lower reward.
+compare with SmartHash, which trains directly on the new
+reward functions for 1B frames. The results are summarized
+in Figure 10. Even when evaluated on a reward function
+different from the reward function it was trained on, our
+approach achieves about 3x as much reward as SmartHash,
+which is trained directly on the new reward function. Av-
+eraged over all 3 tasks, our approach achieves an average
+reward of 716.7 out of an optimal reward of 1000, whereas
+SmartHash only achieves an average reward of 220, even
+when trained directly on the new reward function. These
+experiments suggest that after our approach is trained in an
+environment on one task, it can quickly and successfully
+adapt to new tasks with little additional training.
+0
+500
+1000
+1500
+2000
+Training Frames (Millions)
+200
+0
+200
+400
+600
+800
+1000
+1200
+1400
+1600
+Learned Transitions
+Montezuma's Revenge
+(a)
+0
+500
+1000
+1500
+2000
+Training Frames (Millions)
+0
+500
+1000
+1500
+2000
+2500
+Learned Transitions
+Pitfall
+(b)
+0
+50
+100
+150
+200
+Training Frames (Millions)
+50
+0
+50
+100
+150
+200
+250
+300
+Learned Transitions
+Private Eye
+(c)
+Figure 11: The number of transitions learned by the worker
+vs. number of training frames. The worker continues to
+learn new transitions even late into training, showing almost
+no signs of slowing down in MONTEZUMA’S REVENGE
+and PITFALL!.
+D.3. Near-Linear Training
+Whereas many prior state-of-the-art approaches tend to
+plateau toward the end of training, our approach continues
+to make near-linear progress. Figure 11 graphs the num-
+ber of transitions learned by the worker against the number
+of frames in training. In MONTEZUMA’S REVENGE and
+PITFALL! particularly, the rate the worker learns new tran-
+sitions is nearly constant throughout training. Because of
+this, when we continued to train a single seed on PITFALL!,
+by 20B frames, it achieved a reward of 26000, and by 80B
+frames, it achieved a reward of 35000.
+D.4. Additional Results on PRIVATE EYE
+By changing a single hyperparameter, our approach can
+perform even better on PRIVATE EYE, exceeding human
+performance on 2 of 4 seeds. Since nearby abstract states
+
+================================================================================
+PAGE 16
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+0
+50
+100
+150
+200
+Training Frames (Millions)
+10000
+0
+10000
+20000
+30000
+40000
+50000
+60000
+70000
+80000
+Reward
+Private Eye
+Ours (Nvisit =500)
+Ours (Nvisit =10)
+Average human
+(a)
+0
+50
+100
+150
+200
+Training Frames (Millions)
+0
+100
+200
+300
+400
+500
+600
+700
+Learned Transitions
+Private Eye
+Ours (Nvisit =500)
+Ours (Nvisit =10)
+(b)
+Figure 12: Performance of our approach on PRIVATE
+EYE, when decreasing the number of exploration episodes
+(Nvisit). (a) When Nvisit is set to 10, our approach per-
+forms even better, achieving near human-level rewards. (b)
+Decreasing Nvisit enables the worker to learn more transi-
+tions in fewer frames.
+are particularly easy to discover in PRIVATE EYE, the man-
+ager needs not explore for new transitions as many times.
+Consequently, if we decrease the number of times the man-
+ager explores around each abstract state Nvisit from the 500
+(used in the main experiments for all three games) to 10, per-
+formance improves. Figure 12 compares the performance
+with the decreased value of Nvisit with the original value of
+Nvisit reported in the main experiments. Decreasing Nvisit
+prevents the manager from wasting frames with unnecessary
+exploration and consequently enables the worker to learn
+more transitions in fewer total frames. With Nvisit set to 10,
+our approach achieves a ﬁnal average performance of 60247
+after 200M frames of training. Additionally, the top 2 of
+our 4 seeds achieve rewards of 75600 and 75400, exceeding
+average human performance: 69571 (Pohlen et al., 2018).
+E. Additional Seeds
+(Henderson et al., 2017) emphasizes the importance of run-
+ning many seeds to combat the high variance of deep RL
+results. We report additional results with 10 different ran-
+dom seeds of ABSPLORE on MONTEZUMA’S REVENGE,
+PITFALL!, and PRIVATE EYE in Figure 13. Due to compu-
+tational constraints, we only run for 150M frames, but even
+with more seeds, our approach still compares favorably to
+the prior state-of-the-art.
+F. Guarantees for Near Optimality
+In general, a hierarchical policy over skills is not guaran-
+teed to be near-optimal, because certain optimal trajectories
+may be impossible to follow using the skills. Because of
+this, hierarchical reinforcement learning literature typically
+focuses on hierarchical optimality (Dietterich, 2000a) opti-
+mality given the abstractions. However, under the following
+assumptions, our approach provably achieves a near-optimal
+policy on the original MDP in time polynomial in the size
+of the abstract MDP, with high probability.
+Notation.
+Recall that we are interested in ﬁnding a near-
+optimal policy on the concrete MDP, with concrete states
+x ∈X and concrete actions a ∈A. We refer to the
+value function of the optimal policy in the concrete MDP as
+V ∗(x).
+From the concrete MDP approach constructs the abstract
+MDP, consisting of abstract states s in the known set S,
+learned abstract actions o (e.g., go(s, s′)), transition dy-
+namics P(s′|o, s), and rewards R(s, s′).
+The abstract
+MDP changes over time. We refer to the known set at
+timestep t as St and to the set of all abstract states as
+Φ = {φ(x) : x ∈X}. We refer to the optimal value
+function on the abstract MDP at timestep t as V ∗
+t (s).
+Our approach maintains estimates of the rewards and tran-
+sition dynamics of the abstract MDP. With these estimates,
+at each timestep t, our approach computes πt, the policy
+that is optimal with respect to these models (e.g., via value
+iteration). To simplify notation, we refer to the expected
+reward achieved by πt on the abstract MDP at timestep
+t starting at abstract state s as V πt
+t (s). The policy com-
+puted by our approach, πt also applies on the concrete MDP,
+because actions on the abstract MDP are implemented as
+subpolicies on the concrete MDP. Consequently, we refer to
+the expected reward achieved by πt on the concrete MDP
+starting at concrete state x as V πt(x).
+Assumptions.
+Formally, we require the following assump-
+tions:
+1. The learned abstract MDP is deterministic.
+2. The learned abstract MDP has rewards that are path
+independent: i.e., all trajectories to an abstract state s
+achieve the same reward.
+3. The diameter of each abstract state is at most Hworker,
+where we deﬁne the diameter of an abstract state s to
+be the maximum number of steps required to navigate
+to an immediate neighbor s′.
+Assumption 1 intuitively says that the worker can success-
+fully abstract away stochasticity from the manager, which
+our experiments in Section 6.3 suggests is possible. Humans
+typically also make this assumption when they plan. For
+example, when humans plan (e.g., to get to Paris), they ex-
+pect to deterministically hit subgoals (e.g., get to the airport,
+get on the plane, get to the hotel) even though the world is
+actually non-deterministic (e.g., the taxi may be late.)
+Assumption 2 tends to hold under many natural abstraction
+functions. For example, in the ALE games we evaluate on,
+the state abstraction function captures the agent’s inventory
+
+================================================================================
+PAGE 17
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+0
+20
+40
+60
+80
+100
+120
+140
+Training Frames (Millions)
+1000
+0
+1000
+2000
+3000
+4000
+5000
+6000
+7000
+Reward
+Montezuma's Revenge
+AbsHash
+RND
+Absplore (ours) (10 seeds)
+(a)
+0
+20
+40
+60
+80
+100
+120
+140
+Training Frames (Millions)
+2000
+1000
+0
+1000
+2000
+3000
+4000
+5000
+6000
+7000
+Reward
+Pitfall
+AbsHash
+SOORL (Mean of 100 runs)
+SOORL (Best of 100 runs)
+Absplore (ours) (10 seeds)
+(b)
+0
+20
+40
+60
+80
+100
+120
+140
+Training Frames (Millions)
+10000
+0
+10000
+20000
+30000
+40000
+50000
+Reward
+Private Eye
+AbsHash
+DQN-PixelCNN
+Absplore (ours) (10 seeds)
+(c)
+Figure 13: Stability: Comparison of ABSPLORE with the prior non-demonstration state-of-the-art approaches in MON-
+TEZUMA’S REVENGE, PITFALL!, and PRIVATE EYE. ABSPLORE is averaged over 10 different random seeds.
+and a history of the agent’s inventory. Since all reward in
+these games is given when the agent picks up new items,
+or uses an item in its inventory, the agent’s inventory and
+history encodes path independent reward. This also holds
+for many robotic arm manipulation tasks. For example, in
+a block stacking task with sparse rewards, a natural state
+abstraction might be the location of all the blocks. Then, the
+reward of a trajectory is encoded by the last abstract state
+of the trajectory: all trajectories that lead to a stacked con-
+ﬁguration of blocks achieve the same reward for a success,
+while all non-stacking trajectories achieve the same failure
+reward.
+Assumption 3 ensures that the worker has enough timesteps
+to navigate to any immediate neighbors. This is easily satis-
+ﬁed by setting Hworker conservatively.
+Main results.
+While the above assumptions enable us to
+prove near-optimality, our method performs well empirically
+even when these assumptions are violated. Given the above
+assumptions, our main theoretical result holds:
+Proposition 1. Under the assumptions, for a given input η
+and ϵ, πt is at most ϵ suboptimal, V πt(x0) ≥V ∗(x0) −ϵ,
+on all but the ﬁrst O
+ |Φ|3(|A| +
+log K|Φ|+log 1
+η
+log 1
+p
+) + dmax ×
+Hworker
+
+timesteps, where x0 is the starting concrete state
+and p and K are polynomial in |Φ| and |A|.
+To prove Proposition 1, we require the following three lem-
+mas:
+Lemma
+1.
+By
+setting
+Ntransition
+to
+be
+O( log 1−(1−η′)
+1
+|Φ|2 /2
+2(ϵ/|Φ|HV ∗(x0))2 ),
+with
+probability
+1 −η′,
+at
+each timestep t, πt is near-optimal on the current abstract
+MDP: i.e., V πt
+t (s) ≥V ∗
+t (s) −ϵ for all abstract states
+s ∈Φ.
+Lemma 2. If the known set is equal to the set of all abstract
+states (S = Φ) at timestep T, then for any policy π on the
+abstract MDP, π achieves the same expected reward on the
+abstract MDP as on the concrete MDP: i.e., V π
+T (φ(x0)) =
+V π(x0), where x0 is the initial concrete state.
+In addition, the expected return of the optimal policy on the
+abstract MDP is equal to the expected return of the optimal
+policy on the concrete MDP: i.e., V ∗
+T (φ(x0)) = V ∗(x0)
+where x0 is the initial state.
+Lemma 3. With probability 1 −η, the known set grows to
+cover all abstract states in O
+ |Φ|3(|A| +
+log K|Φ|+log 1
+η
+log 1
+p
+) +
+dmax × Hworker
+
+time.
+Given these lemmas, we are ready to prove Proposition 1:
+Proof of Proposition 1. For simplicity, we ignore terms
+due to appropriately setting Ntransition and 1 −η′ from
+Lemma 1, but these terms are all polynomial in the size of
+the abstract MDP.
+By Lemma 3 the known set grows to cover all abstract states
+in T = O
+ |Φ|3(|A| +
+log K|Φ|+log 1
+η
+log 1
+p
+) + dmax × Hworker
+
+timesteps. For all timesteps t ≥T, by Lemma 1, πt is
+at most ϵ suboptimal on the abstract MDP. On all those
+timesteps, the known set is equal to all abstract states, so
+by Lemma 2, πt is at most ϵ suboptimal on the concrete
+MDP.
+Proofs.
+Now, we prove Lemma 1, Lemma 2, and
+Lemma 3.
+Proof of Lemma 1. Let ˆP(s′|o, s) denote the estimated tran-
+sition dynamics4 and ˆR(s, s′) denote the estimated reward
+model in the abstract MDP.
+For each reliable transition (s, s′) (action in the abstract
+MDP), the manager estimates ˆP(s′|o, s) from Ntransition
+4In Section 3, we simplify notation to estimate the success rate
+instead of the full dynamics, but the manager could have estimated
+the full dynamics as required here.
+
+================================================================================
+PAGE 18
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+samples of the worker. We bound the error in the model
+| ˆP(s′|o, s) −P(s′|o, s)| with high probability by Hoeffd-
+ing’s inequality:
+P(| ˆP(s′|o, s)−P(s′|o, s)| ≥α) ≤2e−2Ntransitionα2 (1)
+By the Assumption 2, ˆR(s, s′) = R(s, s′) because all trajec-
+tories leading to s achieve some reward r and all trajectories
+leading to s′ achieve some reward r′, so a single estimate
+R(s, s′) = r′ −r is sufﬁcient to accurately determine ˆR.
+Because the model errors are bounded, and because the ab-
+stract MDP is Markov, we can apply the simulation lemma
+(Kearns & Singh, 2002), which states that if | ˆP(s′|o, s) −
+P(s′|o, s)| ≤α and | ˆR(s, s′) −R(s, s′)| ≤α, then the
+policy π optimizing the MDP formed by ˆP and ˆR is at most
+ϵ suboptimal: i.e., at each timestep t, V π
+t (s) ≥V ∗
+t (s) −ϵ
+for all s ∈S, where α is O
+ (ϵ/|S|HV ∗(x0))2
+, and H is
+the horizon of the abstract MDP. Since the total number of
+transitions is bounded by |S|2, substituting for Ntransition
+gives the desired result.
+Proof of Lemma 2. Assume that the known set is equal to
+the set of all abstract states at timestep T and let π be a
+policy on the abstract MDP.
+To prove the ﬁrst part of Lemma 2, consider a trajectory
+s0, o0, r0, s1, o1, · · · , oT −1, rT −1, sT rolled out by π on
+the abstract MDP. Each abstract action oi is implemented
+as a subpolicy in the concrete MDP, so it expands to the
+trajectory solving the subtask of navigating from si to si+1:
+x(i,0), a(i,0), r(i,0), x(i,1), · · · , o(i,Ti−1), r(i,Ti−1), x(i+1,0),
+where φ(x(i,0))
+=
+si,
+φ(x(i+1,0))
+=
+si+1,
+and
+ri = PTi−1
+j=0 r(i,j), by deﬁnition of the abstract MDP
+rewards. Consequently, for each trajectory, π achieves the
+same total reward in the concrete MDP as in the abstract
+MDP, implying V π
+T (φ(x0)) = V π(x0).
+To prove the second part of Lemma 2, it sufﬁces to show
+that the optimal policy on the concrete MDP achieves no
+more reward than V ∗
+T (φ(x0)), because the ﬁrst part already
+shows that V ∗
+T (φ(x0)) ≤V ∗(x0). Let π∗be the optimal
+policy on the concrete MDP and let τ = x0, x1, · · · , xT be
+the highest-reward trajectory generated π∗achieving reward
+R. Because the known set contains all abstract states, in
+particular, it contains φ(xT ). By Assumption 1, and because
+φ(xT ) is in the known set, it is possible to deterministically
+navigate to φ(xT ). By Assumption 2, traversing to φ(xT )
+in the abstract MDP achieves reward R. Hence, V ∗
+T (φ(x0))
+is at least R, proving the desired result.
+Proof of Lemma 3. For the known set to cover all abstract
+states, the manager must discover all neighboring transitions
+for each abstract state and the worker must learn all the
+discovered transitions. The number of samples to do this is
+equal to the sum of:
+1. The number of samples used by the manager to dis-
+cover all transitions.
+2. The number of samples used by the worker to learn
+new transitions.
+3. The number of samples used by the worker to navigate
+to the fringes of the known set, for the worker to learn
+new transitions and for the manager to discover new
+transitions.
+Samples used by the manager to discover transitions.
+At each abstract state, let p be the probability that the man-
+ager fails to discover a particular abstract state on a single
+discovery episode. Let K be the maximum number of out-
+going transitions from an abstract state (maximum degree).
+Both p and K are polynomial in |Φ| and |A| because the
+diameter of each abstract state is bounded by assumption.
+By setting the number of times the manager explores from
+each abstract state, Nvisit =
+log K|Φ|+log 1
+η
+log 1
+p
+, the manager
+ﬁnds all outgoing transitions of each abstract state with
+probability at least 1 −η by the following elementary ar-
+gument. There are at most K|Φ| total transitions to dis-
+cover, and the manager fails to discover each transition with
+probability pNvisit. By the union bound, the probability
+the manager fails to discover at least one transition is at
+most K|Φ|pNvisit. Consequently, the manager explores for
+O(
+log K|Φ|+log 1
+η
+log 1
+p
+) timesteps.
+Samples used by the worker to learn transitions.
+We
+assume that policy search with neural network function ap-
+proximators can learn each transition at least as quickly
+as brute-force search over deterministic policies. By As-
+sumption 3, the maximum number of timesteps required
+to traverse a transition (s, s′) is d(s, s′) times the diameter
+Hworker, which is at most H = dmax × Hworker. Conse-
+quently, we bound the time required to learn each transition
+by |A|H, the total number of possible action trajectories for
+the worker.
+Samples used to navigate to the fringes of the known set.
+The total number of samples used to navigate to the fringes
+of the known set is given by:
+O(
+X
+s∈Φ
+N(s))
+(2)
+where N(s) is the number of times the worker visits state
+s at the endpoint of a transition, counted when all abstract
+states are in the known set.
+
+================================================================================
+PAGE 19
+================================================================================
+
+Learning Abstract Models for Strategic Exploration and Fast Reward Transfer
+We now prove:
+N(s) ≤Nvisit + |E(Gs)|(|A|H + Nvisit),
+(3)
+where E(Gs) is the set of transitions in the subgraph
+of the abstract MDP consisting of directed transitions
+from s. This holds by strong induction on |E(Gs)|. In
+the base case, when |E(Gs)| = 0, s is only visited
+Nvisit times for the manager to explore.
+In the induc-
+tive case, supppose |E(Gs)| = c and that the induc-
+tive hypothesis holds for all values less than c. N(s) is
+at most Nvisit + P
+(s,s′)∈E(Gs) N(s′). Since E(Gs) =
+S
+(s,s′)∈E(Gs) E(Gs′) ∪{(s, s′)}, the inductive hypothesis
+holds for each N(s′).
+We bound |E(Gs)| by the total number of transitions: |Φ|2.
+Substituting into (3) and (2), yields that total time for
+the worker to traverse to the fringes of the known set is:
+O
+ |Φ|3(|A| +
+log K|Φ|+log 1
+η
+log 1
+p
+)
+
+.
+Total samples.
+Adding all three terms together gives that
+with probability at least 1 −η, the known set covers all
+abstract states in O
+ |Φ|3(|A| +
+log K|Φ|+log 1
+η
+log 1
+p
+) + dmax ×
+Hworker
+
+samples.
+G. Discovering New Transitions Pseudocode
+Algorithm 3 DISCOVERTRANSITIONS(x0)
+Require: called at concrete state x0 to discover transitions
+near φ(x0)
+1: Discovered transitions D ←{}
+2: Choose a0 ∼πd(x0)
+3: while n(φ(x0)) ≤Nvisit do
+4:
+for t = 1 to Td do
+5:
+Observe xt, rt
+6:
+Add transition (φ(xt−1), φ(xt)) to D
+7:
+Choose at ∼πd(x1:t, a1:t−1)
+8:
+end for
+9:
+Continue exploring: reset x0 ←xTd and choose
+a0 ∼πd(x0)
+10: end while
+11: Return D

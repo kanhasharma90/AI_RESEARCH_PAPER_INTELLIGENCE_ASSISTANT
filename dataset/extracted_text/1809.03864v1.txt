@@ -1,0 +1,1441 @@
+PAPER ID: 1809.03864v1
+NUMBER OF PAGES: 12
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Response Characterization for Auditing Cell Dynamics in Long Short-term
+Memory Networks
+Ramin M. Hasani1∗, Alexander Amini2∗,Mathias Lechner1 3, Felix Naser2, Radu Grosu1, Daniela Rus2
+1Cyber Physical Systems (CPS), Technische Universität Wien (TU Wien), 1040 Vienna, Austria
+2 Computer Science and Artiﬁcial Intelligence Lab (CSAIL), Massachusetts Institute of Technology (MIT), Cambridge, USA
+3Institute of Science and Technology (IST), 3400 Klosterneuburg, Austria
+∗Equal Contributions
+Abstract
+In this paper, we introduce a novel method to interpret re-
+current neural networks (RNNs), particularly long short-term
+memory networks (LSTMs) at the cellular level. We propose
+a systematic pipeline for interpreting individual hidden state
+dynamics within the network using response characterization
+methods. The ranked contribution of individual cells to the net-
+work’s output is computed by analyzing a set of interpretable
+metrics of their decoupled step and sinusoidal responses. As a
+result, our method is able to uniquely identify neurons with
+insightful dynamics, quantify relationships between dynam-
+ical properties and test accuracy through ablation analysis,
+and interpret the impact of network capacity on a network’s
+dynamical distribution. Finally, we demonstrate generalizabil-
+ity and scalability of our method by evaluating a series of
+different benchmark sequential datasets.
+1
+Introduction
+A key challenge for modern deep learning architectures is
+that of robust interpretation of its hidden dynamics and
+how they contribute to the system’s decision making abil-
+ity as a whole. Many safety critical applications of deep
+neural networks (NNs), such as robotic control and au-
+tonomous driving (Mnih et al. 2015; Levine et al. 2016;
+Bojarski et al. 2016), require metrics of explainability before
+they are deployed into the real world. In particular, inter-
+preting the dynamics of recurrent neural networks (RNNs),
+which can process sequential data, and are vastly used in
+such safety critical domains requires careful engineering of
+network architecture (Karpathy, Johnson, and Fei-Fei 2015).
+This is because investigating their behavior enables us to
+reason about their hidden state-dynamics in action and thus
+design better models.
+The hidden state representations of long short-term mem-
+ory (LSTM) networks (Hochreiter and Schmidhuber 1997),
+a subset of RNNs with explicit gating mechanisms, have
+been evaluated by gate-ablation analysis (Chung et al. 2014;
+Greff et al. 2017) and feature visualization in linguistics
+(Karpathy, Johnson, and Fei-Fei 2015; Strobelt et al. 2018).
+While these studies provide criteria for networks with inter-
+pretable cells, they are limited to feature visualization tech-
+niques, focus on hidden state dynamics in networks for text
+Copyright c⃝2019, Association for the Advancement of Artiﬁcial
+Intelligence (www.aaai.org). All rights reserved.
+analysis, and thus suffer from poor generalizability. A robust,
+systematic method for assessing RNN dynamics across all
+sequential data modalities has yet to be developed.
+In this paper, we introduce a novel methodology to predict
+and interpret the hidden dynamics of LSTMs at the indi-
+vidual cell and global network level. We utilize response
+characterization techniques (Oppenheim and Young 1983),
+wherein a dynamical system is exposed to a controlled set of
+input signals and the associated outputs are systematically
+characterized. Concretely, we present a systematic testbench
+to interpret the relative contributions, response speed, and
+even the phase shifted nature of learned LSTM models. To
+analyze hidden state dynamics, we isolate individual LSTM
+cells from trained networks and expose them to deﬁned input
+signals such as step and sinusoid functions. Through eval-
+uation of output attributes, such as response settling time,
+phase-shift, and amplitude, we demonstrate that it is possible
+to predict sub-regions of the network dynamics, rank cells
+based on their relative contribution to network output, and
+thus produce reproducible metrics of network interpretability.
+For example, step response settling time delineates cells
+with fast and slow response dynamics. In addition, by consid-
+ering the steady-state value of the cellular step response and
+the amplitude of the sinusoid response, we are able to identify
+cells that signiﬁcantly contribute to a network’s decision. We
+evaluate our methodology on a range of sequential datasets
+and demonstrate that our algorithms scale to large LSTM
+networks with millions of parameters.
+The key contributions of this paper can be summarized as
+follows:
+1. Design and implementation of a novel and lightweight
+algorithm for systematic LSTM interpretation based on
+response characterization;
+2. Evaluation of our interpretation method on four sequential
+datasets including classiﬁcation and regression tasks; and
+3. Detailed interpretation of our trained LSTMs on the single
+cell scale via distribution and ablation analysis as well as
+on the network scale via network capacity analysis.
+First, we discuss related work in Sec. 2 and then intro-
+duce the notion of RNNs as dynamic systems in Sec. 3. Sec.
+4 presents our algorithm for response characterization and
+deﬁnes the extracted interpretable deﬁnitions. Finally, we
+discuss the interpretations enabled by this analysis in Sec. 5
+arXiv:1809.03864v1  [cs.LG]  11 Sep 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+through an series of experiments, and provide ﬁnal conclu-
+sions of this paper in Sec. 6.
+2
+Related Work
+Deep Neural Networks Interpretability - A number of
+impactful attempts have been proposed for interpretation
+of deep networks through feature visualization (Erhan et
+al. 2009; Zeiler and Fergus 2014; Yosinski et al. 2015;
+Karpathy, Johnson, and Fei-Fei 2015; Strobelt et al. 2018;
+Bilal et al. 2018). Feature maps can be empirically inter-
+preted at various scales using neural activation analysis (Olah
+et al. 2018), where the activations of hidden neurons or the
+hidden-state of these neurons is computed and visualized.
+Additional approaches try to understand feature maps by eval-
+uating attributions (Simonyan, Vedaldi, and Zisserman 2013;
+Fong and Vedaldi 2017; Kindermans et al. 2017; Sundarara-
+jan, Taly, and Yan 2017). Feature attribution is commonly
+performed by computing saliency maps (a linear/non-linear
+heatmap that quantiﬁes the contribution of every input fea-
+ture to the ﬁnal output decision). The contributions of hidden
+neurons, depending on the desired level of interpretability,
+can be highlighted at various scales ranging from individual
+cell level, to the channel and spatial ﬁlter space, or even to
+arbitrary groups of speciﬁc neurons (Olah et al. 2018). A
+dimensionality reduction method can also be used to abstract
+from high dimensional feature maps into a low dimensional
+latent space representation to qualitatively interpret the most
+important underlying features (Maaten and Hinton 2008;
+Amini et al. 2018). However, these methods often come with
+the cost of decreasing cell-level auditability.
+Richer infrastructures have been recently developed to
+reason about the network’s intrinsic kinetics. LSTMVis (Stro-
+belt et al. 2018), relates the hidden state dynamics patterns
+of the LSTM networks to similar patterns observed in larger
+networks to explain an individual cell’s functionality. A sys-
+tematic framework has also been introduced that combines
+interpretability methodologies across multiple network scales
+(Olah et al. 2018). This enables exploration over various lev-
+els of interpretability for deep NNs; however, there is still
+space to incorporate more techniques, such as robust statis-
+tics (Koh and Liang 2017), information theory approaches
+(Shwartz-Ziv and Tishby 2017), and response characteriza-
+tion methods which we address in this paper.
+Recurrent Neural Networks Interpretability - Visual-
+ization of the hidden-state of a ﬁxed-structure RNNs on text
+and linguistic datasets identiﬁes interpretable cells which
+have learned to detect certain language syntaxes and seman-
+tics (Karpathy, Johnson, and Fei-Fei 2015; Strobelt et al.
+2018). RNNs have also been shown to learn input-sensitive
+grammatical functions when their hidden activation pat-
+terns were visualized (Kádár, Chrupała, and Alishahi 2015;
+Kádár, Chrupała, and Alishahi 2017). Moreover, gradient-
+based attribution evaluation methods were used to under-
+stand the RNN functionality in localizing key words in the
+text. While these techniques provide rich insight into the dy-
+namics of learned linguistics networks, the interpretation of
+the network often requires detailed prior knowledge about the
+data content. Therefore, such methods may face difﬁculties
+in terms of generalization to other forms of sequential data
+such as time-series which we focus on in our study.
+Another way to build interpretability for RNNs is using
+the attention mechanism where the network architecture is
+constrained to attend to a particular parts of the input space.
+RNNs equipped with an attention mechanism have been suc-
+cessfully applied in image captioning, the ﬁne-alignments
+in machine translation, and text extraction from documents
+(Hermann et al. 2015). Hidden-state visualization is a fre-
+quently shared property of all of these approaches in order to
+effectively understand the internals of the network. Hudson
+et al. (Hudson and Manning 2018) also introduced Mem-
+ory, Attention, and Composition (MAC) cells which can be
+used to design interpretable machine reasoning engines in an
+end-to-end fashion. MAC is able to perform highly accurate
+reasoning, iteratively directly from the data. However, appli-
+cation of these modiﬁcation to arbitrary network architectures
+is not always possible, and in the case of LSTM speciﬁcally,
+the extension is not possible in the current scope of MAC.
+Recurrent Neural Networks Dynamics- Rigorous stud-
+ies of the dynamical systems properties of RNNs, such as
+their activation function’s independence property (IP) (Alber-
+tini and Sontag 1994), state distinguishability (Albertini and
+Dai Pra 1995), and observability (Garzon and Botelho 1994;
+Garzon and Botelho 1999) date back to more than two
+decades. Thorough analyses of how the long term dynamics
+are learned by the LSTM networks has been conducted in
+(Hochreiter and Schmidhuber 1997). Gate ablation analysis
+on the LSTM networks has been performed to understand
+cell’s dynamics (Greff et al. 2017; Chung et al. 2014). We
+introduce the response characterization method, as a novel
+building block to understand and reason about LSTM hidden
+state dynamics.
+3
+Dynamics of Recurrent Neural Networks
+In this section, we brieﬂy we recap kinetics of RNNs. We de-
+note the global dynamics of the hidden state values as hl
+t, with
+t ∈{1..T} denoting the time, and l ∈{1..L} representing
+the layers of the neural network. A vanilla recurrent neural
+network (RNN) can be formulated as (Pascanu, Mikolov, and
+Bengio 2013; Karpathy, Johnson, and Fei-Fei 2015):
+hl
+t = tanh
+
+W l
+
+hl
+t
+hl
+t−1
+
+,
+(1)
+where W l [n×2n] shows the weight matrix. h0
+t retains an input
+vector xt and hL
+t holds a vector at the last hidden layer, L,
+that is mapped to an output vector yt which is ultimately the
+function of all input sequence {x1, . . . , xT }.
+RNNs are formulated as control dynamical systems in the
+form of the following differential equation (For the sake of
+notation simplicity, we omit the time argument, t):
+˙h = σ(Rh + Wx),
+y = Cx,
+(2)
+where h denotes its internal state (′ ˙ ′ illustrates time-
+shift or time derivative for the discrete and continuous-time
+systems, respectively), x stands for the input, and R[n×n],
+W [n×m] and C[p×n] are real matrices representing recurrent
+weights, input weights and the output gains, respectively. σ :
+
+================================================================================
+PAGE 3
+================================================================================
+
+R →R indicates the activation function. In the continuous
+setting, σ should be locally Lipschitz (see (Albertini and
+Sontag 1993) for a more detailed discussion).
+Long Short-term Memory
+Long short term Memory (LSTM) (Hochreiter and Schmid-
+huber 1997), are gated-recurrent neural networks architec-
+tures speciﬁcally designed to tackle the training challenges
+of RNNs. In addition to memorizing the state representation,
+they realize three gating mechanisms to read from input (i),
+write to output (o) and forget what the cell has stored (f).
+Activity of the cell can be formulated as follows (Greff et al.
+2017):
+cl
+t = z ⊙i + f ⊙cl
+t−1
+(3)
+yl
+t = o ⊙tanh(cl
+t)
+(4)
+
+
+
+z
+i
+f
+o
+
+
+=
+
+
+
+tanh
+σ
+σ
+σ
+
+
+W l
+
+yl−1
+t
+yl
+t−1
+
+(5)
+where cl
+t is layer l’s cell state at time t, W 4n∗2n is the
+weight matrix, z stands for the input block, and yl
+t denotes
+the cell’s output state.
+For analytical interpretation of a dynamical system, the
+ﬁrst necessary condition is to check its observability prop-
+erty. A dynamical system is observable if there is some input
+sequence that gives rise to distinct outputs for two different
+initial states at which the system is started (Sontag 2013). Ob-
+servable systems realize unique internal parameter settings
+(Albertini and Sontag 1994). One can then reason about that
+parameter setting to interpret the network for a particular
+input proﬁle. Information ﬂow in LSTM networks carries
+on by the composition of static and time-varying dynamical
+behavior. This interleaving of building blocks makes a com-
+plex partially-dependent sets of nonlinear dynamics that are
+hard to analytically formulate and to verify their observability
+properties 1. As an alternative, in this paper we propose a
+technique for ﬁnding sub-regions of hidden observable dy-
+namics within the network with a quantitative and systematic
+approach by using response characterization.
+4
+Methodology for Response
+Characterization of LSTM cells
+In this section, we explore how response characterization
+techniques can be utilized to perform systematic, quantitative,
+and interpretable understanding of LSTM networks on both a
+macro-network and micro-cell scale. By observing the output
+of the system when fed various baseline inputs, we enable
+a computational pipeline for reasoning about the dynamics
+of these hidden units. Figure 1 provides a schematic for our
+response characterization pipeline. From a trained LSTM
+network, comprising of M LSTM units, we isolate individual
+1Read more about the observability matters of RNNs and LSTMs
+in the Supplementary Materials. Note that a more analytically rig-
+orous investigation that focuses on the observability of LSTM net-
+works, is required and will be the focus of our continued effort.
+LSTM cells, and characterize their output responses based
+on a series of interpretable response metrics. We formalize
+the method as follows:
+Deﬁnition 1 Let G, be a trained LSTM network with M hid-
+den LSTM units. Given the dynamics of the training dataset
+(number of input/output channels, the main frequency compo-
+nents, the amplitude range of the inputs), we design speciﬁc
+step and sinusoidal inputs to the network, and get the follow-
+ing insights about the dynamics of the network at multi-scale
+resolutions:
+• the relative strength or contribution of components within
+the network;
+• the reactiveness of components to sudden changes in input;
+and
+• the phase alignment of the hidden outputs with respect to
+the input.
+Speciﬁcally, we analyze the responses of (1) the step
+input and (2) the sinusoidal input. We use the classic for-
+mulations for each of these input signals wherein (1) step:
+xt =
+
+t > T
+2
+
+; and (2) sinusoid: xt = sin (2πf t); where
+[[·]] represents the mathematical indicator function.
+Across a network of LSTM units we can approximate sub-
+regions of the dynamics of a single cell, u, by extracting the
+input and recurrent weights corresponding to that individual
+cell. We then deﬁne a sub-system consisting of just that single
+cell and subsequently feed one of our baseline input signals,
+xt ∀t∈{1..T } to observe the corresponding output response,
+yt. In the following, we deﬁne the interpretable response
+metrics for the given basis input used in this study:
+Deﬁnition 2 The initial and ﬁnal response of the step re-
+sponse signal is the starting and steady state responses of
+the system respectively, while the response output change
+represents their relative difference.
+Response output change or the delta response for short
+determines the strength of the LSTM unit with a particular
+parameter setting, in terms of output amplitude. This metric
+can presumably detect signiﬁcant contributor units to the
+network’s decision.
+Deﬁnition 3 The settling time of the step response is elapsed
+time from the instantaneous input change to when the output
+lies within a 90% threshold window of its ﬁnal response.
+Computing the settling time for individual LSTM units
+enables us to discover “fast units” and “slow units”. This
+leads to the prediction of active cells when responding to a
+particular input proﬁle.
+Deﬁnition 4 The amplitude and frequency of a cyclic re-
+sponse signal is the difference in output and rate at which the
+response output periodically cycles. The response frequency,
+ˆf, is computed by evaluating the highest energy component
+of the power spectral density: ˆf = arg max Syy(f).
+The amplitude metric enables us to rank LSTM cells in
+terms of signiﬁcant contributions to the output. This criteria
+is speciﬁcally effective in case of trained RNNs on datasets
+with a cyclic nature. Given a sinusoidal input, phase-shifts
+and phase variations expressed at the unit’s output, can be
+captured by evaluating the frequency attribute.
+
+================================================================================
+PAGE 4
+================================================================================
+
+…
+…
+…
+tanh
+tanh
+x
+x
+x
++
+Step
+Sinusoid
+OR
+OR
+Trained LSTM Network
+Network Decision
+Sequence Data
+LSTM
+LSTM
+LSTM
+LSTM
+Dynamics of a Single Cell
+Logistic Sigmoid
+ 
+Long Short-term Memory Cell
+Step
+Response Characterization
+Sine
+Delta 
+Response
+Settling Time
+Input Frequency
+Output Frequency
+Amplidute
+Network Insights
+Important Neurons
+Fast Neurons
+Pertubation Sensitive
+Validate Insights
+Ablation Analysis
+Figure 1: Response characterization method for LSTM cells. We take individual LSTM cells from a trained network, and
+characterize their step and sinusoidal response. These responses predict quantitative and interpretable measures for the dynamics
+of the single units within the network. We then validate the predictions by performing a neuronal ablation analysis.
+Deﬁnition 5 The correlation of the output response with
+respect to the input signal is the dot product between the
+unbiased signals: PT
+t=1(xt −E[x]) · (yt −E[y])
+The correlation metric correspondes to the phase-
+alignments between input and output of the LSTM unit.
+Systematic computation of each of the above responses
+metrics for a given LSTM dynamics, enables reasoning on the
+internal kinetics of that system. Speciﬁcally, a given LSTM
+network can be decomposed into its individual cell compo-
+nents, thus creating many smaller dynamical systems, which
+can be analyzed according to their individual response char-
+acterization metrics. Repeating this process for each of the
+cells in the entire network creates two scales of dynamic
+interpretability. Firstly, on the individual cell level within the
+network to identify those which are inherently exhibiting fast
+vs slow responses to their input, quantify their relative contri-
+bution towards the system as a whole, and even interpret their
+underlying phase-shift and alignment properties. Secondly,
+in addition to characterizing responses on the cell level we
+also analyze the effect of network capacity on the dynamics
+of the network as a whole. Interpreting hidden model dynam-
+ics is not only interesting as a deployment tool but also as
+a debugging tool to pinpoint possible sources of undesired
+dynamics within the network.
+While one can use these response characterization tech-
+niques to interpret individual cell dynamics, this analysis can
+also be done on the aggregate network scale. After computing
+our response metrics for all decoupled cells independently
+we then build full distributions over the set of all individual
+pieces of the network to gain understanding of the dynamics
+of the network as a whole. This study of the response metric
+distributions presents another rich representation for reason-
+ing about the dynamics, no longer at a local cellular scale,
+but now, on the global network scale.
+5
+Experimental Results
+In the following section, we provide concrete results of our
+system in practice to interpret the dynamics of trained LSTMs
+for various sequence modeling tasks. We present our com-
+puted metric response characteristics both on the decoupled
+cellular level as well as the network scale, and provide de-
+tailed and interpretable reasoning for these observed dynam-
+ics. We chose four benchmark sequential datasets and trained
+on various sized LSTM networks ranging from 32 to 320
+LSTM cell networks. The results and analysis presented in
+this section demonstrate applicability of our algorithms to a
+wide range of temporal sequence problems and scalability
+towards deeper network structures.
+We start by reasoning how our response characterization
+method can explain the hidden-state dynamics of learned
+LSTM networks for a sequential MNIST dataset and extend
+our ﬁndings to three additional datasets. We perform an abla-
+tion analysis and demonstrate how some of our metrics ﬁnd
+cells with signiﬁcant contributions to the network’s decision,
+across all datasets.
+Response characterization metrics predict
+insightful dynamics for individual cells
+We start by training an LSTM network with 64 hidden LSTM
+cells to classify a sequential MNIST dataset. Inputs to the
+cells are sequences of length 784 generated by stacking
+the pixels of the 28 × 28 hand-writing digits, row-wise (cf.
+Fig. 2A) and the output is the digit classiﬁcation. Individ-
+ual LSTM cells were then isolated and their step and sine-
+response were computed for the attributes deﬁned formerly
+(cf. Fig. 4). Fig. 2C-G represent the distribution of cell ac-
+tivities, ranked by the speciﬁc metrics. The distribution of
+the settling time of the individual LSTM cells from a trained
+network, predicts low time-constant, (fast) cells (the ﬁrst
+20 neurons), and high-time constant (slow) cells (neurons
+55-64) (Fig. 2C). This interpretation allows us to indicate
+fast-activated/deactivated neurons at fast and slow phases
+of a particular input sequence. This is validated in Fig. 2B,
+where the output state of individual LSTM cells are visu-
+ally demonstrated when the network receives a sequence of
+the digit 6. The ﬁgure is sorted in respect to the predicted
+settling time distribution. We observe that fast-cells react to
+fast-input dynamics almost immediately while slow-cells act
+in a slightly later phase. This effect becomes clear as you
+move down the heatmap in Fig. 2B and observe the time
+difference from the original activation.
+The distribution of the delta-response, indicates inhibitory
+and excitatory dynamics expressed by a 50% ratio (see Fig.
+
+================================================================================
+PAGE 5
+================================================================================
+
+0
+32
+64
+0.0
+0.4
+0.8
+1.2
+1.6
+0
+32
+64
+0.4
+0.2
+0.0
+0.2
+0.4
+Cell ordered by correlation
+0
+32
+64
+1.0
+0.0
+1.0
+0
+32
+64
+0
+10
+20
+0
+32
+64
+0
+4
+8
+12
+64
+Cell ordered by settling time
+Cell ordered by delta response
+Cell ordered by sine amplitude
+Cell ordered by frequency
+Cell Output Sorted by 
+Settling Time
+Cell Output 
+-1
+0
++1
+B
+A
+C
+D
+E
+F
+G
+0
+18
+36
+48
+64
+0
+18
+36
+48
+Sine amplitude
+Correlation
+Sine frequency
+Delta response
+Settling time
+Figure 2: Cell level interpretation of sequential MNIST. A) An example sequence for digit 6 together with the network
+dynamics for a 64-neuron LSTM network. B) One slice sequence from digit 6 and its underlying network dynamics sorted for
+the settling time attribute. C) Settling time distribution. D) Delta response distribution. E) Sine-wave amplitude distribution. F)
+Correlation distribution G) Sine-frequency distribution.
+Table 1: Hidden dynamic distributions by dataset. Systematic interpretation of internal dynamics distributions (mean and
+variance) of 128 cell LSTMs trained on various different benchmark datasets. The table shows the global speed and amplitude of
+the activity of network in terms of dynamical properties of the response characterization metrics.
+Step Response
+Sinusoidal Response
+Dataset
+Settle Time
+Output Change
+Amplitude
+Correlation
+Frequency
+Sequential-MNIST (LeCun et al. 1998)
+6.96 ± 4.08
+−0.04 ± 0.58
+0.73 ± 0.30
+0.17 ± 0.08
+9.83 ± 0.46
+S&P 500 Stock (sto )
+5.62 ± 1.73
+0.02 ± 0.16
+0.31 ± 0.05
+0.03 ± 0.02
+2.86 ± 2.19
+CO2 Concentrations (co2 )
+5.65 ± 1.64
+0.01 ± 0.12
+0.27 ± 0.04
+0.03 ± 0.01
+9.83 ± 0.08
+Protein Sequencing (Qian and Sejnowski 1988)
+7.96 ± 6.65
+0.08 ± 0.54
+0.68 ± 0.22
+2.07 ± 1.21
+10.36 ± 1.65
+2D). This is conﬁrmed by the input-output correlation cri-
+teria, where almost half of the neurons express antagonistic
+behavior to their respective sine-wave input (Fig. 2F). The
+sine-frequency distribution depicts that almost 90% of the
+LSTM cells kept the phase, nearly aligned to their respective
+sine-input, which indicates existence of a linear transforma-
+tion. A few cells learned to establish a faster frequencies than
+their inputs, thereby realizing phase-shifting dynamics (Fig.
+2G). The sine-amplitude distribution in Fig. 2E demonstrates
+that the learned LSTM cells realized various amplitudes that
+are almost linearly increasing. The ones with a high ampli-
+tude can be interpreted as those maximally contributing to the
+network’s decision. In the following sections, we investigate
+the generalization of these effects to other datasets.
+Generalization of response metrics are to other
+sequential datasets
+We trained LSTM networks with 128 hidden cells, for four
+different temporal datasets: sequential MNIST (LeCun et al.
+1998), S&P 500 stock prices (sto ) and CO2 concentration for
+the Mauna Laua volcano (co2 ) forecasting, and classiﬁcation
+of protein secondary structure (Qian and Sejnowski 1988).
+Learned networks for each dataset are denoted seq-MNIST,
+Stock-Net, CO2-Net and Protein-Net. Table 1 summarizes
+the statistics for all ﬁve metrics with the network size of
+128. It represents the average cell response metric attributes
+for various datasets and demonstrates the global speed and
+amplitude of the activity of network in terms of dynamical
+properties of the response characterization metrics.
+Fig 3A-E, represents the distributions for the metrics sorted
+by the value of their speciﬁc attribute across all datasets. Cells
+in Protein-Net realized the fastest dynamics (i.e. smallest
+settling time) compared to the other networks, while realizing
+a similar trend to the seq-MNIST (Fig. 3A). The settling time
+distribution for the LSTM units of CO2 and Stock-Net depicts
+cell-groups with similar speed proﬁles. For instance neurons
+52 to 70 in Stock-Net, share the same settling time (Fig. 3A).
+Sine frequency stays constant for all networks except from
+some outliers which tend to modify their input-frequency
+(Fig. 3D). The delta response and the correlation metrics
+(Fig. 3B and Fig. 3E) both indicate the distribution of the
+inhibitory and excitatory behavior of individual cells within
+the network. Except from the Seq-MNIST net, neurons in
+all networks approximately keep a rate of 44% excitatory
+and 56% inhibitory dynamics. The high absolute amplitude
+neurons (at the two tails of Fig. 3C), are foreseen as the
+signiﬁcant contributors to the output’s decision. We validate
+this with an ablation analysis subsequently. Moreover, most
+
+================================================================================
+PAGE 6
+================================================================================
+
+MNIST
+Stock
+CO2
+Protein
+A
+B
+C
+D
+E
+Figure 3: Cell level response distributions. (A-E) Response characterization metrics for networks with 128 individually ranked
+LSTM cells. The analyses predict A) cells with fast-dynamics and slow dynamic, (B and C) cells that are signiﬁcantly contributing
+to the network decision, D) cells that realize phase shifting dynamics, and E) cells that are excitatory or inhibitory.
+A
+B
+C
+D
+E
+F
+G
+H
+Figure 4: Cell level ablation analysis. Ablation of individual cells inside trained 128 cell LSTM networks across all four datasets
+(left to right). Changes in the predictive error are visualized against the ranked delta response (top) and sine amplitude (bottom)
+of the ablated cell. The Gray solid line represents the predictions of our method (right side vertical axis) as a function of the
+particular response metric. The blue solid line shows the mean and the shadows represents the standard deviation of a moving
+average ﬁlter on the 23 ablated impact of individual neurons. This is done to highlight the trend of the ablation impact with
+respect to the sorted particular metric.
+neurons realize a low absolute delta-response value, for all
+datasets except for MNIST (Fig. 3B). This is an indication
+for cells with an equivalent inﬂuence on the output accuracy.
+Sine-amplitude stays invariant for most neurons in Stock and
+CO2-Nets (Fig. 3C). For the seq-MNIST net and Protein-
+net, this distribution has a gradually increasing trend with
+weak values. This predicts that individual cells are globally
+equivalently contributing to the network’s output.
+Response metrics predict signiﬁcant contributing
+cells to the network’s decision
+To assess the quality of the predictions and interpretations
+of the provided response characterization metrics, we per-
+formed individual cell-ablation analysis on LSTM networks
+and evaluated the cell-impact on the output accuracy (mis-
+classiﬁcation rate), for the classiﬁcation problems and on
+the output performance (mean absolute error), for the regres-
+sion problems. We knocked out neurons from trained LSTM
+networks with 128 neurons. Fig. 4A-H illustrate the perfor-
+mance of the network for individual cell ablations for all four
+datasets. The gray solid line in each subplot, stands for the
+predictions of the response metrics.
+For CO2-Net, this conﬁrms that neurons with higher sine
+amplitude tend to disrupt the output more (Fig 4D). For
+the same network, the delta response predicted that neurons
+with high negative or positive value, are more signiﬁcant in
+output’s prediction. This is clearly illustrated in Fig. 4C. For
+seq-MNIST-Net, the same conclusions held true; neurons
+with high absolute value of delta response or sine-amplitude
+reduce the accuracy at the output dramatically (Fig. 4A-B).
+By analyzing the sine-amplitude and delta-response of
+Protein-Net, we observe that neurons are equivalently valued
+and tend to contribute equivalently to the output accuracy.
+This is veriﬁed in the ablation analysis, shown in Fig. 4G and
+4H, where the mean-misclassiﬁcation error rate stays constant
+for all neural ablations. The absolute value for Stock-Net was
+also weak in terms of these two metrics, though there were
+some outliers at the tails of their distribution that predicted
+dominant neurons. This is clearly notable when comparing
+the neurons 120 to 128 of Fig. 4F to their prediction (gray
+line) where the amplitude of the response is maximal. In Fig.
+4E ablation experiments for neurons 1 to 40 and 100 to 128
+impose higher impact on the overall output. This was also
+observed in the delta response prediction shown in 4B, since
+neurons with stronger output response were present at the
+two tails of the distribution.
+Network-level Interpretability for Trained LSTMs
+While we analyzed the response characterization distributions
+on a cellular level above, in this subsection we focus on the
+effect of network capacity on observed hidden dynamics of
+the system on a global scale. Reasoning on this scale allows
+
+================================================================================
+PAGE 7
+================================================================================
+
+A
+B
+C
+D
+E
+MNIST
+Stock
+Protein
+CO2
+Figure 5: Network capacity analysis. (A-E) Response metrics as a function of the network’s capacity for all datasets. The
+analyses illustrate how response metrics provide insights on the global network scale.
+us to draw conclusions on how increasing the expressive
+capacity of LSTM networks trained on the same dataset can
+result in vastly different learned dynamics. We experimentally
+vary the capacity by simply adding hidden LSTM cells to our
+network and retraining on the respective dataset from scratch.
+The relationship between each response characteristic met-
+ric and the network capacity is visualized in Fig. 5A-E. The
+trends across datasets are visualized in a single subplot to
+compare respective trends. One especially interesting result
+of this analysis is the capacity relationship with response
+amplitude (cf. Fig. 5C). Here we can see that the amplitude
+response decays roughly proportionally to 1
+N , for all datasets,
+where N is the number of LSTM cells. In other words, we
+get the intuitive ﬁnding that as we increase the number of
+LSTM cells, the magnitude of each cell’s relative contribution
+needed to make a prediction will subsequently decrease.
+Yet another key ﬁnding of this analysis is that the distri-
+bution of settling time is relatively constant across network
+capacity (cf. Fig. 5A). Intuitively, this means that the net-
+work is able to learn the underlying time delay constants
+represented in the dataset irrespective of the network capac-
+ity. One particularly interesting point comes for Protein-Net
+which exhibits vastly different behavior for both settling time
+(Fig. 5A) and correlation (Fig. 5E) than the remainder of the
+datasets. Upon closer inspection, we found that Protein-Net
+was heavily overﬁtting with increased capacity. This can be
+seen as an explanation for the rapid decay in its settling time
+as the addition of LSTM cells would increase speciﬁcity of
+particular cells and exhibit dynamical properties aligning
+with effectively memorizing pieces of the training set.
+6
+Conclusion
+In this paper, we proposed a method for response character-
+ization for LSTM networks to predict cell-contributions to
+the overall decision of a learned network on both the cell and
+network-level resolution. We further veriﬁed and validated
+our predictions by performing an ablation analysis to iden-
+tify cell’s which contribution heavily to the network’s output
+decision with our simple response characterization method.
+The resulting method establishes a novel building block for
+interpreting LSTM networks. The LSTM network’s dynamic-
+space is broad and cannot be fully captured by fundamental
+input sequences. However, our methodology demonstrates
+that practical sub-regions of dynamics are reachable by re-
+sponse metrics which we use to build a systematic testbench
+for LSTM interpretability. We have open-sourced our al-
+gorithm to encourage other researchers to further explore
+dynamics of LSTM cells and interpret the kinetics of their
+sequential models.1 In the future, we aim to extend our ap-
+proach to even more data modalities and analyze the training
+phase of LSTMs to interpret the learning of the converged
+dynamics presented in this work.
+7
+Acknowledgment
+We gratefully acknowledge the support of NVIDIA Corpora-
+tion with the donation of GPUs used for this research. R.M.H.,
+M.L. and R.G. are partially supported by Horizon-2020 EC-
+SEL Project grant No. 783163 (iDev40), and the Austrian
+Research Promotion Agency (FFG), Project No. 860424. A.A.
+is supported by the National Science Foundation (NSF) Grad-
+uate Research Fellowship Program.
+References
+[Albertini and Dai Pra 1995] Albertini, F., and Dai Pra, P.
+1995. Recurrent neural networks: Identiﬁcation and other sys-
+tem theoretic properties. Neural Network Systems Techniques
+and Applications 3:1–41.
+[Albertini and Sontag 1993] Albertini, F., and Sontag, E. D.
+1993. For neural networks, function determines form. Neural
+Networks 6(7):975–990.
+[Albertini and Sontag 1994] Albertini, F., and Sontag, E. D.
+1994. Uniqueness of weights for recurrent nets. MATHE-
+MATICAL RESEARCH 79:599–599.
+[Amini et al. 2018] Amini, A.; Schwarting, W.; Rosman, G.;
+Araki, B.; Karaman, S.; and Rus, D.
+2018.
+Variational
+autoencoder for end-to-end control of autonomous driving
+with novelty detection and training de-biasing. In IEEE/RSJ
+International Conference on Intelligent Robots and Systems
+(IROS). IEEE.
+[Bilal et al. 2018] Bilal, A.; Jourabloo, A.; Ye, M.; Liu, X.;
+and Ren, L. 2018. Do convolutional neural networks learn
+class hierarchy? IEEE transactions on visualization and
+computer graphics 24(1):152–162.
+[Bojarski et al. 2016] Bojarski,
+M.;
+Del
+Testa,
+D.;
+Dworakowski, D.; Firner, B.; Flepp, B.; Goyal, P.;
+Jackel, L. D.; Monfort, M.; Muller, U.; Zhang, J.; et al. 2016.
+End to end learning for self-driving cars. arXiv preprint
+arXiv:1604.07316.
+1Code
+for
+all
+experiments
+is
+available
+online
+at:
+https://github.com/raminmh/LSTM_dynamics_
+interpretability
+
+================================================================================
+PAGE 8
+================================================================================
+
+[Chung et al. 2014] Chung, J.; Gulcehre, C.; Cho, K.; and
+Bengio, Y.
+2014.
+Empirical evaluation of gated recur-
+rent neural networks on sequence modeling. arXiv preprint
+arXiv:1412.3555.
+[co2 ] R. F. Keeling, S. C. Piper, A. F. Bollenbacher, and
+S. J. Walker, Mauna Loa, Atmospheric Carbon Dioxide
+Record. http://cdiac.ess-dive.lbl.gov/ftp/
+trends/co2/maunaloa.co2. Accessed: 2018-03-17.
+[Erhan et al. 2009] Erhan, D.; Bengio, Y.; Courville, A.; and
+Vincent, P. 2009. Visualizing higher-layer features of a deep
+network. University of Montreal 1341(3):1.
+[Fong and Vedaldi 2017] Fong, R. C., and Vedaldi, A. 2017.
+Interpretable explanations of black boxes by meaningful per-
+turbation. arXiv preprint arXiv:1704.03296.
+[Garzon and Botelho 1994] Garzon, M., and Botelho, F.
+1994. Observability of neural network behavior. In Advances
+in Neural Information Processing Systems, 455–462.
+[Garzon and Botelho 1999] Garzon, M., and Botelho, F.
+1999. Dynamical approximation by recurrent neural net-
+works. Neurocomputing 29(1-3):25–46.
+[Greff et al. 2017] Greff, K.; Srivastava, R. K.; Koutník, J.;
+Steunebrink, B. R.; and Schmidhuber, J. 2017. Lstm: A
+search space odyssey. IEEE transactions on neural networks
+and learning systems 28(10):2222–2232.
+[Hermann et al. 2015] Hermann, K. M.; Kocisky, T.; Grefen-
+stette, E.; Espeholt, L.; Kay, W.; Suleyman, M.; and Blunsom,
+P. 2015. Teaching machines to read and comprehend. In
+Advances in Neural Information Processing Systems, 1693–
+1701.
+[Hochreiter and Schmidhuber 1997] Hochreiter,
+S.,
+and
+Schmidhuber, J. 1997. Long short-term memory. Neural
+computation 9(8):1735–1780.
+[Hudson and Manning 2018] Hudson, D. A., and Manning,
+C. D. 2018. Compositional attention networks for machine
+reasoning. arXiv preprint arXiv:1803.03067.
+[Kádár, Chrupała, and Alishahi 2015] Kádár, A.; Chrupała,
+G.; and Alishahi, A. 2015. Lingusitic analysis of multi-
+modal recurrent neural networks.
+In Proceedings of the
+Fourth Workshop on Vision and Language, 8–9.
+[Kádár, Chrupała, and Alishahi 2017] Kádár, A.; Chrupała,
+G.; and Alishahi, A. 2017. Representation of linguistic form
+and function in recurrent neural networks. Computational
+Linguistics 43(4):761–780.
+[Karpathy, Johnson, and Fei-Fei 2015] Karpathy, A.; John-
+son, J.; and Fei-Fei, L. 2015. Visualizing and understanding
+recurrent networks. arXiv preprint arXiv:1506.02078.
+[Kindermans et al. 2017] Kindermans, P.-J.; Schütt, K. T.; Al-
+ber, M.; Müller, K.-R.; and Dähne, S. 2017. Patternnet and
+patternlrp–improving the interpretability of neural networks.
+arXiv preprint arXiv:1705.05598.
+[Koh and Liang 2017] Koh, P. W., and Liang, P. 2017. Under-
+standing black-box predictions via inﬂuence functions. arXiv
+preprint arXiv:1703.04730.
+[LeCun et al. 1998] LeCun, Y.; Bottou, L.; Bengio, Y.; and
+Haffner, P. 1998. Gradient-based learning applied to doc-
+ument recognition. Proceedings of the IEEE 86(11):2278–
+2324.
+[Levine et al. 2016] Levine, S.; Finn, C.; Darrell, T.; and
+Abbeel, P. 2016. End-to-end training of deep visuomo-
+tor policies. The Journal of Machine Learning Research
+17(1):1334–1373.
+[Maaten and Hinton 2008] Maaten, L. v. d., and Hinton, G.
+2008. Visualizing data using t-sne. Journal of machine
+learning research 9(Nov):2579–2605.
+[Mnih et al. 2015] Mnih, V.; Kavukcuoglu, K.; Silver, D.;
+Rusu, A. A.; Veness, J.; Bellemare, M. G.; Graves, A.; Ried-
+miller, M.; Fidjeland, A. K.; Ostrovski, G.; et al.
+2015.
+Human-level control through deep reinforcement learning.
+Nature 518(7540):529.
+[Olah et al. 2018] Olah, C.; Satyanarayan, A.; Johnson, I.;
+Carter, S.; Schubert, L.; Ye, K.; and Mordvintsev, A. 2018.
+The building blocks of interpretability. Distill 3(3):e10.
+[Oppenheim and Young 1983] Oppenheim, A. V., W. A. S.,
+and Young, I. T. 1983. Signals and systems. Prentice-Hall.
+[Pascanu, Mikolov, and Bengio 2013] Pascanu, R.; Mikolov,
+T.; and Bengio, Y. 2013. On the difﬁculty of training recurrent
+neural networks. In International Conference on Machine
+Learning, 1310–1318.
+[Qian and Sejnowski 1988] Qian, N., and Sejnowski, T. J.
+1988. Predicting the secondary structure of globular pro-
+teins using neural network models. Journal of molecular
+biology 202(4):865–884.
+[Shwartz-Ziv and Tishby 2017] Shwartz-Ziv, R., and Tishby,
+N. 2017. Opening the black box of deep neural networks via
+information. arXiv preprint arXiv:1703.00810.
+[Simonyan, Vedaldi, and Zisserman 2013] Simonyan,
+K.;
+Vedaldi, A.; and Zisserman, A. 2013. Deep inside convolu-
+tional networks: Visualising image classiﬁcation models and
+saliency maps. arXiv preprint arXiv:1312.6034.
+[Sontag 2013] Sontag, E. D. 2013. Mathematical control
+theory: deterministic ﬁnite dimensional systems, volume 6.
+Springer Science & Business Media.
+[sto ] Yahoo Finance Website, S&P 500 Stock. https://
+finance.yahoo.com/quote/%5EGSPC/. Accessed:
+2018-04-13.
+[Strobelt et al. 2018] Strobelt, H.; Gehrmann, S.; Pﬁster, H.;
+and Rush, A. M. 2018. Lstmvis: A tool for visual analy-
+sis of hidden state dynamics in recurrent neural networks.
+IEEE transactions on visualization and computer graphics
+24(1):667–676.
+[Sundararajan, Taly, and Yan 2017] Sundararajan, M.; Taly,
+A.; and Yan, Q. 2017. Axiomatic attribution for deep net-
+works. arXiv preprint arXiv:1703.01365.
+[Yosinski et al. 2015] Yosinski, J.; Clune, J.; Nguyen, A.;
+Fuchs, T.; and Lipson, H.
+2015.
+Understanding neu-
+ral networks through deep visualization.
+arXiv preprint
+arXiv:1506.06579.
+[Zeiler and Fergus 2014] Zeiler, M. D., and Fergus, R. 2014.
+Visualizing and understanding convolutional networks. In
+European conference on computer vision, 818–833. Springer.
+
+================================================================================
+PAGE 9
+================================================================================
+
+Supplementary Materials
+Observability of Recurrent Neural Networks
+In this, section we recapitulate the study of the observability
+conditions of a recurrent neural network from a dynamic
+systems perspective. The study of recurrent nets and their
+properties as dynamic systems dates back to two decades
+ago where rigorous research were proposed on their weights’
+uniqueness (Albertini and Sontag 1994b) distinguishability
+(Albertini and Dai Pra 1995) and observability (Albertini and
+Sontag 1994a; Garzon and Botelho 1994). Here, we revisit
+the formal notions for recurrent networks as conditionally
+observable dynamic systems. A necessary condition to be
+able to interpret and identify a dynamic system is to check
+the observability property. Once a system is observable for
+a certain condition, then it is possible to reason about its
+unique internal dynamics for the realization of a particular
+decision region. We investigate possibilities and difﬁculties
+on exploring observability matters of LSTM networks as
+highly nonlinear dynamic systems. We state that ﬁnding cer-
+tain regions of observability of such networks is challenging
+because of the highly recursive dynamics.
+For deﬁning the observability criteria, we ﬁrst start with
+introducing some required deﬁnitions: Independence Prop-
+erty (IP) (Albertini and Sontag 1994b) – A function σ is
+considered to satisfy the IP, if for any non-zero real num-
+ber w1, ..., wk and any real number b1, ..., bk, given k ∈Z+,
+such that (wi, bi)̸ = ±(wj, bj) ∀i̸ = j, the functions 1,
+σ(w1x+b1), ..., σ(wkx+bk), are linearly independent. Com-
+monly used neural network’s activation functions, such as
+1/(1 + e−x), tanh(x) and arctan(x) were formerly shown
+to satisfy the IP property (see more details in (Albertini and
+Sontag 1994b)). Note that from now on, biases bi are dropped,
+for brevity.
+Input Weight Restrictions – To satisfy the observability
+property, the entries of the input weight matrix must be non-
+zero and have unique absolute values. A set of satisfactory
+input weight matrices, Ω, can be formally presented as (Al-
+bertini and Sontag 1994a):
+Ω=
+
+W ∈Rn×m
+Wi̸ = 0
+∀i ∈{1..n}
+Wi̸ = ±Wj
+∀i̸ = j
+
+.
+(1)
+Copyright c⃝2019, Association for the Advancement of Artiﬁcial
+Intelligence (www.aaai.org). All rights reserved.
+We deﬁne by ϕ, the set of all dynamic systems of form Eq.
+1, for which σ satisﬁes the IP property and W ∈Ω.
+Coordinate subspace (Albertini and Dai Pra 1995) – Let’s
+denote ci ∀i∈{1..n}, as the canonical basis in Rn. A subspace
+V = span{ci1, ..., cij},
+j > 0, determines the coordinate
+subspace of the system. Coordinate subspaces are invariant to
+all projections and their sum will also get realized in the same
+form. For a dynamic neural network described in the form
+of Eq. 1, for every pair (W,C), there exist a unique largest
+R-invariant coordinate subspace, ϑc(R, C), included in the
+kernel of C (Albertini and Sontag 1994a). We now have all
+the deﬁnitions required to investigate observability.
+Observability of Vanilla Recurrent Neural
+Networks
+A dynamic system is observable if there is some input se-
+quence that gives rise to distinct outputs for two different
+initial states at which the system is started (Sontag 2013). Ob-
+servability is a necessary condition for the interpretation of a
+system’s kinetics, and controllability (Albertini and Dai Pra
+1995). Therefore, if we can satisfy the observability property,
+one can analytically reason about the unique weight spaces
+(see (Albertini and Sontag 1994b)) that realize certain de-
+cision regions. Given the properties and deﬁnitions in the
+previous section, observability of a recurrent neural network
+of the form of Eq. 1, can be determined using the following
+theorem:
+Theorem 1 For a dynamic system ξ as a subset of ϕ, if and
+only if ϑc(R, C) = 0 (this is equivalent to ker R ∩ker C = 0,
+then ξ is observable (see the proof in (Albertini and Sontag
+1994a; Sontag 2013)).
+ϑc(R, C) = 0 interprets as there is no R-invariant coordi-
+nate subspace which is included in kernel of C. It is shown in
+(Sontag 1979), that if all the columns of C is nonzero, then
+ϑc = 0. For the commonly used RNNs C is usually deter-
+mined as the identity matrix, where the states of the hidden
+layers, h are linearly projected to the output. If R is invertible
+(det R̸ = 0), then ker R ∩ker C = 0.
+Therefore one can reform the observability condition for
+the hidden states of a recurrent net, ξ, as:
+Let ξ ∈ϕ, if det R̸ = 0 and every column of C is nonzero,
+then ξ is considered observable.
+
+================================================================================
+PAGE 10
+================================================================================
+
+Observability of LSTM Networks
+All gates realize a
+feed-forward dynamics as shown in Eq. 6, with an R = 0 for
+a dynamic system described in Eq. 1. The gating dynamics,
+stand-alone, are therefore denoted as: ˙h = σ(Wx), where ˙h
+represents the current decision of the gating behavior. This
+system is observable, since a projection map f : Rn →Rn
+with bounds, is observable if and only if the function real-
+izes continuity at every point within its range (Garzon and
+Botelho 1994). This is true for the input block of the cell in
+isolation as well, since tanh is also a continuous function it
+its range. By shutting down all the gates, the hidden state of
+the LSTM network follows similar dynamics as in standard
+RNNs. With the difference of having the state passing through
+two tanh nonlinearities as ˙y = tanh(tanh(Rzy + Wzx)).
+Since tanh(tanh(x)) is a real analytic function, and is bound,
+same principles and also Theorem 1 are applicable regard-
+ing the network’s observability property. The cell-state c and
+the hidden-state dynamics of the LSTM, y form the actual
+dynamics of the system. c is composed of a multiplicative
+nonlinearity expressed by two observable systems i and z.
+The outcome of this system is a bounded function in Rn
+and is analytic for all coordinate subspaces. If a given set
+of R and W matrices,satisfy the conditions of the Theorem
+1, this term of the equation is observable. The forget-gate,
+f, introduces additional nonlinearity to the cell-state kinet-
+ics. The resulting function (second term in Eq. 4), is not
+bound although analytic. Therefore, there are weight spaces
+which makes the observable regime for the system narrower.
+The hidden-state dynamics, y, standalone, similar to the ﬁrst
+term in Eq. 4, realizes observable dynamics. However, the
+observability of the cell is limited to the cell-state observable
+regions of dynamics which are challenging to deﬁne analyti-
+cally, due to highly nonlinear partial dependencies. On this
+basis, we introduced a quantitative empirical method to ﬁnd
+out sub-regions of dynamics by using response metrics in
+order to interpret LSTM’s dynamics.
+References
+[Albertini and Dai Pra 1995] Albertini, F., and Dai Pra, P.
+1995. Recurrent neural networks: Identiﬁcation and other sys-
+tem theoretic properties. Neural Network Systems Techniques
+and Applications 3:1–41.
+[Albertini and Sontag 1994a] Albertini, F., and Sontag, E. D.
+1994a. State observability in recurrent neural networks. Sys-
+tems & Control Letters 22(4):235–244.
+[Albertini and Sontag 1994b] Albertini, F., and Sontag, E. D.
+1994b. Uniqueness of weights for recurrent nets. MATHE-
+MATICAL RESEARCH 79:599–599.
+[Garzon and Botelho 1994] Garzon, M., and Botelho, F.
+1994. Observability of neural network behavior. In Advances
+in Neural Information Processing Systems, 455–462.
+[Sontag 1979] Sontag, E. 1979. Realization theory of discrete-
+time nonlinear systems: Part i-the bounded case. IEEE Trans-
+actions on Circuits and Systems 26(5):342–356.
+[Sontag 2013] Sontag, E. D. 2013. Mathematical control
+theory: deterministic ﬁnite dimensional systems, volume 6.
+Springer Science & Business Media.
+Supplementary Figures
+(a) Settling time.
+(b) Amplitude.
+(c) Frequency.
+(d) Correlation.
+(e) Delta response.
+Figure S1: Seq-MNIST- Cell response characteristics
+(a) Settling time.
+(b) Amplitude.
+(c) Frequency.
+(d) Correlation.
+(e) Delta response.
+Figure S2: CO2- Cell response characteristics
+
+================================================================================
+PAGE 11
+================================================================================
+
+(a) Settling time.
+(b) Amplitude.
+(c) Frequency.
+(d) Correlation.
+(e) Delta response.
+Figure S3: Protein - Cell response characteristics
+(a) Settling time.
+(b) Amplitude.
+(c) Frequency.
+(d) Correlation.
+(e) Delta response.
+Figure S4: Stock - Cell response characteristics
+0.8
+0.6
+0.4
+0.2
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+MNIST dataset
+Delta response
+0.3
+0.2
+0.1
+0.0
+0.1
+0.2
+0.3
+Stock dataset
+0.3
+0.2
+0.1
+0.0
+0.1
+0.2
+0.3
+CO2 dataset
+32
+64
+96
+128
+160
+192
+224
+256
+288
+320
+Number of units
+0.8
+0.6
+0.4
+0.2
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Protein dataset
+Figure S5: Delta response over capacity. We can observe that
+for all datasets the standard deviation of the delta response
+decreases with higher capacities of the network. This makes
+sense since each neuron can become more speciﬁc in terms
+of how much it contributes to the overall output.
+
+================================================================================
+PAGE 12
+================================================================================
+
+0
+2
+4
+6
+8
+10
+12
+14
+16
+MNIST dataset
+Settling time
+3
+4
+5
+6
+7
+8
+9
+Stock dataset
+3
+4
+5
+6
+7
+8
+9
+CO2 dataset
+32
+64
+96
+128
+160
+192
+224
+256
+288
+320
+Number of units
+5
+0
+5
+10
+15
+20
+Protein dataset
+Figure S6: Settling time over capacity.
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+1.4
+MNIST dataset
+Sine amplitude
+0.20
+0.25
+0.30
+0.35
+0.40
+0.45
+Stock dataset
+0.15
+0.20
+0.25
+0.30
+0.35
+0.40
+0.45
+CO2 dataset
+32
+64
+96
+128
+160
+192
+224
+256
+288
+320
+Number of units
+0.2
+0.4
+0.6
+0.8
+1.0
+Protein dataset
+Figure S7: Sine-Amplitude over capacity.
+8.0
+8.5
+9.0
+9.5
+10.0
+10.5
+11.0
+11.5
+12.0
+MNIST dataset
+Sine frequency
+0
+1
+2
+3
+4
+5
+6
+Stock dataset
+7.0
+7.5
+8.0
+8.5
+9.0
+9.5
+10.0
+10.5
+11.0
+11.5
+CO2 dataset
+32
+64
+96
+128
+160
+192
+224
+256
+288
+320
+Number of units
+8.5
+9.0
+9.5
+10.0
+10.5
+11.0
+11.5
+12.0
+12.5
+Protein dataset
+Figure S8: Sine-Frequency over capacity.
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+MNIST dataset
+Absolute correlation
+0.01
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+0.06
+Stock dataset
+0.01
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+0.06
+CO2 dataset
+32
+64
+96
+128
+160
+192
+224
+256
+288
+320
+Number of units
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+3.5
+4.0
+Protein dataset
+Figure S9: Correlation over capacity.

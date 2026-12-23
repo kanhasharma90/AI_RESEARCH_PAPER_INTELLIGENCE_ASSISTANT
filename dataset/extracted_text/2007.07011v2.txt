@@ -1,0 +1,1867 @@
+PAPER ID: 2007.07011v2
+NUMBER OF PAGES: 19
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Lifelong Policy Gradient Learning
+of Factored Policies
+for Faster Training Without Forgetting
+Jorge A. Mendez1, Boyu Wang2, and Eric Eaton1
+1Dept. of Computer and Information Science
+University of Pennsylvania
+{mendezme,eeaton}@seas.upenn.edu
+2Dept. of Computer Science
+University of Western Ontario
+bwang@csd.uwo.ca
+Abstract
+Policy gradient methods have shown success in learning control policies for high-
+dimensional dynamical systems. Their biggest downside is the amount of explo-
+ration they require before yielding high-performing policies. In a lifelong learning
+setting, in which an agent is faced with multiple consecutive tasks over its lifetime,
+reusing information from previously seen tasks can substantially accelerate the
+learning of new tasks. We provide a novel method for lifelong policy gradient
+learning that trains lifelong function approximators directly via policy gradients,
+allowing the agent to beneﬁt from accumulated knowledge throughout the en-
+tire training process. We show empirically that our algorithm learns faster and
+converges to better policies than single-task and lifelong learning baselines, and
+completely avoids catastrophic forgetting on a variety of challenging domains.
+1
+Introduction
+Policy gradient (PG) methods have been successful in learning control policies on high-dimensional,
+continuous systems [33, 23, 34]. However, like most methods for reinforcement learning (RL), they
+require the agent to interact with the world extensively before outputting a functional policy. In some
+settings, this experience is prohibitively expensive, such as when training an actual physical system.
+If an agent is expected to learn multiple consecutive tasks over its lifetime, then we would want it to
+leverage knowledge from previous tasks to accelerate the learning of new tasks. This is the premise of
+lifelong RL methods. Most previous work in this ﬁeld has considered the existence of a central policy
+that can be used to solve all tasks the agent will encounter [21, 35]. If the tasks are sufﬁciently related,
+this model serves as a good starting point for learning new tasks, and the main problem becomes how
+to avoid forgetting the knowledge required to solve tasks encountered early in the agent’s lifetime.
+However, in many cases, the tasks the agent will encounter are less closely related, and so a single
+policy is insufﬁcient for solving all tasks. A typical approach for handling this (more realistic)
+setting is to train a separate policy for each new task, and then use information obtained during
+training to ﬁnd commonalities to previously seen tasks and use these relations to improve the learned
+policy [6, 5, 19]. Note that this only enables the agent to improve policy performance after an initial
+policy has been trained. Such methods have been successful in outperforming the original policies
+trained independently for each task, but unfortunately do not allow the agent to reuse knowledge from
+previous tasks to more efﬁciently search for policies, and so the learning itself is not accelerated.
+We propose a novel framework for lifelong RL via PG learning that automatically leverages prior
+experience during the training process of each task. In order to enable learning highly diverse
+tasks, we follow prior work in lifelong RL by searching over factored representations of the policy-
+34th Conference on Neural Information Processing Systems (NeurIPS 2020), Vancouver, Canada.
+arXiv:2007.07011v2  [cs.LG]  21 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+parameter space to learn both a shared repository of knowledge and a series of task-speciﬁc mappings
+to constitute individual task policies from the shared knowledge.
+Our algorithm, lifelong PG: faster training without forgetting (LPG-FTW) yields high-performing
+policies on a variety of benchmark problems with less experience than independently learning each
+task, and avoids the problem of catastrophic forgetting [24]. Moreover, we show theoretically that
+LPG-FTW is guaranteed to converge to a particular approximation to the multi-task objective.
+2
+Related work
+A large body of work in lifelong RL is based on parameter sharing, where the underlying relations
+among multiple tasks are captured by the model parameters. The key problem is designing how to
+share parameters across tasks in such a way that subsequent tasks beneﬁt from the earlier tasks, and
+the modiﬁcation of the parameters by future tasks does not hinder performance of the earlier tasks.
+Two broad categories of methods have arisen that differ in the way they share parameters.
+The ﬁrst class of lifelong RL techniques, which we will call single-model, assumes that there is one
+model that works for all tasks. These algorithms follow some standard single-task learning (STL)
+PG algorithm, but modify the PG objective to encourage transfer across tasks. A prominent example
+is elastic weight consolidation (EWC) [21], which imposes a quadratic penalty for deviating from
+earlier tasks’ parameters to avoid forgetting. This idea has been extended by modifying the exact
+form of the penalty [22, 42, 26, 29, 10, 37], but most of these approaches have not been evaluated in
+RL. An alternative approach has also been proposed that ﬁrst trains an auxiliary model for each new
+task and subsequently discards it and distills any new knowledge into the single shared model [35].
+In order for single-model methods to work, they require one of two assumptions to hold: either all
+tasks must be very similar, or the model must be over-parameterized to capture variations among
+tasks. The ﬁrst assumption is clearly quite restrictive, as it would preclude the agent from learning
+highly varied tasks. The second, we argue, is just as restrictive, since the over-parameterization is
+ﬁnite, and so the model can become saturated after a (typically small) number of tasks.
+The second class, which we will call multi-model, assumes that there is a set of shared parameters,
+representing a collection of models, and a set of task-speciﬁc parameters, to select a combination
+of these models for the current task. A classical example is PG-ELLA [6, 5, 19], which assumes
+that each task’s parameters are factored as a linear combination of dictionary elements. A similar
+approach uses tensor factorization for deep nets [43], but in a batch multi-task setting. In a ﬁrst stage,
+these methods learn a policy for each task in isolation (i.e., ignoring any information from other
+tasks) to determine similarity to previous policies, and in a second stage, the parameters are factored
+to improve performance via transfer. The downside of this is that the agent does not beneﬁt from
+prior experience during initial training, which is critical for efﬁcient learning in a lifelong RL setting.
+Our approach, LPG-FTW, uses multiple models like the latter category, but learns these models
+directly via PG learning like the former class. This enables LPG-FTW to be ﬂexible and handle
+highly varied tasks while also beneﬁting from prior information during the learning process, thus
+accelerating the training. A similar approach has been explored in the context of model-based RL [25],
+but their focus was discovering when new tasks were encountered in the absence of task indicators.
+Other approaches store experiences in memory for future replay [18, 30] or use a separate model for
+each task [31, 14]. The former is not applicable to PG methods without complex and often unreliable
+importance sampling techniques, while the latter is infeasible when the number of tasks grows large.
+Meta-RL [9, 11, 15, 8] and multi-task RL [27, 36, 40, 43] also seek to accelerate learning by reusing
+information from different tasks, but in those settings the agent does not handle tasks arriving
+sequentially and the consequent problem of catastrophic forgetting. Instead, there is a large batch of
+tasks available for training and evaluation is done either on the same batch or on a target task.
+3
+Reinforcement learning via policy gradients
+In a Markov decision process (MDP) ⟨X, U, T, R, γ⟩, X ⊆Rd is the set of states, U ⊆Rm is the set
+of actions, T : X ×U ×X 7→[0, 1] is the probability P(x′ | x, u) of going to state x′ after executing
+action u in state x, R : X × U 7→R is the reward function measuring the goodness of a state-action
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+pair, and γ ∈[0, 1) is the discount factor for future rewards. A policy π : X × U 7→[0, 1] prescribes
+the agent’s behavior as a probability P(u | x) of selecting action u in state x. The goal of RL is to
+ﬁnd the policy π∗that maximizes the expected returns E
+P∞
+i=0 γiRi
+
+, where Ri = R(xi, ui).
+PG algorithms have shown success in solving continuous RL problems by assuming that the policy
+πθ is parameterized by θ ∈Rd and searching for the set of parameters θ∗that optimizes the long-
+term rewards: J (θ) = E
+P∞
+i=0 γiRi
+
+[33, 23, 34]. Different approaches use varied strategies for
+estimating the gradient ∇θJ (θ). However, the common high-level idea is to use the current policy
+πθ to sample trajectories of interaction with the environment, and then estimating the gradient as the
+average of some function of the features and rewards encountered through the trajectories.
+4
+The lifelong learning problem
+We frame lifelong PG learning as online multi-task learning of policy parameters. The agent will face a
+sequence of tasks Z(1), . . . , Z(Tmax) , each of which will be an MDP Z(t) = ⟨X (t), U(t), T (t), R(t), γ⟩.
+Tasks are drawn i.i.d. from a ﬁxed, stationary environment; we formalize this assumption in Sec-
+tion 5.4. The goal of the agent is to ﬁnd the policy parameters
+
+θ(1), . . . , θ(Tmax)	
+that maximize the
+performance across all tasks:
+1
+Tmax
+PTmax
+t=1 E P∞
+i=0 γiR(t)
+i . We do not assume knowledge of the total
+number of tasks, the order in which tasks will arrive, or the relations between different tasks.
+Upon observing each task, the agent will be allowed to interact with the environment for a limited
+time, typically insufﬁcient for obtaining optimal performance without exploiting information from
+prior tasks. During this time, the learner will strive to discover any relevant information from the
+current task to 1) relate it to previously stored knowledge in order to permit transfer and 2) store
+any newly discovered knowledge for future reuse. At any time, the agent may be evaluated on any
+previously seen task, so it must retain knowledge from all early tasks in order to perform well.
+5
+Lifelong policy gradient learning
+Algorithm 1 LPG-FTW(d, k, λ, µ, M)
+T ←0,
+L ←initializeL(d, k)
+loop
+t ←getTask()
+if isNewTask(t) then
+s(t) ←initializeSt(k)
+T ←T + 1
+else
+A ←A −2
+
+s(t)s(t)⊤
+⊗H(t)
+b ←b −s(t) ⊗
+ −g(t) + 2H(t)α(t)
+for i = 1, . . . , N do
+T ←getTrajectories(Ls(t))
+s(t) ←PGStep(T, L, s(t), µ)
+if i mod M = 0 then
+α(t) ←Ls(t)
+g(t), H(t) ←gradAndHess(α(t))
+Atmp ←A + 2
+
+s(t)s(t)⊤
+⊗H(t)
+btmp ←b+s(t)⊗
+ −g(t)+2H(t)α(t)
+vec(L)←
+  1
+T Atmp−2λI
+−1  1
+T btmp
+
+A ←Atmp,
+b ←btmp
+Our framework for lifelong PG learning uses
+factored representations. The central idea is as-
+suming that the policy parameters for task t can
+be factored into θ(t) ≈Ls(t), where L ∈Rd×k
+is a shared dictionary of policy factors and
+s(t) ∈Rk are task-speciﬁc coefﬁcients that se-
+lect components for the current task. We further
+assume that we have access to some base PG
+algorithm that, given a single task, is capable of
+ﬁnding a parametric policy that performs well
+on the task, although not necessarily optimally.
+Upon encountering a new task Z(t), LPG-FTW
+(Algorithm 1) will use the base learner to opti-
+mize the task-speciﬁc coefﬁcients s(t), without
+modifying the knowledge base L. This corre-
+sponds to searching for the optimal policy that
+can be obtained by combining the factors of L.
+Every M ≫1 steps, the agent will update the
+knowledge base L with any relevant informa-
+tion collected from Z(t) up to that point. This
+allows the agent to search for policies with an
+improved knowledge base in subsequent steps.
+Concretely, the agent will strive to solve the following optimization during the training phase:
+s(t) = arg max
+s
+ℓ(Lt−1, s) = arg max
+s
+J (t)(Lt−1s) −µ∥s∥1 ,
+(1)
+where Lt−1 denotes the L trained up to task Z(t−1), J (t)(·) is any PG objective, and the ℓ1 norm
+encourages sparsity. Following Bou Ammar et al. [6], the agent will then solve the following second-
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+order approximation to the multi-task objective to add knowledge from task Z(t) into the dictionary:
+Lt = arg max
+L
+ˆgt(L) = arg max
+L
+−λ∥L∥2
+F + 1
+t
+t
+X
+ˆt=1
+ˆℓ(L, s(ˆt), α(ˆt), H(ˆt), g(ˆt)) ,
+(2)
+where ˆℓ(L, s(ˆt), α(ˆt), H(ˆt), g(ˆt)) = −µ∥s(ˆt)∥1 + ∥α(ˆt) −Ls(ˆt)∥2
+H(ˆt) + g(ˆt)⊤(Ls(ˆt) −α(ˆt)) is
+the second-order approximation to the objective of a previously seen task, Z(ˆt). The gradient
+g(ˆt) = ∇θJ (ˆt)(θ)
+
+θ=α(ˆt) and Hessian H(ˆt) = 1
+2∇θ,θ⊤J (ˆt)(θ)
+
+θ=α(ˆt) are evaluated at the policy
+for task Z(ˆt) immediately after training, α(ˆt) = Lˆt−1s(ˆt). The solution to this optimization can be
+obtained in closed form as vec(Lt) = A−1b, where A = −2λI + 2
+t
+Pt
+ˆt=1(s(ˆt)s(ˆt)⊤) ⊗H(ˆt) and
+b = 1
+t
+Pt
+ˆt=1 s(ˆt) ⊗(−g(ˆt) + 2H(ˆt)α(ˆt)). Notably, these can be computed incrementally as each
+new task arrives, so that L can be updated without preserving data or parameters from earlier tasks.
+Moreover, the Hessians H(ˆt) needed to compute A and b can be discarded after each task if the agent
+is not expected to revisit tasks for further training. If instead the agent will revisit tasks multiple times
+(e.g., for interleaved multi-task learning), then each H(ˆt) must be stored at a cost of O(d2Tmax).
+Intuitively, in Equation 1 the agent leverages knowledge from all past tasks while training on task Z(t),
+by searching for θ(t) in the span of Lt−1. This makes LPG-FTW fundamentally different from prior
+multi-model methods that learn each task’s parameter vector in isolation and subsequently combine
+prior knowledge to improve performance. One potential drawback is that, by restricting the search to
+the span of Lt−1, we might miss other, potentially better, policies. However, any set of parameters
+far from the space spanned by Lt−1 would be uninformative for the multi-task objective, since the
+approximations to the previous tasks would be poor near the current task’s parameters and vice
+versa. In Equation 2, LPG-FTW approximates the loss around the current set of parameters α(t)
+via a second-order expansion and ﬁnds the Lt that optimizes the average approximate cost over all
+previously seen tasks, ensuring that the agent does not forget the knowledge required to solve them.
+Time complexity
+LPG-FTW introduces an overhead of O(k×d) per PG step, due to the multiplica-
+tion of the gradient by L⊤. Additionally, every M ≫1 steps, the update step of L takes an additional
+O(d3k2). If the number of parameters d is too high, we could use faster techniques for solving the
+inverse of A in Equation 2, like the conjugate gradient method, or approximate the Hessian with a
+Kronecker-factored (KFAC) or diagonal matrix. While we didn’t use these approximations, they work
+well in related methods [6, 29], so we expect LPG-FTW to behave similarly. However, note that the
+time complexity of LPG-FTW is constant w.r.t. the number of tasks seen, since Equation 2 is solved
+incrementally. This applies to diagonal matrices, but not to KFAC matrices, which require storing all
+Hessians and recomputing the cost for every new task, which is infeasible for large numbers of tasks.
+5.1
+Knowledge base initialization
+Algorithm 2 InitializeL(d, k, λ, µ)
+T ←0,
+L ←empty(d, 0)
+while T < k do
+t ←getTask()
+s(t) ←initializeSt(k)
+T ←T + 1
+for i = 1, . . . , N do
+T ←getTrajectories(Ls(t))
+s(t), ϵ(t) ←PGStep(T, L, s(t), ϵ(t), µ)
+L ←addColumn(L, ϵ(t))
+α(t) ←Ls(t) + ϵ(t)
+g(t), H(t) ←gradAndHess(α(t))
+A ←A + 2
+
+s(t)s(t)⊤
+⊗H(t)
+b ←b + s(t) ⊗
+ −g(t) + 2H(t)α(t)
+The intuition we have built holds only when
+a reasonably good L matrix has already been
+learned. But what happens at the beginning of
+the learning process, when the agent has not yet
+seen a substantial number of tasks? If we take
+the naïve approach of initializing L at random,
+then the s(t)’s are unlikely to be able to ﬁnd a
+well-performing policy, and so updates to L will
+not leverage any useful information.
+One common alternative is to initialize the k
+columns of L with the STL solutions to the
+ﬁrst k tasks. However, this method prevents
+tasks Z(2), . . . , Z(k) from leveraging informa-
+tion from earlier tasks, impeding them from
+achieving potentially higher performance. Moreover, several tasks might rediscover information,
+leading to wasted training time and capacity of L.
+We propose an initialization method (Algorithm 2) that enables early tasks to leverage knowledge
+from previous tasks and prevents the discovery of redundant information. The algorithm starts from
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+an empty dictionary and adds error vectors ϵ(t) ∈Rd for the initial k tasks. For each task Z(t), we
+modify Equation 1 for learning s(t) by adding ϵ(t) as additional learnable parameters:
+s(t), ϵ(t) = arg max
+s,ϵ
+J (t)(Lt−1s + ϵ) −µ∥s∥1 −λ∥ϵ∥2
+2 .
+Each ϵ(t) ﬁnds knowledge of task Z(t) not contained in L and is then incorporated as a new column
+of L. Note that this initialization process replaces the standard PG training of tasks Z(1), . . . , Z(k),
+and therefore does not require collecting additional data beyond that required by the base PG method.
+5.2
+Base policy gradient algorithms
+Now, we show how two STL PG learning algorithms can be used as the base learner of LPG-FTW.
+5.2.1
+Episodic REINFORCE
+Episodic REINFORCE updates parameters as θj ←θj−1 + ηjgθj−1, with the policy gradient given by
+gθ = ∇θJ (θ) = E [P∞
+i=0 ∇θ log πθ(xi, ui)A(xi, ui)], where A(x, u) is the advantage function.
+LPG-FTW would then update the s(t)’s as s(t)
+j
+←s(t)
+j−1 + ηj∇s
+
+J (t)(Lt−1s) −µ∥s∥1
+ 
+s=s(t)
+j ,
+with the gradient given by ∇s
+
+J (t)(Lt−1s) −µ∥s∥1
+
+= L⊤
+t−1gLt−1s −µ sign(s). The Hes-
+sian for Equation 2 is given by H =
+1
+2E
+P∞
+i=0 ∇θ,θ⊤log πθ(xi, ui)A(xi, ui)
+
+, which evalu-
+ates to H = −1
+2σ2 E
+P∞
+i=0 xx⊤A(xi, ui)
+
+in the case where the policy is a linear Gaussian (i.e.,
+πθ = N(θ⊤x, σ)). One major drawback of this is that the Hessian is not negative deﬁnite, so Equa-
+tion 2 might move the policy arbitrarily far from the original policy used for sampling trajectories.
+5.2.2
+Natural Policy Gradient
+The natural PG (NPG) algorithm allows us to get around this issue. We use the formulation followed
+by Rajeswaran et al. [28], which at each iteration optimizes maxθ g⊤
+θj−1(θ −θj−1) subject to the
+quadratic constraint ∥θ −θj−1∥2
+Fθj−1 ≤δ, where Fθ = E
+
+∇θ log πθ(x, u)∇θ log πθ(x, u)⊤
+is
+the approximate Fisher information of πθ [20]. The base learner would then update the policy
+parameters at each iteration as θj ←θj−1 + ηθF −1
+θj−1gθj−1, with ηθ =
+q
+δ/(g⊤
+θj−1F −1
+θj−1gθj−1).
+To incorporate NPG as the base learner in LPG-FTW, at each step we solve maxs g⊤
+s(t)
+j−1(s −s(t)
+j−1)
+subject to ∥s −s(t)
+j−1∥2
+F
+s(t)
+j−1
+≤δ, which gives us the update: s(t)
+j
+←s(t)
+j−1 + ηs(t)F −1
+s(t)
+j−1gs(t)
+j−1. We
+compute the Hessian for Equation 2 as H = −1
+ηθ Fθj−1 using the equivalent soft-constrained
+problem: b
+J (θ) = g⊤
+θj−1(θ −θj−1) +
+∥θ−θj−1∥2
+Fθj−1 −δ
+2ηθ
+. This Hessian is negative deﬁnite, and thus
+encourages the parameters to stay close to the original ones, where the approximation is valid.
+5.3
+Connections to PG-ELLA
+LPG-FTW and PG-ELLA [6] both learn a factorization of policies into L and s(t). To optimize the
+factors, PG-ELLA ﬁrst trains individual task policies via STL, potentially leading to policy parameters
+that are incompatible with a shared L. In contrast, our method learns the s(t)’s directly via PG
+learning, leveraging shared knowledge in L to accelerate the learning and restricting the α(t)’s to the
+span of L. This choice implies that, even if we ﬁnd the (often infeasible) optimal s(t), this may not
+result in an optimal policy, so we explicitly add a linear term in Equation 2 omitted in PG-ELLA. We
+also improve PG-ELLA’s knowledge base initialization, which typically uses the policies of the ﬁrst k
+tasks. Instead, LPG-FTW exploits the policies from the few previously observed tasks to 1) accelerate
+the learning of the earliest tasks and 2) discover k distinct knowledge factors. These improvements
+enable our method to operate in a true lifelong setting, where the agent encounters tasks sequentially.
+In contrast, PG-ELLA was evaluated in the easier interleaved multi-task setting, in which the agent
+experiences each task multiple times, alternating between tasks frequently. These modiﬁcations
+also enable applying LPG-FTW to far more complex dynamical systems than PG-ELLA, including
+domains requiring deep policies, previously out of reach for factored policy learning methods.
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+5.4
+Theoretical guarantees
+We now show that LPG-FTW converges to the optimal multi-task objective for any ordering over tasks,
+despite the online approximation of keeping the s(t)’s ﬁxed after initial training. We substantially
+adapt the proofs by Ruvolo and Eaton [32] to handle the non-optimality of the α(t)’s and the fact that
+the s(t)’s and L optimize different objectives. Complete proofs are available in Appendix A.
+The objective deﬁned in Equation 2, ˆg, considers the optimization of each s(t) separately with the Lt
+known up to that point, and is a surrogate for our actual objective:
+gt(L) =1
+t
+t
+X
+ˆt=1
+max
+s(ˆt)
+n
+∥α(ˆt) −Ls(ˆt)∥2
+H(ˆt) + g(ˆt)⊤(Ls(ˆt) −α(ˆt)) −µ∥s(ˆt)∥1
+o
+−λ∥L∥2
+F ,
+which considers the simultaneous optimization of all s(t)’s. We deﬁne the expected objective as:
+g(L) = EH(t),g(t),α(t)
+h
+max
+s
+ˆℓ(L, s, α(t), H(t), g(t))
+i
+,
+which represents how well a particular L can represent a randomly selected task without modiﬁcations.
+We show that 1) Lt becomes increasingly stable, 2) ˆgt, gt, and g converge to the same value, and
+3) Lt converges to a stationary point of g. These results are based on the following assumptions:
+A. The tuples
+ H(t), g(t)
+are drawn i.i.d. from a distribution with compact support.
+B. The sequence {α(t)}∞
+t=1 is stationary and φ-mixing.
+C. The magnitude of J (t)(0) is bounded by B.
+D. For all L, H(t), g(t), and α(t), the largest eigenvalue (smallest in magnitude) of
+L⊤
+γ H(t)Lγ is at most −κ, with κ > 0, where γ is the set of non-zero indices of
+s(t) = arg maxs ˆℓ(L, s, H(t), g(t), α(t)). The non-zero elements of the unique maximizing
+s(t) are given by: s(t)
+γ
+=
+ L⊤
+γ H(t)Lγ
+−1
+L⊤
+H(t)α(t) −g(t)
+−µ sign
+
+s(t)
+γ
+
+.
+Proposition 1. Lt −Lt−1 = O( 1
+t ) .
+Proof sketch. First, we show that the entries of L, s(t), and α(t) are bounded by Assumptions A and
+C and the regularization terms. Next, we show that ˆgt−ˆgt−1 is O
+  1
+t
+
+–Lipschitz. We ﬁnish the proof
+with the facts that Lt−1 maximizes ˆgt−1 and the eigenvalues of the Hessian of ˆgt−1 are bounded.
+■
+The critical step for adapting the proof from Ruvolo and Eaton [32] to our algorithm is to introduce
+the following lemma, which shows the equality of the maximizers of ℓand ˆℓ.
+Lemma 1. ˆℓ
+ Lt, s(t+1), α(t+1), H(t+1), g(t+1)
+= maxs ˆℓ
+ Lt, s, α(t+1), H(t+1), g(t+1)
+.
+Proof sketch. The fact that the single-task objective ˆℓis a second-order approximation at s(t+1) of ℓ,
+along with the fact that s(t+1) is a maximizer of ℓ, implies that s(t+1) is also a maximizer of ˆℓ.
+■
+Proposition 2.
+1. ˆgt(Lt) converges a.s.
+2. gt(Lt) −ˆgt(Lt) converges a.s. to 0
+3. gt(Lt) −ˆg(Lt) converges a.s. to 0
+4. g(Lt) converges a.s.
+Proof sketch. First, using Lemma 1, we show that the sum of negative variations of the stochastic
+process ut = ˆgt(Lt) is bounded. Given this result, we show that ut is a quasi-martingale that
+converges almost surely (Part 1). This fact, along with a simple lemma of positive sequences, allows
+us to prove Part 2. The ﬁnal two parts can be shown due to the equivalence of g and gt as t →∞.
+■
+Proposition 3. The distance between Lt and the set of all stationary points of g converges a.s. to 0.
+Proof sketch. We use the fact that ˆgt and g have Lipschitz gradients with constants independent of t.
+This fact, combined with the fact that ˆgt and g converge almost surely completes the proof.
+■
+6
+Experimental evaluation
+We evaluated our method on a range of complex continuous control domains, showing a substantial
+increase in learning speed and a dramatic reduction in catastrophic forgetting. See Appendix B for
+additional details. Code and training videos are available at github.com/GRASP-ML/LPG-FTW and
+on the last author’s website.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+(a) HalfCheetah gravity
+(b) Hopper gravity
+(c) Walker-2D gravity
+(d) HalfCheetah body-parts
+(e) Hopper body-parts
+(f) Walker-2D body-parts
+Figure 1: Average performance during training across all tasks for six MuJoCo domains. LPG-FTW
+is consistently faster than STL and PG-ELLA (which by deﬁnition learn at the same pace) in achieving
+proﬁciency, and achieves better ﬁnal performance in ﬁve domains and equivalent performance in
+the remaining one. EWC is faster and converges to higher performance than LPG-FTW in some
+domains, but completely fails to learn in others. Shaded error bars denote standard error over ﬁve
+random task orderings and parameter initializations.
+Baselines
+We compared against STL, which does not transfer knowledge across tasks, using NPG
+as described in Section 5.2.2. We then chose EWC [21] from the single-model family, which places
+a quadratic penalty for deviating from earlier tasks’ parameters. Finally, we compared against
+PG-ELLA, described in Section 5.3. All lifelong algorithms used NPG as the base learning method.
+Evaluation procedure
+We chose the hyper-parameters of NPG to maximize the performance of
+STL on a single task, and used those hyper-parameters for all agents. For EWC, we searched for the
+regularization parameter over ﬁve tasks on each domain. For LPG-FTW and PG-ELLA, we ﬁxed all
+regularization parameters to 10−5 and the number of columns in L to k=5, unless otherwise noted. In
+LPG-FTW, we used the simplest setting for the update schedule of L, M=N. All experiments were
+repeated over ﬁve trials with different random seeds for parameter initialization and task ordering.
+6.1
+Empirical evaluation on OpenAI Gym MuJoCo domains
+We ﬁrst evaluated LPG-FTW on simple MuJoCo environments from OpenAI Gym [38, 7]. We
+selected the HalfCheetah, Hopper, and Walker-2D environments, and created two different evaluation
+domains for each: a gravity domain, where each task corresponded to a random gravity value between
+0.5g and 1.5g, and a body-parts domain, where the size and mass of each of four parts of the body
+(head, torso, thigh, and leg) was randomly set to a value between 0.5× and 1.5× its nominal value.
+These choices led to highly diverse tasks, as we show in Appendix C. We generated tasks using the
+gym-extensions [16] package, but modiﬁed it so each body part was scaled independently.
+We created Tmax = 20 tasks for HalfCheetah and Hopper domains, and Tmax = 50 for Walker-2D
+domains. The agents were allowed to train on each task for a ﬁxed number of iterations before moving
+on to the next. For these simple experiments, all agents used linear policies. For the Walker-2D
+body-parts domain, we set the capacity of L to k = 10, since we found empirically that it required a
+higher capacity. The NPG hyper-parameters were tuned without body-parts or gravity modiﬁcations.
+Figure 1 shows the average performance over all tasks as a function of the NPG training iterations.
+LPG-FTW consistently learned faster than STL, and obtained higher ﬁnal performance on ﬁve out
+of the six domains. Learning the task-speciﬁc coefﬁcients s(t) directly via policy search increased
+the learning speed of LPG-FTW, whereas PG-ELLA was limited to the learning speed of STL, as
+indicated by the shared learning curves. EWC was faster than LPG-FTW in reaching high-performing
+policies in four domains, primarily due to the fact that EWC uses a single shared policy across all
+tasks, which enables it to have starting policies with high performance. However, EWC failed to
+even match the STL performance in two of the domains. We hypothesize that this was due to the
+fact that the tasks were highly varied (particularly in the body-parts domains, since there were four
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+(a) HalfCheetah gravity
+(b) Hopper gravity
+(c) Walker-2D gravity
+(d) HalfCheetah body-parts
+(e) Hopper body-parts
+(f) Walker-2D body-parts
+Figure 2: Average performance at the beginning of training (start), after all training iterations (tune,
+equivalent to the ﬁnal point in Figure 1), after the update step for PG-ELLA and LPG-FTW (update),
+and after all tasks have been trained (ﬁnal). The update step in LPG-FTW never hinders performance,
+and even after all tasks have been trained performance is maintained. PG-ELLA always performed
+worse than STL. EWC suffered from catastrophic forgetting in ﬁve domains, in two resulting in
+degradation below initial performance. Error bars denote standard error over ﬁve random task
+orderings and parameter initializations.
+different axes of variation), and the single shared policy was unable to perform well in all domains.
+Appendix D shows an evaluation with various versions of EWC attempting to alleviate these issues.
+Results in Figure 1 consider only how fast the agent learns a new task using information from earlier
+tasks. PG-ELLA and LPG-FTW then perform an update step (Equation 2 for LPG-FTW) where they
+incorporate knowledge from the current task into L. The third bar from the left per each algorithm
+in Figure 2 shows the average performance after this step, revealing that LPG-FTW maintained
+performance, whereas PG-ELLA’s performance decreased. This is because LPG-FTW ensures that
+the approximate objective is computed near points in the parameter space that the current basis L can
+generate, by ﬁnding α(t) via a search over the span of L. A critical component of lifelong learning
+algorithms is their ability to avoid catastrophic forgetting. To evaluate the capacity of LPG-FTW to
+retain knowledge from earlier tasks, we evaluated the policies obtained from the knowledge base L
+trained on all tasks, without modifying the s(t)’s. The rightmost bar in each algorithm in Figure 2
+shows the average ﬁnal performance across all tasks. LPG-FTW successfully retained knowledge of
+all tasks, showing no signs of catastrophic forgetting on any of the domains. The PG-ELLA baseline
+suffered from forgetting in all domains, and EWC in all but one of the domains. Moreover, the ﬁnal
+performance of LPG-FTW was the best among all baselines in all but one domain.
+6.2
+Empirical evaluation on more challenging Meta-World domains
+Results so far show that our method improves performance and completely avoids forgetting in
+simple settings. To showcase the ﬂexibility of our framework, we evaluated it on Meta-World [41], a
+substantially more challenging benchmark, whose tasks involve using a simulated Sawyer robotic
+arm to manipulate various objects in diverse ways, and have been shown to be notoriously difﬁcult
+for state-of-the-art multi-task learning and meta-learning algorithms. Concretely, we evaluated all
+methods on sequential versions of the MT10 benchmark, with Tmax = 10 tasks, and the MT50
+benchmark, using a subset of Tmax = 48 tasks. We added an experience replay (ER) baseline that
+uses importance sampling over a replay buffer from all previous tasks’ data to encourage knowledge
+retention, with a 50-50 replay rate as suggested by Rolnick et al. [30]. We chose the NPG hyper-
+parameters on the reach task, which is the simplest task from the benchmark. For LPG-FTW and
+PG-ELLA, we ﬁxed the number of latent components as k = 3. All algorithms used a Gaussian policy
+parameterized by a multi-layer perceptron with two hidden layers of 32 units and tanh activation.
+We also evaluated EWC with a higher capacity (EWC_h), with 50 hidden units for MT10 and 40 for
+MT50, to ensure that it was given access to approximately the same number of parameters as our
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+(a) Meta-World MT10
+(b) Meta-World MT50
+Figure 3: Performance on the Meta-World benchmark. Top: average performance during training
+across all tasks. Bottom: average performance at the beginning of training (start), after all training
+iterations (tune), after the update step for PG-ELLA and LPG-FTW (update), and after all tasks
+have been trained (ﬁnal). In this notoriously challenging benchmark, LPG-FTW still improves the
+performance of STL and all baselines, and suffers from no catastrophic forgetting.
+method. Given the high diversity of the tasks considered in this evaluation, we allowed all algorithms
+to use task-speciﬁc output layers, in order to specialize policies to each individual task.
+The top row of Figure 3 shows average learning curves across tasks. LPG-FTW again was faster in
+training, showing that the restriction that the agent only train the s(t)’s for each new task does not
+harm its ability to solve complex, highly diverse problems. The difference in learning speed was
+particularly noticeable in MT50, where single-model methods became saturated. To our knowledge,
+this is the ﬁrst time lifelong transfer has been shown on the challenging Meta-World benchmark. The
+bottom row of Figure 3 shows that LPG-FTW suffered from a small amount of forgetting on MT10.
+However, on MT50, where L trained on sufﬁcient tasks for convergence, our method suffered from
+no forgetting. In contrast, none of the baselines was capable of accelerating the learning, and they all
+suffered from dramatic forgetting, particularly on MT50, when needing to learn more tasks. Adding
+capacity to EWC did not substantially alter these results, showing that our method’s ability to handle
+highly varied tasks does not stem from its higher capacity from using k factors, but instead to the use
+of different models for each task by intelligently combining the shared latent policy factors.
+Conclusion
+We proposed a method for lifelong PG learning that enables RL learners to quickly learn to solve
+new tasks by leveraging knowledge accumulated from earlier tasks. We showed empirically that our
+method, LPG-FTW, does not suffer from catastrophic forgetting, and therefore permits learning a
+large number of tasks in sequence. Moreover, we prove theoretically that our algorithm is guaranteed
+to converge to the approximate multi-task objective, despite operating completely online.
+Our method can be viewed as an improvement over the popular PG-ELLA algorithm [6], which to
+date had not been applicable to highly complex and diverse RL problems like we study in this work,
+especially in our evaluation on the Meta-World benchmark.
+Two of the primary limitations of our work are the reliance on task indicators (t) to reconstruct
+individual task policies via the s(t)’s, and the assumption that the world is stationary and tasks
+are drawn i.i.d. One possible way to address the former challenge is to assume each new batch
+of experiences comes from a new task, as has been done in prior work [25]. However, note that
+this would require a small amount of retraining at evaluation time, since the agent would need to
+discover which task is currently being tested. To address the latter challenge of non-stationarity, our
+initialization method in Section 5.1 could be extended to dynamically add and remove factors as the
+environment shifts over time. We leave this avenue of investigation open for future work.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+Broader Impact
+One of the key contributions of our work is reducing the amount of experience required by RL agents
+to achieve proﬁciency at a multitude of tasks. The method we present here is a ﬁrst plausible solution
+to solving a highly diverse set of RL tasks in a lifelong setting. Research in this direction that further
+reduces the amount of experience required to learn proﬁcient policies would enable RL training on
+systems where experience is expensive, such as training real robotic systems or learning policies for
+medical treatments. In these settings, training RL policies has been impractical to date, but could
+potentially have a large positive impact by discovering policies superior to those conceivable by
+human experts with domain knowledge.
+Acknowledgments and Disclosure of Funding
+We would like to thank Kyle Vedder and the anonymous reviewers for their valuable feedback on this
+work. The research presented in this paper was partially supported by the DARPA Lifelong Learning
+Machines program under grant FA8750-18-2-0117, by the DARPA SAIL-ON program under contract
+HR001120C0040, and by ARO MURI grant W911NF-20-1-0080. The views and conclusions in this
+paper are those of the authors and should not be interpreted as representing the ofﬁcial policies, either
+expressed or implied, of the Defense Advanced Research Projects Agency, the Army Research Ofﬁce,
+or the U.S. Government. The U.S. Government is authorized to reproduce and distribute reprints for
+Government purposes notwithstanding any copyright notation herein.
+References
+[1] Baklanov, E. A. (2006). The strong law of large numbers for L-statistics with dependent data.
+Siberian Mathematical Journal, 47(6):975–979.
+[2] Billingsley, P. (1968). Convergence of probability measures. John Wiley & Sons.
+[3] Bonnans, J. F. and Shapiro, A. (1998). Optimization problems with perturbations: A guided tour.
+SIAM review, 40(2):228–264.
+[4] Bottou, L. (2009). On-line learning and stochastic approximations. In Saad, D., editor, On-line
+learning in neural networks, chapter 2, pages 9–42. Cambridge University Press.
+[5] Bou Ammar, H., Eaton, E., Luna, J. M., and Ruvolo, P. (2015). Autonomous cross-domain
+knowledge transfer in lifelong policy gradient reinforcement learning. In Proceedings of the
+Twenty-Fourth International Joint Conference on Artiﬁcial Intelligence (IJCAI-15), pages 3345–
+3351.
+[6] Bou Ammar, H., Eaton, E., Ruvolo, P., and Taylor, M. (2014). Online multi-task learning
+for policy gradient methods. In Proceedings of the 31st International Conference on Machine
+Learning (ICML-14), pages 1206–1214.
+[7] Brockman, G., Cheung, V., Pettersson, L., Schneider, J., Schulman, J., Tang, J., and Zaremba, W.
+(2016). OpenAI Gym. arXiv preprint arXiv:1606.01540.
+[8] Clavera, I., Nagabandi, A., Liu, S., Fearing, R. S., Abbeel, P., Levine, S., and Finn, C. (2019).
+Learning to adapt in dynamic, real-world environments through meta-reinforcement learning. In
+7th International Conference on Learning Representations (ICLR-19).
+[9] Duan, Y., Schulman, J., Chen, X., Bartlett, P. L., Sutskever, I., and Abbeel, P. (2016). RL2: Fast
+reinforcement learning via slow reinforcement learning. arXiv preprint arXiv:1611.02779.
+[10] Ebrahimi, S., Elhoseiny, M., Darrell, T., and Rohrbach, M. (2020). Uncertainty-guided con-
+tinual learning with Bayesian neural networks. In 8th International Conference on Learning
+Representations (ICLR-20).
+[11] Finn, C., Abbeel, P., and Levine, S. (2017). Model-agnostic meta-learning for fast adaptation
+of deep networks. In Proceedings of the 34th International Conference on Machine Learning
+(ICML-17), pages 1126–1135.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+[12] Fisk, D. (1965). Quasi-martingales. Transactions of the American Mathematical Society,
+120(3):369–389.
+[13] Fuchs, J.-J. (2005). Recovery of exact sparse representations in the presence of bounded noise.
+IEEE Transactions on Information Theory, 51(10):3601–3608.
+[14] Garcia, F. and Thomas, P. S. (2019). A meta-MDP approach to exploration for lifelong
+reinforcement learning. In Advances in Neural Information Processing Systems 32 (NeurIPS-19),
+pages 5692–5701.
+[15] Gupta, A., Mendonca, R., Liu, Y., Abbeel, P., and Levine, S. (2018). Meta-reinforcement
+learning of structured exploration strategies. In Advances in Neural Information Processing
+Systems 31 (NeurIPS-18), pages 5302–5311.
+[16] Henderson, P., Chang, W.-D., Shkurti, F., Hansen, J., Meger, D., and Dudek, G. (2017).
+Benchmark environments for multitask learning in continuous domains. ICML Lifelong Learning:
+A Reinforcement Learning Approach Workshop.
+[17] Huszár, F. (2018). Note on the quadratic penalties in elastic weight consolidation. Proceedings
+of the National Academy of Sciences (PNAS), pages E2496–E2497.
+[18] Isele, D. and Cosgun, A. (2018). Selective experience replay for lifelong learning. In Proceed-
+ings of the Thirty-Second AAAI Conference on Artiﬁcial Intelligence (AAAI-18), pages 3302–3309.
+[19] Isele, D., Rostami, M., and Eaton, E. (2016). Using task features for zero-shot knowledge
+transfer in lifelong learning. In Proceedings of the Twenty-Fifth International Joint Conference on
+Artiﬁcial Intelligence (IJCAI-16), pages 1620–1626.
+[20] Kakade, S. M. (2002). A natural policy gradient. In Advances in Neural Information Processing
+Systems 15 (NeurIPS-02), pages 1531–1538.
+[21] Kirkpatrick, J., Pascanu, R., Rabinowitz, N., Veness, J., Desjardins, G., Rusu, A. A., Milan, K.,
+Quan, J., Ramalho, T., Grabska-Barwinska, A., et al. (2017). Overcoming catastrophic forgetting
+in neural networks. Proceedings of the National Academy of Sciences (PNAS), 114(13):3521–3526.
+[22] Li, Z. and Hoiem, D. (2017). Learning without forgetting. IEEE Transactions on Pattern
+Analysis and Machine Intelligence (TPAMI), 40(12):2935–2947.
+[23] Lillicrap, T. P., Hunt, J. J., Pritzel, A., Heess, N., Erez, T., Tassa, Y., Silver, D., and Wierstra, D.
+(2016). Continuous control with deep reinforcement learning. In 4th International Conference on
+Learning Representations (ICLR-16).
+[24] McCloskey, M. and Cohen, N. J. (1989). Catastrophic interference in connectionist networks:
+The sequential learning problem. In Psychology of Learning and Motivation, volume 24, pages
+109–165. Elsevier.
+[25] Nagabandi, A., Finn, C., and Levine, S. (2019). Deep online learning via meta-learning: Contin-
+ual adaptation for model-based RL. In 7th International Conference on Learning Representations
+(ICLR-19).
+[26] Nguyen, C. V., Li, Y., Bui, T. D., and Turner, R. E. (2018). Variational continual learning. In
+6th International Conference on Learning Representations (ICLR-18).
+[27] Parisotto, E., Ba, J. L., and Salakhutdinov, R. (2016). Actor-mimic: Deep multitask and transfer
+reinforcement learning. In 4th International Conference on Learning Representations (ICLR-16).
+[28] Rajeswaran, A., Lowrey, K., Todorov, E. V., and Kakade, S. M. (2017). Towards generalization
+and simplicity in continuous control. In Advances in Neural Information Processing Systems 30
+(NeurIPS-17), pages 6550–6561.
+[29] Ritter, H., Botev, A., and Barber, D. (2018). Online structured Laplace approximations for
+overcoming catastrophic forgetting. In Advances in Neural Information Processing Systems 31
+(NeurIPS-18), pages 3738–3748.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+[30] Rolnick, D., Ahuja, A., Schwarz, J., Lillicrap, T., and Wayne, G. (2019). Experience replay
+for continual learning. In Advances in Neural Information Processing Systems 32 (NeurIPS-19),
+pages 348–358.
+[31] Rusu, A. A., Rabinowitz, N. C., Desjardins, G., Soyer, H., Kirkpatrick, J., Kavukcuoglu, K., Pas-
+canu, R., and Hadsell, R. (2016). Progressive neural networks. arXiv preprint arXiv:1606.04671.
+[32] Ruvolo, P. and Eaton, E. (2013). ELLA: An efﬁcient lifelong learning algorithm. In Proceedings
+of the 30th International Conference on Machine Learning (ICML-13), pages 507–515.
+[33] Schulman, J., Levine, S., Abbeel, P., Jordan, M., and Moritz, P. (2015). Trust region policy
+optimization. In Proceedings of the 32nd International Conference on Machine Learning (ICML-
+15), pages 1889–1897.
+[34] Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and Klimov, O. (2017). Proximal policy
+optimization algorithms. arXiv preprint arXiv:1707.06347.
+[35] Schwarz, J., Czarnecki, W., Luketina, J., Grabska-Barwinska, A., Teh, Y. W., Pascanu, R.,
+and Hadsell, R. (2018). Progress & compress: A scalable framework for continual learning.
+In Proceedings of the 35th International Conference on Machine Learning (ICML-18), pages
+4528–4537.
+[36] Teh, Y., Bapst, V., Czarnecki, W. M., Quan, J., Kirkpatrick, J., Hadsell, R., Heess, N., and
+Pascanu, R. (2017). Distral: Robust multitask reinforcement learning. In Advances in Neural
+Information Processing Systems 30 (NeurIPS-17), pages 4496–4506.
+[37] Titsias, M. K., Schwarz, J., de G. Matthews, A. G., Pascanu, R., and Teh, Y. W. (2020).
+Functional regularisation for continual learning with Gaussian processes. In 8th International
+Conference on Learning Representations (ICLR-20).
+[38] Todorov, E., Erez, T., and Tassa, Y. (2012). MuJoCo: A physics engine for model-based control.
+In 2012 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS-12), pages
+5026–5033. IEEE.
+[39] Van der Vaart, A. (2000). Asymptotic statistics, volume 3. Cambridge University Press.
+[40] Yang, Z., Merrick, K. E., Abbass, H. A., and Jin, L. (2017). Multi-task deep reinforcement
+learning for continuous action control. In Proceedings of the Twenty-Sixth International Joint
+Conference on Artiﬁcial Intelligence (IJCAI-17), pages 3301–3307.
+[41] Yu, T., Quillen, D., He, Z., Julian, R., Hausman, K., Finn, C., and Levine, S. (2019). Meta-World:
+A benchmark and evaluation for multi-task and meta reinforcement learning. In Proceedings of
+the 3rd Conference on Robot Learning (CoRL-19).
+[42] Zenke, F., Poole, B., and Ganguli, S. (2017). Continual learning through synaptic intelligence.
+In Proceedings of the 34th International Conference on Machine Learning (ICML-17), pages
+3987–3995.
+[43] Zhao, C., Hospedales, T. M., Stulp, F., and Sigaud, O. (2017). Tensor based knowledge transfer
+across skill categories for robot control. In Proceedings of the Twenty-Sixth International Joint
+Conference on Artiﬁcial Intelligence (IJCAI-17), pages 3462–3468.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+Appendices to
+“Lifelong Policy Gradient Learning of Factored Policies
+for Faster Training Without Forgetting”
+by Jorge A. Mendez, Boyu Wang, and Eric Eaton
+34th Conference on Neural Information Processing Systems (NeurIPS 2020)
+A
+Proofs of theoretical guarantees
+Here, we present complete proofs for the three results on the convergence of LPG-FTW described in
+Section 5.3 of the main paper. First, recall the deﬁnitions of the actual objective we want to maximize:
+gt(L) =1
+t
+t
+X
+ˆt=1
+max
+s(ˆt)
+
+∥α(ˆt) −Ls(ˆt)∥2
+H(ˆt) + g(ˆt)⊤(Ls(ˆt) −α(ˆt)) −µ∥s(ˆt)∥1
+
+−λ∥L∥2
+F ,
+the surrogate objective we use for optimizing L:
+ˆgt(L) = −λ∥L∥2
+F + 1
+t
+t
+X
+ˆt=1
+ˆℓ(L, s(ˆt), α(ˆt), H(ˆt), g(ˆt)) ,
+and the expected objective:
+g(L) =EH(t),g(t),α(t)
+
+max
+s
+ˆℓ(L, s, α(t), H(t), g(t))
+
+,
+with ˆℓ(L, s, α, H, g) = −µ∥s∥1 + ∥α −Ls∥2
+H + g⊤(Ls −α). The convergence results of
+LPG-FTW are summarized as: 1) the knowledge base Lt becomes increasingly stable, 2) ˆgt, gt, and
+g converge to the same value, and 3) Lt converges to a stationary point of g. These results, given
+below as Propositions 1, 2, and 3, are based on the following assumptions:
+A. The tuples
+ H(t), g(t)
+are drawn i.i.d. from a distribution with compact support.
+B. The sequence {α(t)}∞
+t=1 is stationary and φ-mixing.
+C. The magnitude of J (t)(0) is bounded by B.
+D. For all L, H(t), g(t), and α(t), the largest eigenvalue (smallest in magnitude) of
+L⊤
+γ H(t)Lγ is at most −2κ, with κ > 0, where γ is the set of non-zero indices of
+s(t) = arg maxs ˆℓ(L, s, H(t), g(t), α(t)). The non-zero elements of the unique maximizing
+s(t) are given by: s(t)
+γ
+=
+ L⊤
+γ H(t)Lγ
+−1
+
+L⊤
+H(t)α(t) −g(t)
+−µ sign
+
+s(t)
+γ
+
+.
+Note that the α(t)’s are not independently obtained, so we cannot assume they are i.i.d. like Ruvolo
+and Eaton [32]. Therefore, we use a weaker assumption on the sequence of α(t)’s found by our
+algorithm, which enables us to use the Donsker theorem [2] and the Glivenko-Cantelli theorem [1].
+Claim 1. ∃c1, c2, c3 ∈R such that no element of Lt, s(t), and α(t) has magnitude greater than c1,
+c2, and c3, respectively, ∀t ∈{1, . . . , ∞}.
+Proof. We complete this proof by strong induction.
+In the base case, L1 is given by
+arg maxϵ J (1)(ϵ) −λ∥ϵ∥2
+2. If ϵ = 0, the objective becomes J (1)(0), which is bounded by Assump-
+tion C. This implies that if ϵ grows too large, −λ∥ϵ∥2 would be too negative, and then it would not
+be a maximizer. s(1) = 1 per Algorithm 2, and so α(1) = L1, which we just showed is bounded.
+Then, for t ≤k, we have that s(t) and ϵ(t) are given by arg maxs,ϵ J (t)(Lt−1s+ϵ)−µ∥s∥1−λ∥ϵ∥2
+2.
+If s = 0 and ϵ = 0, this becomes J (t)(0), which is again bounded, and therefore neither ϵ nor s
+may grow too large. The bound on α(t) follows by induction, since α(t) = Lt−1s(t). Moreover,
+since only the t−th column of L is modiﬁed by setting it to ϵ, Lt is also bounded. For t > k,
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+the same argument applies to s(t) and therefore to α(t). Lt is then given by arg maxL −λ∥L∥2
+F +
+1
+t
+Pt
+ˆt ∥Ls(ˆt) −α(ˆt)∥H(ˆt) + g(ˆt)⊤(Ls(ˆt) −α(ˆt)). If Lt = 0, the objective for task Z(ˆt) becomes
+α(ˆt)⊤H(ˆt)α(ˆt) + g(ˆt)⊤α(ˆt). By Assumption A and strong induction, this is bounded for all ˆt ≤t, so
+if any element of L is too large, L would not be a maximizer because of the regularization term.
+■
+Proposition 1. Lt −Lt−1 = O( 1
+t ) .
+Proof. First, we show that ˆgt−ˆgt−1 is Lipschitz with constant O
+  1
+t
+
+. To show this, we note that ˆℓis
+Lipschitz in L with a constant independent of t, since it is a quadratic function over a compact region
+with bounded coefﬁcients. Next, we have:
+ˆgt(L) −ˆgt−1(L) =1
+t
+ˆℓ
+
+L, s(t), α(t), H(t), g(t)
++ 1
+t
+t−1
+X
+ˆt=1
+ˆℓ
+
+L, s(ˆt), α(ˆt), H(ˆt), g(ˆt)
+−
+1
+t −1
+t−1
+X
+ˆt=1
+ˆℓ
+
+L, s(ˆt), α(ˆt), H(ˆt), g(ˆt)
+=1
+t
+ˆℓ
+
+L, s(t), α(t), H(t), g(t)
++
+1
+t(t −1)
+t−1
+X
+ˆt=1
+ˆℓ
+
+L, s(ˆt), α(ˆt), H(ˆt), g(ˆt)
+.
+Therefore, ˆgt−ˆgt−1 has a Lipschitz constant O
+  1
+t
+
+, since it is the difference of two terms divided by
+t: ˆℓand an average over t−1 terms, whose Lipschitz constant is bounded by the largest Lipschitz
+constant of the terms.
+Let ξt be the Lipschitz constant of ˆgt −ˆgt−1. We have:
+ˆgt−1(Lt−1) −ˆgt−1(Lt) = ˆgt−1(Lt−1) −ˆgt(Lt−1) + ˆgt(Lt−1) −ˆgt(Lt) + ˆgt(Lt) −ˆgt−1(Lt)
+≤ˆgt−1(Lt−1) −ˆgt(Lt−1) + ˆgt(Lt) −ˆgt−1(Lt)
+= −(ˆgt −ˆgt−1)(Lt−1) + (ˆgt −ˆgt−1)(Lt) ≤ξt∥Lt −Lt−1∥F .
+Moreover, since Lt−1 maximizes ˆgt−1 and the ℓ2 regularization term ensures that the maximum
+eigenvalue of the Hessian of ˆgt−1 is upper-bounded by −2λ, we have that ˆgt−1(Lt−1) −ˆgt−1(Lt) ≥
+λ∥Lt −Lt−1∥2
+F. Combining these two inequalities, we have: ∥Lt −Lt−1∥F ≤ξt
+λ = O
+  1
+t
+
+.
+■
+The critical step for adapting the proof from Ruvolo and Eaton [32] to LPG-FTW is to introduce the
+following lemma, which shows the equality of the maximizers of ℓand ˆℓ.
+Lemma 1. ˆℓ
+
+Lt, s(t+1), α(t+1), H(t+1), g(t+1)
+= maxs ˆℓ
+
+Lt, s, α(t+1), H(t+1), g(t+1)
+.
+Proof. To show this, we need the following to hold:
+s(t+1) = arg max
+s
+ℓ(Lt, s) = arg max
+s
+ˆℓ
+
+Lt, s, α(t+1), H(t+1), g(t+1)
+.
+We ﬁrst compute the gradient of ℓ, given by:
+∇sℓ(Lt, s) = −µ sign(s) + L⊤
+t ∇θJ (t+1)(θ)
+
+θ=Lts
+.
+Since s(t+1) is the maximizer of ℓ, we have:
+∇sℓ(Lt, s)
+
+s=s(t+1)
+=−µ sign
+ s(t+1)
++L⊤
+t g(t+1) =0 .
+(A.1)
+We now compute the gradient of ˆℓand evaluate it at s(t+1):
+∇sˆℓ
+
+Lt, s, α(t+1), H(t+1), g(t+1)
+= −µ sign
+
+s(t+1)
++ Ltg(t+1) −2L⊤
+t H(t+1)
+α(t+1)−Lts
+
+∇sˆℓ
+
+Lt, s, α(t+1), H(t+1), g(t+1)
+s=s(t+1) = −µ sign
+
+s(t+1)
++ L⊤
+t g(t+1) = 0 ,
+since it matches Equation A.1. By Assumption D, ˆℓhas a unique maximizer s(t+1).
+■
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+Before stating our next lemma, we deﬁne:
+s∗=β
+
+L, α(t), H(t), g(t)
+= arg max
+s
+ˆℓ
+
+L, s, α(t), H(t), g(t)
+.
+Lemma 2.
+A. maxs ˆℓ(L, s, α(t), H(t), g(t))
+is
+continuously
+differentiable
+in
+L
+with
+∇L maxs ˆℓ(L, s, α(t), H(t), g(t)) =
+h
+−2H(t)s∗+ g(t)i
+s∗⊤.
+B. g is continuously differentiable and ∇Lg(L)=−2λI+E
+h
+∇L maxs ˆℓ(L, s, α(t), H(t), g(t))
+i
+.
+C. ∇Lg(L) is Lipschitz in the space of latent components L that obey Claim 1.
+Proof. To prove Part A, we apply a corollary to Theorem 4.1 in [3]. This corollary states that
+if ˆℓis continuously differentiable in L (which it clearly is) and has a unique maximizer s(t)
+(which is guaranteed by Assumption D), then ∇L mins ˆℓ(L, s, α(t), H(t), g(t)) exists and is equal
+to ∇Lˆℓ(L, s∗, α(t), H(t), g(t)), given by
+h
+−2H(t)s∗+ g(t)i
+s∗⊤. Part B follows since by Assump-
+tion A and Claim 1 the tuple
+ H(t), g(t), α(t)
+is drawn from a distribution with compact support.
+To prove Part C, we ﬁrst show that β is Lipschitz in L with constant independent of α(t), H(t), and
+g(t). Part C will follow due to the form of the gradient of g with respect to L. The function β is
+continuous in its arguments since ˆℓis continuous in its arguments and by Assumption D has a unique
+maximizer. Next, we deﬁne ρ
+
+L, H(t), g(t), α(t), j
+
+= l⊤
+j
+h
+2H(t)
+Ls∗−α(t)
++ g(t)i
+, where lj
+is the j−th column of L. Following the argument of Fuchs [13], we reach the following conditions:
+ρ
+
+L, H(t), g(t), α(t), j
+ =µ ⇐⇒s∗
+j̸ = 0
+ρ
+
+L, H(t), g(t), α(t), j
+ <µ ⇐⇒s∗
+j = 0 .
+(A.2)
+Let γ be the set of indices j such that
+ρ
+
+L, H(t), g(t), α(t), j
+ = µ. Since ρ is continuous in
+L, H(t), g(t), and α(t), there must exist an open neighborhood V around
+
+L, H(t), g(t), α(t)
+such that for all
+
+L′, H(t)′, g(t)′, α(t)′
+∈V and j /∈γ,
+ρ
+
+L′, H(t)′, g(t)′, α(t)′, j
+ < µ. By
+Equation A.2, we conclude that β
+
+L′, H(t)′, g(t)′, α(t)′
+j = 0, ∀j /∈γ.
+Next, we deﬁne a new objective:
+¯ℓ(Lγ, sγ, α, H, g) =∥α −Lγsγ∥2
+H + g⊤(Lγsγ −α) −µ∥sγ∥1 .
+By Assumption D, ¯ℓis strictly concave with a Hessian upper-bounded by −2κ. We can conclude that:
+¯ℓ
+
+Lγ, β
+
+L, α(t), H(t), g(t)
+γ, α(t), H(t), g(t)
+−¯ℓ
+
+Lγ, β
+
+L′, α(t)′, H(t)′, g(t)′
+γ, α(t), H(t), g(t)
+≥κ
+β
+
+L′, α(t)′, H(t)′, g(t)′
+γ −β
+
+L, α(t), H(t), g(t)
+γ
+
+2
+2 .
+(A.3)
+On the other hand, by Assumption A and Claim 1, ¯ℓis Lipschitz in its second argument with
+constant e1∥Lγ −L′
+γ∥F+e2∥α −α′∥2+e3∥H −H′∥F+e4∥g −g′∥2, where e1–4 are all constants
+independent of any of the arguments. Combining this with Equation A.3, we obtain:
+β
+
+L′, α(t)′, H(t)′, g(t)′
+−β
+
+L, α(t), H(t), g(t) =
+β
+
+L′, α(t)′, H(t)′, g(t)′
+γ −β
+
+L, α(t), H(t), g(t)
+γ
+
+≤e1∥Lγ −L′
+γ∥F + e2∥α(t) −α(t)′∥2
+κ
++ e3∥H(t) −H(t)′∥F + e4∥g(t) −g(t)′∥2
+κ
+.
+Therefore, β is locally Lipschitz. Since the domain of β is compact by Assumption A and Claim 1,
+this implies that β is uniformly Lipschitz, and we can conclude that ∇g is Lipschitz as well.
+■
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+Proposition 2.
+1. ˆgt(Lt) converges a.s.
+2. gt(Lt) −ˆgt(Lt) converges a.s. to 0
+3. gt(Lt)−ˆg(Lt) converges a.s. to 0
+4. g(Lt) converges a.s.
+Proof. We begin by deﬁning the stochastic process ut = ˆgt(L). The outline of the proof is to show
+that this process is a quasi-martingale and by a theorem by Fisk [12], it converges almost surely.
+ut+1 −ut =ˆgt+1(Lt+1) −ˆgt(Lt) = ˆgt+1(Lt+1) −ˆgt+1(Lt) + ˆgt+1(Lt) −ˆgt(Lt)
+=(ˆgt+1(Lt+1) −ˆgt+1(Lt)) + gt(Lt) −ˆgt(Lt)
+t + 1
++ maxs ˆℓ(Lt, s, α(t+1), H(t+1), g(t+1))
+t + 1
+−gt(Lt)
+t + 1
+,
+(A.4)
+where we made use of the fact that:
+ˆgt+1(Lt) =
+ˆℓ
+
+Lt, s(t+1), α(t+1), H(t+1), g(t+1)
+t + 1
++
+t
+t + 1 ˆgt(Lt)
+=
+maxs ˆℓ
+
+Lt, s, α(t+1), H(t+1), g(t+1)
+t + 1
++
+t
+t + 1 ˆgt(Lt) ,
+where the second equality holds by Lemma 1.
+We now need to show that the sum of positive and negative variations in Equation A.4 are bounded.
+By an argument similar to a lemma by Bottou [4], the sum of positive variations of ut is bounded,
+since ˆg is upper-bounded by Assumption C. Therefore, it sufﬁces to show that the sum of negative
+variations is bounded. The ﬁrst term on the ﬁrst line of Equation A.4 is guaranteed to be positive
+since Lt+1 maximizes ˆgt+1. Additionally, since gt is always at least as large as ˆgt, the second term
+on the ﬁrst line is also guaranteed to be positive. Therefore, we focus on the second line.
+E[ut+1 −ut | It] ≥
+E
+h
+maxs ˆℓ
+
+Lt, s, α(t+1), H(t+1), g(t+1)
+| It
+i
+t + 1
+−gt(Lt)
+t + 1
+=g(Lt) −gt(Lt)
+t + 1
+≥−∥g −gt∥∞
+t + 1
+,
+where It represents all the α(ˆt)’s, H(ˆt)’s, and g(ˆt)’s up to time t.
+Hence, showing that
+P∞
+t=1
+∥g−gt∥∞
+t+1
+< ∞will prove that ut is a quasi-martingale that converges almost surely.
+In order to prove this, we apply the following corollary of the Donsker theorem [39]:
+Let F = {fθ : X 7→R, θ ∈Θ} be a set of measurable functions indexed by a
+bounded subset Θ of Rd. Suppose that there exists a constant K such that:
+|fθ1(x) −fθ2(x)| ≤K∥θ1 −θ2∥2
+for every θ1, θ2 ∈Θ and x ∈X. Then, F is P-Donsker and for any f ∈F, we deﬁne:
+Pnf = 1
+n
+n
+X
+i=1
+f(Xi)
+Pf =EX[f(X)]
+Gnf =√n(Pnf −Pf) .
+If Pf 2 ≤δ2 and ∥f∥∞< B and the random elements are Borel measurable, then:
+E[sup
+f∈F
+|Gnf|] = O(1) .
+In order to apply this corollary to our analysis, consider a set of functions F indexed by L, given
+by fL
+ H(t), g(t), α(t)
+= maxs ˆℓ
+ L, s, α(t), H(t), g(t)
+, whose domain is all possible tuples
+ H(t), g(t), α(t)
+. The expected value of f 2 is bounded for all f ∈F since ˆℓis bounded by
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+Claim 1. Second, ∥f∥∞is bounded given Claim 1 and Assumption A. Finally, by Assumptions A
+and B, the corollary applies to the tuples
+ H(t), g(t), α(t)
+[2]. Therefore, we can state that:
+E
+"
+√
+t
+
+ 
+1
+t
+t
+X
+ˆt=1
+max
+s
+ˆℓ
+
+L, s, α(ˆt), H(ˆt), g(ˆt)!
+−E
+h
+max
+s
+ˆℓ
+
+L, s, α(ˆt), H(ˆt), g(ˆt)i
+∞
+#
+= O(1)
+=⇒E[∥gt(L) −g(L)∥∞] = O
+ 1
+√
+t
+
+.
+Therefore, ∃c3 ∈R such that E[∥gt −g∥∞] < c3
+√
+t:
+∞
+X
+t=1
+E
+h
+E[ut+1 −ut | It]−i
+≥
+∞
+X
+t=1
+−E[∥gt −g∥∞]
+t + 1
+>
+∞
+X
+t=1
+−c3
+t
+3
+2 = −O(1) ,
+where i−= min(i, 0). This shows that the sum of negative variations of ut is bounded, so ut is a
+quasi-martingale and thus converges almost surely [12]. This proves Part 1 of Proposition 2.
+Next, we show that ut being a quasi-martingale implies the almost sure convergence of the fourth
+line of Equation A.4. To see this, we note that since ut is a quasi-martingale and the sum of its
+positive variations is bounded, and since the term on the fourth line of Equation A.4, gt(Lt)−ˆgt(Lt)
+t+1
+,
+is guaranteed to be positive, the sum of that term from 1 to inﬁnity must be bounded:
+∞
+X
+t=1
+gt(Lt) −ˆgt(Lt)
+t + 1
+< ∞.
+(A.5)
+To complete the proof of Part 2 of Proposition 2, consider the following lemma: Let an, bn be two real
+sequences such that for all n, an ≥0, bn ≥0, P∞
+j=1 aj = ∞, P∞
+j=1 ajbj < ∞, ∃K > 0 such that
+|bn+1 −bn| < Kan. Then, limn→∞bn = 0. If we deﬁne at =
+1
+t+1 and bt = gt(Lt) −ˆgt(Lt), then
+clearly these are both positive sequences and P∞
+t=1 at = ∞. By Equation A.5, P∞
+t=1 anbn < ∞.
+Finally, since gt and ˆgt are bounded and Lipschitz with constant independent of t and Lt+1 −Lt =
+O
+  1
+t
+
+, we have all of the assumptions veriﬁed, which implies that gt −ˆgt converges a.s. to 0.
+By Part 2 and the Glivenko-Cantelli theorem, limt→∞∥g −gt∥∞= 0, which implies that g must
+converge almost surely. By transitivity, limt→∞g(Lt) −ˆgt(Lt) = 0, showing Parts 3 and 4.
+■
+Proposition 3. The distance between Lt and the set of all stationary points of g converges a.s. to 0.
+Proof. First, ∇Lˆgt is Lipschitz with a constant independent of t, since the gradient of ˆgt is linear,
+s(t), H(t), g(t), and α(t) are bounded, and the summation in ˆgt is normalized by t. Next, we deﬁne
+an arbitrary non-zero matrix U of the same dimensionality as L. Since gt upper-bounds ˆgt, we have:
+gt(Lt + U) ≥ˆgt(Lt + U) =⇒lim
+t→∞g(Lt + U) ≥lim
+t→∞ˆgt(Lt + U) ,
+where we used the fact that limt→∞gt = limt→∞g. Let ht > 0 be a sequence of positive real
+numbers that converges to 0. If we take the ﬁrst-order Taylor expansion on both sides of the inequality
+and use the fact that ∇g and ∇ˆg are both Lipschitz with constant independent of t, we get:
+limt→∞gt(Lt) + Tr
+ htU ⊤∇gt(Lt)
+
++ O(htU) ≥lim
+t→∞ˆgt(Lt) + Tr
+ htU ⊤∇ˆgt(Lt)
+
++ O(htU) .
+Since limt→∞g(Lt) −ˆg(Lt) = 0 a.s. and limt→∞ht = 0, we have:
+lim
+t→∞
+ 
+1
+∥U∥F
+U ⊤∇g(Lt)
+!
+≥lim
+t→∞
+ 
+1
+∥U∥F
+U ⊤∇ˆg(Lt)
+!
+.
+Since this inequality has to hold for every U, we require that limt→∞∇g(Lt) = limt→∞∇ˆgt(Lt).
+Since Lt minimizes ˆgt, we require that ∇ˆgt(Lt) = 0. This implies that ∇g(Lt) = 0, which is a
+sufﬁcient ﬁrst-order condition for Lt to be stationary point of g.
+■
+B
+Experimental setting
+This section provides additional details of the experimental setting used to arrive at the results
+presented in Sections 6.1 and 6.2 in the main paper. Table B.1 summarizes the hyper-parameters of
+all algorithms used for our experiments.
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+Table B.1: Summary of hyper-parameters. The ﬁrst digit in EWC versions differentiates variants with
+shared σ (1) and task-speciﬁc σ (2), and the second digit differentiates between Huszár regularization
+(1), EWC regularization scaled by
+1
+t−1 (2), and the original EWC regularization (3). The boldfaced
+version of EWC was used for our experiments in the paper.
+Hyper-parameter
+HC-G
+HC-BP
+Ho-G
+Ho-BP
+W-G
+W-B
+MT10/50
+NPG
+# iterations
+50
+50
+100
+100
+200
+200
+200
+# trajectories / iter
+10
+10
+50
+50
+50
+50
+50
+step size
+0.5
+0.5
+0.005
+0.005
+0.05
+0.05
+0.005
+λ (GAE)
+0.97
+0.97
+0.97
+0.97
+0.97
+0.97
+0.97
+γ (MDP)
+0.995
+0.995
+0.995
+0.995
+0.995
+0.995
+0.995
+LPG-FTW
+λ
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+µ
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+k
+5
+5
+5
+5
+5
+10
+3
+PG-ELLA
+λ
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+µ
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+1e−5
+k
+5
+5
+5
+5
+5
+10
+3
+EWC 1, 1
+λ
+1e−3
+1e−6
+1e−7
+1e−7
+1e−4
+1e−5
+—
+EWC 1, 2
+λ
+1e−3
+1e−4
+1e−7
+1e−3
+1e−3
+1e−7
+—
+EWC 1, 3
+λ
+1e−6
+1e−6
+1e−7
+1e−4
+1e−7
+1e−7
+—
+EWC 2, 1
+λ
+1e−6
+1e−5
+1e−6
+1e−7
+1e−4
+1e−4
+—
+EWC 2, 2
+λ
+1e−4
+1e−3
+1e−5
+1e−7
+1e−4
+1e−6
+—
+EWC 2, 3
+λ
+1e−4
+1e−4
+1e−6
+1e−7
+1e−4
+1e−4
+1e−7
+OpenAI Gym MuJoCo domains
+The hyper-parameters for NPG were manually selected by run-
+ning an evaluation on the nominal task for each domain (without gravity or body part modiﬁcations).
+We tried various combinations of the number of iterations, number of trajectories per iteration, and
+step size, until we reached a learning curve that was fast and reached proﬁciency. Once these hyper-
+parameters were found, they were used for all lifelong learning algorithms. For LPG-FTW, we chose
+typical hyper-parameters and held them ﬁxed through all experiments, forgoing potential additional
+beneﬁts from a hyper-parameter search. The only exception was the number of latent components
+used for the Walker-2D body-parts domain, as we found empirically that k = 5 led to saturation
+of the learning process early on. For PG-ELLA, we kept the same hyper-parameters as used for
+LPG-FTW, since they are used in exactly the same way for both methods. Finally, for EWC, we ran
+a grid search over the value of the regularization term, λ, among {1e−7, 1e−6, 1e−5, 1e−4, 1e−3}.
+The search was done by running ﬁve consecutive tasks for ﬁfty iterations over ﬁve trials with different
+random seeds. We chose λ independently for each domain to maximize the average performance
+after all tasks had been trained. We also tried various versions of EWC, as described in Appendix D,
+modifying the regularization term and selecting whether to share the policy’s variance across tasks.
+The only version that worked in all domains was the original EWC penalty with a shared variance
+across tasks, so results in the main paper are based on that version. To make comparisons fair, EWC
+used the full Hessian instead of the diagonal Hessian proposed by the authors.
+Meta-World domains
+In this case, we manually tuned the hyper-parameters for NPG on the reach
+task, which we considered to be the easiest to solve in the benchmark, and again kept those ﬁxed
+for all lifelong learners. We chose typical values for LPG-FTW for k, λ, and µ, and reused those
+for PG-ELLA. We used fewer latent components (k = 3), since MT10 contains only Tmax = 10
+tasks and we considered that using more than three policy factors would give our algorithm an unfair
+advantage over single-model methods. For EWC and EWC_h, we ran a grid search for λ in the same
+way as for the previous experiments. For ER, we used a 50-50 ratio of experience replay as suggested
+by Rolnick et al. [30], and ensured that each batch sampled from the replay buffer had the same
+number of trajectories from each previous task. LPG-FTW, PG-ELLA, and EWC all had access to
+the full Hessian, and we chose for EWC not to share the variance across tasks since the outputs of
+the policies were task-speciﬁc. We ran all Meta-World tasks on version 1.5 of the MuJoCo physics
+simulator, to match the remainder of our experimental setting [38]. We used the robot hand and the
+object location (6-D) as the observation space for all tasks. Note that the goal, which was kept ﬁxed
+for each task, was not given to the agent. For this reason, we removed 2 tasks from MT50 that use at
+least 9-D observations—stick pull and stick push—for a total of Tmax = 48 tasks.
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+C
+Diversity of simple domains
+Figure C.1: Performance with the true policy vs
+other policies. Percent gap (∆) indicates task
+diversity. Body parts (BP) domains are more
+diverse than gravity (G) domains, and Walker-2D
+(W) and Hopper (Ho) domains are more varied
+than HalfCheetah (HC) domains.
+One important question in the study of lifelong
+RL is how diverse the tasks used for evalua-
+tion are. To measure this in the OpenAI Gym
+MuJoCo domains, we evaluated each task’s
+performance using the ﬁnal policy trained by
+LPG-FTW on the correct task and compared it
+to the average performance using the policies
+trained on all other tasks. Figure C.1 shows
+that the policies do not work well across dif-
+ferent tasks, demonstrating that the tasks are
+diverse. Moreover, the most highly-varying do-
+mains, Hopper and Walker-2D body-parts, are
+precisely those for which EWC struggled the
+most, suffering from catastrophic forgetting, as
+shown in Figure 2 in the paper. This is con-
+sistent with the fact that a single policy does
+not work across various tasks.
+In those do-
+mains, LPG-FTW reached the performance of
+STL with a high speedup while retaining knowl-
+edge from early tasks.
+D
+EWC additional results
+Table D.1: Results with different versions of
+EWC. EWC regularization with σ shared across
+tasks (boldfaced) was the most consistent, so we
+chose this for our experiments in the main paper.
+NaN’s indicate that the learned policies became
+unstable, leading to failures in the simulator.
+Domain Algorithm
+Start
+Tune
+Final
+HC_G
+EWC 1, 1
+−1245
+−2917
+−3.97e4
+EWC 1, 2
+1796
+2409
+2603
+EWC 1, 3
+1666
+2225
+2254
+EWC 2, 1
+−778
+1384
+1797
+EWC 2, 2
+−762
+1565
+2238
+EWC 2, 3 −6.58e5
+−7e5
+−1.05e7
+HC_BP
+EWC 1, 1
+1029
+1748
+1522
+EWC 1, 2
+1132
+1769
+1588
+EWC 1, 3
+1077
+1716
+1571
+EWC 2, 1
+−892
+1308
+1521
+EWC 2, 2 −1.79e5 −2.16e5 −1.53e6
+EWC 2, 3
+−1.1e6
+−1.01e6 −5.23e6
+Ho_G
+EWC 1, 1
+1301
+2252
+1522
+EWC 1, 2
+1339
+2322
+1836
+EWC 1, 3
+1434
+2488
+1732
+EWC 2, 1
+872
+2616
+2089
+EWC 2, 2
+930
+2582
+1900
+EWC 2, 3
+939
+2520
+2029
+Ho_BP
+EWC 1, 1
+613
+1508
+793
+EWC 1, 2
+385
+920
+43
+EWC 1, 3
+424
+936
+31
+EWC 2, 1
+615
+2142
+1011
+EWC 2, 2
+620
+2119
+1120
+EWC 2, 3
+613
+2138
+928
+W_G
+EWC 1, 1
+1293
+2052
+303
+EWC 1, 2
+−2132
+−2181
+NaN
+EWC 1, 3
+2192
+3901
+2325
+EWC 2, 1
+−2269
+−1915
+−2490
+EWC 2, 2 −3.12e4 −3.23e4 −1.15e5
+EWC 2, 3 −8.98e4 −9.65e4 −1.59e5
+W_BP
+EWC 1, 1
+1237
+3055
+1382
+EWC 1, 2
+1148
+2800
+1306
+EWC 1, 3
+744
+2000
+−128
+EWC 2, 1
+NaN
+NaN
+NaN
+EWC 2, 2
+1027
+3687
+1416
+EWC 2, 3
+NaN
+NaN
+NaN
+While testing on OpenAI MuJoCo domains,
+we experimented with six different variants of
+EWC, by varying two different choices. The ﬁrst
+choice was whether to share the variance of the
+Gaussian policies across the different tasks or
+not. Sharing the variance enables the algorithm
+to start from a more deterministic policy, thereby
+achieving higher initial performance, at the cost
+of reducing task-speciﬁc exploration. The sec-
+ond choice was the exact form of the regulariza-
+tion penalty. In the original EWC formulation,
+the regularization term applied to the PG objec-
+tive was −λ Pt−1
+ˆt=1 ∥θ −α(ˆt)∥2
+H(ˆt). Huszár [17]
+noted that this does not correspond to the correct
+Bayesian formulation, and proposed to instead
+use −λ∥θ −α(t−1)∥2
+H(t−1), where α(t−1) and
+H(t−1) capture all the information from tasks 1
+through t−1 in the Bayesian setting. We experi-
+mented with these two choices of regularization,
+plus an additional one where λ is scaled by
+1
+t−1
+in order for the penalty not to increase linearly
+with the number of tasks. For all versions, we
+independently tuned the hyper-parameters as de-
+scribed in Appendix B.
+Table D.1 summarizes the results obtained for
+each variant of EWC. The only version that
+consistently learned each task’s policy (tune)
+was the original EWC regularization with the
+variance shared across tasks. This was also the
+only variant for which the ﬁnal performance was
+never unreasonably low. Therefore, we used this
+version for all experiments in the main paper.
+19

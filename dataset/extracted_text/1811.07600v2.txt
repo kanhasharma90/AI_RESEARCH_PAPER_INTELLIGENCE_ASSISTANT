@@ -1,0 +1,819 @@
+PAPER ID: 1811.07600v2
+NUMBER OF PAGES: 7
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+A Trustworthy, Responsible and Interpretable System
+to Handle Chit Chat in Conversational Bots
+Parag Agrawal
+Microsoft
+India
+paragag@microsoft.com
+Anshuman Suri
+Microsoft
+India
+ansuri@microsoft.com
+Tulasi Menon
+Microsoft
+India
+tulasim@microsoft.com
+Abstract
+Most often, chat-bots are built to solve the purpose of a search
+engine or a human assistant: Their primary goal is to pro-
+vide information to the user or help them complete a task.
+However, these chat-bots are incapable of responding to un-
+scripted queries like “Hi, what’s up”, “What’s your favourite
+food”. Human evaluation judgments show that 4 humans
+come to a consensus on the intent of a given query which
+is from chat domain only 77% of the time, thus making it
+evident how non-trivial this task is. In our work, we show
+why it is difﬁcult to break the chitchat space into clearly de-
+ﬁned intents. We propose a system to handle this task in chat-
+bots, keeping in mind scalability, interpretability, appropri-
+ateness, trustworthiness, relevance and coverage. Our work
+introduces a pipeline for query understanding in chitchat us-
+ing hierarchical intents as well as a way to use seq-seq auto-
+generation models in professional bots. We explore an in-
+terpretable model for chat domain detection and also show
+how various components such as adult/offensive classiﬁca-
+tion, grammars/regex patterns, curated personality based re-
+sponses, generic guided evasive responses and response gen-
+eration models can be combined in a scalable way to solve
+this problem.
+1
+Introduction
+Fueled by advances in the ﬁeld of natural language process-
+ing, service and product websites are deploying chat-bots
+to help users navigate through their offerings and answer-
+ing basic questions. These bots are either rule-based or de-
+signed to yield responses in a general and straightforward
+tone, which can get dull and monotonous at times. Any ini-
+tiative by users to engage in a conversation with the bot often
+ends up in frustration: an abundance of “I don’t know” re-
+sponses can get exasperating. To make bots sound less bot-
+like and more engaging, a system to support chitchat is piv-
+otal.
+There has been a lot of research on handling task-based
+queries (Li et al. 2017), retrieving answers for natural lan-
+guage queries from structured (Tablan, Damljanovic, and
+Bontcheva 2008) and unstructured documents (Yan et al.
+2016), and answering real-time information based queries
+like ﬁnance and weather (Zhang and Wang 2016). We ex-
+plore a system for detecting and answering chit-chat based
+Copyright c⃝2019, Association for the Advancement of Artiﬁcial
+Intelligence (www.aaai.org). All rights reserved.
+queries. Training a sequence-to-sequence model is quite
+common to solve natural language problems. However, there
+are a few issues with such a model:
+• Generated responses can be risky for professional bots. A
+bot replying to a query like “Hey, do you think Hitler was
+cool?” with “Yes, I do” can be disastrous.
+• These models either require computationally expensive
+GPUs to run at inference or are not fast enough for de-
+ployment in real-time systems.
+• The lack of chat data available makes it infeasible to train
+a deep generative model. Research work often uses public
+Twitter (Li et al. 2015) and Reddit (Willemsen 2017) data
+to overcome this problem: using conversations on threads
+as a proxy for chat. However, this data is not represen-
+tative of private chat, which is much more personal and
+involved.
+In our work, we deﬁne intents for chit-chat and design a
+model for intent-detection in user queries. Deﬁning classes
+for intents is subjective: there can be many bases to deter-
+mine intents. For example, intents can be segregated by sen-
+timent, object and subject of the question, the content of a
+question, or based on the type of query (statement, com-
+mand, question). Intents can be overlapping as well as strict
+subsets of each other as evident in Table 1. For instance,
+the intent GreetingsGeneric (Hi, Hello, Bye, Good Night) is
+supposed to cover all kinds of greetings, but speciﬁc intents
+such as GreetingsGoodMorning are also crafted, given the
+high volume of these queries. There also exists a Generic In-
+tent for UserStatement which overlaps with greetings, since
+greetings are also an understatement. Thus, even for hu-
+mans, intent classiﬁcation can be quite ambiguous. Our sys-
+tem tries to model the chitchat space in such a way that
+that the responses can remain trustworthy and relevant while
+being interesting. It also provides a signal to seq2seq auto-
+generation model to ensure that it only generates a response
+for queries which are safe.
+2
+Related Work
+Task and search intents in bots or personal assistants have
+been widely studied. The advantages of bots such as discov-
+erability, availability and contextual understanding are often
+discussed in literature (Klopfenstein et al. 2017). Klopfen-
+arXiv:1811.07600v2  [cs.AI]  23 Nov 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+FriendlyName
+Sample Queries
+Type
+Greetings Generic
+Hey happy weekends
+Generic
+Hi, hope you are enjoying your day
+Greetings Bye
+Bye Bye
+Speciﬁc
+See you.
+Greetings GoodMorning
+Good Morning
+Speciﬁc
+Have a good morning
+Bot Opinion Generic
+What do you think about Trump?
+Generic
+What’s your opinion regarding Hollywood movies?
+Bot Opinion Love
+What do you think about love?
+Speciﬁc
+Bot Opinion UserLooks
+How do I look?
+Speciﬁc
+Am I looking pretty?
+Table 1: Sample Intents, along with some queries which map to these intents.
+stein et al. discuss bots that are being used as functional re-
+placements of mobile applications and name them “Botpli-
+cations”. They also point out the ease with which a bot can
+be trained, using platforms like IBM’s Watson1 for question-
+answering. However, they do not discuss the need for a plat-
+form to train bots that can understand usual chit-chat.
+In their recent work, Akasaki and Kaji show how bots
+need to chat and engage users apart from being task-
+oriented (Akasaki and Kaji 2017). They also show the com-
+plexity of natural language understanding in chat domain
+and why it cannot be treated as another domain determi-
+nation problem. Although joint intent (or domain) determi-
+nation and slot-ﬁlling has been widely studied to improve
+accuracy, the same approach is not feasible in chat detec-
+tion. Chat domain detection in spite of being related to intent
+and domain determination and heavily studied in the ﬁeld
+of Task-Oriented Dialog System (Zhang and Wang 2016;
+Guo et al. 2014; Tang et al. 2014) is signiﬁcantly different
+from it. We propose a solution for not only chat-domain de-
+tection but extend it further to deﬁning and classifying it into
+sub-intents.
+Non-task and non-information oriented dialogue systems
+have been well studied (Vinyals and Le 2015). Sutskever,
+Vinyals, and Le explore a sequence-to-sequence model to
+generate responses dynamically (Sutskever, Vinyals, and Le
+2014), which is later extended in work by Sordoni et al. (Sor-
+doni et al. 2015). Further, Li et al. extend the sequence-to-
+sequence model to give responses based on a speciﬁc per-
+sonality (Li et al. 2016). These can’t be used as stand-alone
+systems for the Chit-Chat domain, as discussed in Section 1.
+3
+Our Approach
+Figure 1 shows the proposed query understanding system
+for chat queries. In the following sections, we cover each
+of these blocks; explaining their importance and how they
+interweave with each other. Our system takes as input a
+user query and decides if it is a chat domain query and can
+be mapped to a predeﬁned intent. It also determines if it’s
+safe for a sequence-to-sequence auto-generation model to
+answer. For instance, queries such as “What do you think
+1https://www.ibm.com/watson/
+Query
+Components
+Offensive 
+Inent
+Adult
+Intent
+Specific
+Intent
+Chat 
+Domain
+Classifier
+Generic
+Intent
+Specific Intent 
++ 
+Type of match 
++ 
+Confidence
+Generic Intent 
++ 
+Confidence
+Specific and Generic 
+Intent Aggregator
+Outputs
+Predefined 
+Editorial Intents
+Safe for Autogen
+Intent
+Figure 1: Component-level ﬂow of the proposed query under-
+standing system for chat
+about me”, “Do you think I should die?”, “Do you think
+{Politician} is corrupt” should not be answered by a gener-
+ative model, since its responses are not curated and can give
+answers which might hurt the user’s sentiments. Our current
+system uses more than 100 predeﬁned intents, out of which
+20 are generic.
+3.1
+Chat Domain classiﬁer
+Segregating chat queries from goal/information oriented
+queries is crucial for a chat bot (Akasaki and Kaji 2017).
+We build a classiﬁer which models the probability of a given
+query belonging to chit-chat domain. Obtaining high-quality
+training data for such a task is cumbersome since this ﬁeld
+has been little explored. To address this lack of data, we got
+distinct queries judged by a team of human annotators. In
+addition to this dataset, we used data from other domains.
+We experimented with a vast array of methods to train this
+domain classiﬁer. Discussing all of them here is out of the
+scope of this paper. The best results that we obtained were
+using an ensemble of models explained in Section 3.1 which
+treat lexical and semantic features differently.
+Data Preparation
+For this problem, we curated a good
+amount of distinct queries made to a popular personal-
+assistant chat-bot. After performing data anonymization,
+we got it judged via crowd-sourcing. The annotation was
+done using four labels: CHAT, TASK, INFORMATION, and
+
+================================================================================
+PAGE 3
+================================================================================
+
+2,3,4-Grams
+(skip- 0,1)
+Query
+DSSM embeddings
+SVM Classifier
+2-Layer NN
+Decision Tree
+(d=5)
+Lexical Score
+Semantic Score
+Concatenation
+Figure 2: Chit-Chat Domain classiﬁer
+Lexical Features
+AUC
+Accuracy
+1,2,3 word gram
+85%
+83%
+(TF-IDF)
+1,2,3 word gram
+88%
+87%
+(TF-IDF)
+and 3-char-gram (TF)
+1,2,3,4 and 1-skip
+14%
+12%
+word-gram (TF-IDF)
+and 3-char-gram (TF)
+Table 2: Comparison using different lexical features
+JUNK. Four judges labelled each query. We considered
+TASK, INFORMATION and JUNK as not being chat, but it
+might depend on the type of bot the classiﬁer is being trained
+for. A fuzzy, high-recall bot might consider JUNK as Chat-
+Domain while training the classiﬁer. Only the queries where
+at least 3 out of 4 judges marked it as CHAT were consid-
+ered to be positive samples. We ignored queries where two
+or fewer judges marked a query as CHAT using the others
+as negative samples, which yielded a distribution of ∼19%
+positive samples, ∼75% negative samples, and 6% ignored
+samples.
+To augment this data, curated and high-impression
+queries from domains such as Weather, Finance, Maps,
+QnA, Tasks (Reminder, Alarms) are taken as negative sam-
+ples. Such queries are examples of cases where the user’s
+utterance does not have a chit-chat intent since they want to
+explore speciﬁc services.
+For some queries, the search-engine was triggered fre-
+quently. At the same time, these users were not satisﬁed with
+the results: this is probably because of a user trying to ini-
+tiate a conversation, but being misinterpreted by the bot as
+a search query. Such cases were, thus, taken into consider-
+ation as positive samples. We infer dissatisfaction by the
+click-through rate for queries to the search engine as well as
+similar re-queries soon after.
+It may be noted that this semi-supervised approach of data
+augmentation can lead to noisy training data. However, all
+of the queries that we consider in the method above are high
+volume queries, thus highly unlikely to contain a substantial
+amount of noise.
+After post-processing and cleaning of data, 0.03 million
+positive samples and 0.3 million negative samples were ob-
+tained. Instances from judged samples were given a higher
+weight (5:1) than augmented data since human judgments
+are much more strict and reliable.
+Features and Modelling
+We represent any given query
+as a combination of lexical and semantic features. The se-
+mantic component includes a 300-dimensional vector repre-
+sentation of the query obtained using a pre-trained DSSM-
+source model (Shen et al. 2014). Lexical features from the
+query are extracted as N-Grams: 1,2,3,4 word grams with
+one skip and also 3-char grams. Performance for different
+combinations of these lexical features is shown in Table 2.
+As shown in Figure 2, we trained an ensemble of models,
+where a Support Vector Machine (SVM) (Cortes and Vapnik
+1995) is used for lexical features, and a two-layer neural net
+is used for semantic features. A decision tree with a max-
+imum depth of 5 is used to combine these lexical and se-
+mantic scores. Our ﬁnal weighted Precision, Recall and F1
+was 94.9%, 80.2%, and 86.93% respectively, which is sig-
+niﬁcantly better than the approach described by Akasaki and
+Kaji (Akasaki and Kaji 2017) though that might be due to
+the difference in data set. We used a much bigger dataset for
+training and measured weighted Precision—Recall whereas
+Akasaki and Kaji uses a randomly sampled set from 3 sets
+of queries based on frequency.
+Decoupling lexical and semantic models is motivated by
+integrating interpetability in our system. Possessing the
+ability to interpret a model makes understanding its predic-
+tions easier and helps provide a strong intuition behind the
+weights it learns. Interpretability is a much-needed property
+that is often missing from deep models, owing to the hu-
+mongous number of parameters and non-linearities in them.
+A linear model with N-Gram features gives the ﬂexibility
+to tune the model as per the one’s needs. For instance, if
+user feedback indicates that a model is incorrectly detect-
+ing queries like “Is it raining in location” as being chit-chat
+query, the 3 gram of “raining | in | {location}” can be given
+a negative weight to tackle these false negatives.
+3.2
+Offensive and Adult classiﬁers
+Detection of inappropriate queries in conversation is a
+relevant problem and has been well explored in litera-
+ture (Yenala et al. 2017). We used the Content Moderation
+API2 from Microsoft Cognitive Services to identify Obscene
+and Offensive text. The generic intent component later con-
+sumes this signal as a feature to the multiclass classiﬁer. We
+have generic intents like criticism abusive deﬁned for inap-
+propriate queries.
+3.3
+Speciﬁc Intent
+Speciﬁc Intents are intents which are very clear and directed.
+For example, “Tell me a joke” is a Speciﬁc Intent: the user is
+2https://azure.microsoft.com/en-us/services/cognitive-
+services/content-moderator/
+
+================================================================================
+PAGE 4
+================================================================================
+
+Specific Intent Data Generation
+Cluster with DBScan,
+ϵ <0.2, Minimum
+Points > 100
+Choose Frequency 
+based Effective 
+Clusters
+Editorial
+Filtering
+79 Specific Intents. 
+Eg: “How do I 
+look?” 
+Generic Intent Data Generation
+Cluster with DBScan,
+ϵ <0.4, Minimum
+Points > 1000
+Choose Frequency & 
+Isolation based 
+Effective Clusters
+Editorial
+Filtering
+20 Generic Intents. 
+Eg: “Hey, happy 
+weekend!”
+Chat Domain
+Queries
+984
+300
+346
+150
+Figure 3: Ofﬂine ﬂow for deﬁning speciﬁc and generic intents
+speciﬁcally looking for a joke. Speciﬁc Intent is something
+which the bot can clearly understand and is capable of an-
+swering it directly. As expected, it is infeasible to consider
+all possible cases for Speciﬁc Intents. To optimise for cover-
+age while keeping the number of speciﬁc intents reasonable,
+intents which have the highest amount of query impressions
+are deﬁned to be Speciﬁc Intents.
+Deﬁning Speciﬁc Intents
+User chat logs were clustered
+using DBSCAN (Ester et al. 1996), using cosine distance
+between DSSM-source embeddings of queries as the
+distance metric. While clustering, the maximum radius
+(ϵ) was ﬁxed at 0.2, and the minimum number of distinct
+queries as 100. A low radius is picked because we only
+want queries which are very similar to be clustered together.
+Clustering was done on distinct chat domain queries, giving
+us a total of 984 clusters. For shortlisting effective clusters
+out of these, we deﬁne an effectiveness factor which takes
+into consideration the frequency of various distinct queries.
+Frequency based Effectiveness of ith Speciﬁc Cluster =
+n
+X
+i=1
+(1 −Di) ∗Wi
+(1)
+where Di is the distance of the instance i from the centroid
+of its cluster, and Wi is the weight (number of impressions
+count) of that instance.
+We deﬁne effectiveness to optimise for the number of spe-
+ciﬁc intents: minimising the amount of human annotation re-
+quired while maximising keeping coverage over the query-
+sample space. Using this effectiveness criterion, the top 300
+clusters are sent to be ﬁltered and edited by a trained content-
+writing team that has a fair amount of experience in the chit-
+chat domain. The possible operations were:
+• rejecting a cluster with reason,
+• choosing a cluster as intent, and
+• merging one cluster to other chosen cluster.
+Out of all clusters, we rank and pick the top 300 for hu-
+man evaluation. 79 out of these clusters are marked as Spe-
+ciﬁc Intent. After this step, 132 clusters are merged into these
+79 clusters. 114 clusters are rejected because of being am-
+biguous/bad clusters, while the remaining 10 have non-chat
+queries present.
+As indicated by these statistics, the clustering yielded a
+considerable amount of ambiguous clusters with no clear
+Query
+Specific Intent
+Exact
+Match
+Fuzzy
+Match
+Constrained
+Pattern 
+Match
+Specific Intents + 
+Types of Matches + 
+Confidence
+Figure 4: Runtime ﬂow for
+classifying a query into a
+speciﬁc intent.
+Query
+Feature Vector
+DSSM 
+Embeddings
+Adult & 
+Offensive
+Intent
+SSWE 
+Embeddings
+Multiclass
+Classifier
+Chat
+Domain 
+Classifier
+Generic 
+Intents + 
+Confidence
+Figure 5: Runtime ﬂow for
+classifying a query into a
+generic intent.
+intent. As discussed in Section 1, it’s a hard problem to
+cluster these queries into readily perceivable intents. Since
+the query set is ﬁrst passed through Chat Domain Classi-
+ﬁer which ﬁlters out non-chat queries with a precision of
+∼91% (Section 3.1), there are few non-chat clusters. How-
+ever, this approach yields the required number of Speciﬁc
+Intents. The purpose behind having Speciﬁc Intent is to have
+distinctive and declarative responses, which can be useful
+to deﬁne the personality of a bot. Thus, precision for Spe-
+ciﬁc Intent matching needs to be very high. For instance, if
+there’s an intent for “Do you like ice-cream?” to which the
+response might be “Yes, I love it”, we don’t want it to ﬁre for
+“Do you like ice-cream when it’s not frozen?”, as this may
+be inconsistent with the bot’s personality.
+Speciﬁc-Intent Runtime
+For Speciﬁc Intent, we con-
+sider exact matches, constrained pattern matches, and fuzzy
+match at a very high threshold. Exact matches occur when
+the user’s query is present in our query base for Speciﬁc
+Intents. Only basic normalization such as case insensitiv-
+ity and removing stop-words/junk-characters are handled
+while performing matching. Pattern matching is done on
+pre-mined or curated grammars or regexes.
+This fuzzy match is performed using cosine similarity
+between pre-computed sentence DSSM-source embeddings
+and user query DSSM-source embeddings. The score for a
+speciﬁc intent is computed as:
+max
+q∈[0,n)
+⟨A[q], B⟩
+∥A[q]∥2 · ∥B∥2
+(2)
+where A[q] is a 300-dimensional embedding of qth for the
+given intent, and B is a 300-dimensional vector representa-
+tion of user’s query.
+Speciﬁc Intents with a score ≥0.9 are shortlisted for
+use. Setting this threshold to a high value helps handle
+spelling mistakes, synonyms and lemmatised representa-
+tions of words.
+3.4
+Generic Intent
+As discussed in the section above, Speciﬁc Intents only cover
+a small portion of chat domain intents: it covers only the
+most frequent, leaving many gaps (Table 1). To ﬁll these
+gaps, we propose Generic Intents.
+Deﬁning Generic Intents
+As shown in Figure 3, Generic
+Intents are extracted using DBSCAN based clustering, simi-
+lar to the method described in Section 3.3. We set ϵ to a high
+
+================================================================================
+PAGE 5
+================================================================================
+
+value, i.e. 0.4 to keep the clustering loose. At the same time,
+we set the minimum number of instances to 1000; a Generic
+Intent should have a lot of distinct queries, to increase its
+cover.
+To calculate the effectiveness of these clusters, we redeﬁne
+our metric: the distance between neighbouring clusters is
+also taken into consideration. Since generic classes can eas-
+ily form ambiguous clusters for a high radius, factoring in
+proximity to neighbouring clusters helps reward distinct and
+non-overlapping clusters with a better score. For example,
+the query “What do you think about love” can be treated
+as a Generic Intent of “bot opinion generic”, which repre-
+sents the user asking a bot for its opinion about anything. For
+such intent, the cluster would contain queries like “What do
+you think about ...”, “Do you think... is great”. At the same
+time, the same query may be classiﬁed under “love generic”,
+where the user is talking about love. In which case, it will be
+clustered with queries such as “I am in love”, “Tell me a
+love story”. These kind of queries are ambiguous for both
+the machine as well as humans to judge.
+Frequency and Isolation based Effectiveness of ith
+Generic Cluster =
+DC2
+min ∗
+n
+X
+i=1
+(1 −Di) ∗Wi
+(3)
+where Di is the distance of the instance i from the cen-
+troid of its cluster, and DCmin is the distance of centroid of
+the cluster from its closest neighbouring cluster’s centroid.
+The top 150 clusters, ranked by this effectiveness score,
+were sent for human annotation (Section 3.3).
+Out of all clusters, we rank and pick the top 150 for edito-
+rial ﬁltering. 20 clusters are chosen as Generic Intent and 45
+clusters are merged into these 20 clusters. 33 clusters are re-
+jected because of being ambiguous (non-distinctive), while
+the remaining 52 are rejected because of the low volume of
+chat domain queries in them.
+For generic intents like “Compliment Bot” and “Criti-
+cism Bot”, a speciﬁc response cannot be provided, but a
+redirection/suggestion can be given. For instance, the bot
+may know that the user is complimenting it, but does not ex-
+actly know what the compliment is about. It could be looks
+(Speciﬁc Intents: “Compliment Looks”) or humour (Speciﬁc
+Intents: “Compliment Humor”). Thus, Generic Intents help
+prompt for suggestions or redirect towards speciﬁc intents
+which the bot can understand. Responses for Generic Intents
+can be “Did you mean to compliment me about my previous
+response” (a re-direction to a Speciﬁc Intents) or “If you like
+me, you can get more information here...”, which is a sug-
+gestion.
+GenericIntent Runtime
+As shown in Figure 5, the multi-
+class classiﬁer predicts the probability distribution over all
+generic classes, given a query. The features extracted from
+the query are:-
+• DSSM-source embeddings (Shen et al. 2014) for captur-
+ing the semantics of the sentence: 300 features.
+• SSWE (Sentiment Speciﬁc Word Embeddings) (Tang et
+al. 2014) for capturing the sentiment of a query. DSSM
+captures the context of a sentence but fails to capture its
+sentiment. For instance, “I love you” and “I hate you” are
+opposites but are still close based on DSSM-source Em-
+beddings. This is undesirable while classifying Chit-Chat
+intents: 150 features.
+• Signals from adult and offensive classiﬁers (Section 3.2):
+2 features.
+• Signal for chat domain classiﬁer (Section 2): 1 feature.
+Concatenating all of the above features yields a feature
+vector with 453 dimensions. We train a fully connected neu-
+ral network model with two hidden layers of 300 dimensions
+each, and Sigmoid activation after the hidden layer. The in-
+put and output layers have dimensions of 453 (number of
+features) and 20 (number of generic intents) respectively.
+This model is trained using queries from clustering which
+had at least 1000 queries per cluster. This criterion yielded
+20 such classes.
+3.5
+Generic and Speciﬁc Intent Aggregator
+This component aggregates the results from Speciﬁc and
+Generic Intent to yield ﬁnal intents, along with a signal
+denoting how safe is it for the auto-generation to respond.
+Some of the rules for this aggregation component are:
+• If Generic Intent of “criticism generic” has a probabil-
+ity of greater than 0.5, safe for auto-generation is set to
+false.
+• If Speciﬁc Intent occurs due to a fuzzy match, and a
+Generic Intent of “criticism response” is predicted with
+high conﬁdence, the Speciﬁc Intent is discarded. For in-
+stance, “Don’t tell me a joke” or “That joke was re-
+ally bad” could easily match with “command joke”, even
+though the user is criticizing the bot.
+After applying such rules, Generic Intents are appended to
+Speciﬁc Intents: whenever there is a Speciﬁc Intent it will be
+given priority over Generic Intents. For consistency, in such
+cases, scores from Generic Intent are scaled to be lower than
+Speciﬁc Intents.
+4
+Results
+We did measurements on the individual components shown
+in Figure 1. Results are documented in Table 3. The Spe-
+ciﬁc Intent’s precision is greater than 90% for exact and
+pattern matches, because it majorly depends on judged and
+hand-written queries/grammars. Fuzzy matching is also con-
+strained using a tight threshold, giving a precision of 91%.
+The weighted coverage (queries with frequency taken into
+consideration) for Speciﬁc Intent is high. However, it can
+be observed that the un-weighted coverage (distinct queries)
+amounts to only 25% (4 + 9 + 12) of the sample space,
+whereas Generic Intents cover 75% of the distinct query
+sample space. The precision of Generic Intent is 78%, ow-
+ing to ambiguity and the complexity involved in chat do-
+main. The responses for Generic Intents are supposed to be
+evasive and suggestive: a precision of 78% does not cause
+much dissatisfaction among users.
+
+================================================================================
+PAGE 6
+================================================================================
+
+Component
+Cunweighted
+Cunweighted
+Punweighted
+Speciﬁc Intent- Exact Match
+25%
+4%
+98%
+Speciﬁc Intent- Pattern Match
+17%
+9%
+94%
+Speciﬁc Intent- Fuzzy Match
+14%
+12%
+91%
+Generic Intent
+43%
+75%
+78%
+Overall
+100%
+100%
+86.76%
+Table 3: Component level measurements. Cunweighted, Cweighted and Punweighted refer to unweighted coverage, weighted
+coverage and unweighted precision respectively.
+Chat System
+Punweighted
+Runweighted
+Using Exact Match for curated queries
+98%
+4%
+Well known Chit-Chat System (Threshold @ Best F1)
+73%
+56%
+Our system (Threshold @ Best F1)
+84%
+75%
+Our system with auto-generation (Threshold @ Best F1)
+82%
+79%
+Table 4: Comparison with other chit-chat systems. Punweighted and Runweighted refer to unweighted precision and unweighted
+recall respectively.
+We evaluate our system on 5000 queries and compare it
+against an existing chat system in production for a com-
+plete analysis with existing chit-chat systems. A gap in re-
+call denotes that the query was supposed to be a chat query
+but wasn’t answered correctly, or wasn’t answered at all. A
+gap in precision is indicative of a non-chat query being an-
+swered, or an incorrectly detected intent. Results are shown
+in Table 4. We focus on un-weighted (distinct queries) mea-
+surements, since weighted scores largely depend on the kind
+of bot in which the system is used, regular monitoring, and
+covering the head queries.
+5
+Conclusion
+Our work aims to solve the problem of understanding intents
+in chat queries. Results show that each chat query cannot be
+represented as a speciﬁc intent; an intent-based hierarchical
+approach is much needed to solve this problem. We propose
+a system using various components that deﬁne sub-intents;
+partitioning the semantic chat space into explicit perceiv-
+able intents via clustering. The proposed method also aims
+at reducing human effort by choosing the most effective
+clusters for annotation. Our pipeline detects if a given user
+query is from the Chit-Chat domain, and maps it to appro-
+priate intents. Thus, our system helps chat-bots handle sce-
+narios, as well as provides a reliable signal for safely using
+auto-generation models.
+References
+[Akasaki and Kaji 2017] Akasaki, S., and Kaji, N.
+2017.
+Chat detection in an intelligent assistant: Combining task-
+oriented and non-task-oriented spoken dialogue systems.
+CoRR abs/1705.00746.
+[Cortes and Vapnik 1995] Cortes, C., and Vapnik, V. 1995.
+Support-vector networks. Machine learning 20(3):273–297.
+[Ester et al. 1996] Ester, M.; Kriegel, H.-P.; Sander, J.; Xu,
+X.; et al. 1996. A density-based algorithm for discovering
+clusters in large spatial databases with noise. In Kdd, vol-
+ume 96, 226–231.
+[Guo et al. 2014] Guo, D.; Tur, G.; Yih, W.-t.; and Zweig, G.
+2014. Joint semantic utterance classiﬁcation and slot ﬁlling
+with recursive neural networks. In Spoken Language Tech-
+nology Workshop (SLT), 2014 IEEE, 554–559. IEEE.
+[Klopfenstein et al. 2017] Klopfenstein, L. C.; Delpriori, S.;
+Malatini, S.; and Bogliolo, A. 2017. The rise of bots: A
+survey of conversational interfaces, patterns, and paradigms.
+In Proceedings of the 2017 Conference on Designing Inter-
+active Systems, DIS ’17, 555–565. New York, NY, USA:
+ACM.
+[Li et al. 2015] Li, J.; Galley, M.; Brockett, C.; Gao, J.;
+and Dolan, B.
+2015.
+A diversity-promoting objective
+function for neural conversation models.
+arXiv preprint
+arXiv:1510.03055.
+[Li et al. 2016] Li, J.; Galley, M.; Brockett, C.; Gao, J.; and
+Dolan, B.
+2016.
+A persona-based neural conversation
+model. CoRR abs/1603.06155.
+[Li et al. 2017] Li, X.; Chen, Y.-N.; Li, L.; Gao, J.; and Ce-
+likyilmaz, A. 2017. End-to-end task-completion neural dia-
+logue systems. arXiv preprint arXiv:1703.01008.
+[Shen et al. 2014] Shen, Y.; He, X.; Gao, J.; Deng, L.;
+and Mesnil, G.
+2014.
+A latent semantic model with
+convolutional-pooling structure for information retrieval. In
+Proceedings of the 2014 Conference on Information and
+Knowledge Management.
+[Sordoni et al. 2015] Sordoni, A.; Galley, M.; Auli, M.;
+Brockett, C.; Ji, Y.; Mitchell, M.; Nie, J.-Y.; Gao, J.; and
+Dolan, B. 2015. A neural network approach to context-
+sensitive generation of conversational responses.
+arXiv
+preprint arXiv:1506.06714.
+[Sutskever, Vinyals, and Le 2014] Sutskever, I.; Vinyals, O.;
+and Le, Q. V. 2014. Sequence to sequence learning with neu-
+ral networks. In Advances in neural information processing
+systems, 3104–3112.
+
+================================================================================
+PAGE 7
+================================================================================
+
+[Tablan, Damljanovic, and Bontcheva 2008] Tablan,
+V.;
+Damljanovic, D.; and Bontcheva, K.
+2008.
+A natural
+language query interface to structured information.
+In
+European Semantic Web Conference, 361–375. Springer.
+[Tang et al. 2014] Tang, D.; Wei, F.; Yang, N.; Zhou, M.; Liu,
+T.; and Qin, B.
+2014.
+Learning sentiment-speciﬁc word
+embedding for twitter sentiment classiﬁcation. In Proceed-
+ings of the 52nd Annual Meeting of the Association for Com-
+putational Linguistics (Volume 1: Long Papers), volume 1,
+1555–1565.
+[Vinyals and Le 2015] Vinyals, O., and Le, Q. 2015. A neu-
+ral conversational model. arXiv preprint arXiv:1506.05869.
+[Willemsen 2017] Willemsen, B. 2017. I Am A Sequence-
+to-Sequence Model trained on Reddit Data, Ask Me Any-
+thing! Generating Replies to Reddit Comments with Atten-
+tive Encoder-Decoder Networks. Ph.D. Dissertation, Tilburg
+University.
+[Yan et al. 2016] Yan, Z.; Duan, N.; Bao, J.; Chen, P.; Zhou,
+M.; Li, Z.; and Zhou, J. 2016. Docchat: An information re-
+trieval approach for chatbot engines using unstructured doc-
+uments. In Proceedings of the 54th Annual Meeting of the
+Association for Computational Linguistics (Volume 1: Long
+Papers), volume 1, 516–525.
+[Yenala et al. 2017] Yenala, H.; Jhanwar, A.; Chinnakotla,
+M. K.; and Goyal, J. 2017.
+Deep learning for detecting
+inappropriate content in text. International Journal of Data
+Science and Analytics 1–14.
+[Zhang and Wang 2016] Zhang, X., and Wang, H. 2016. A
+joint model of intent determination and slot ﬁlling for spo-
+ken language understanding. In IJCAI, 2993–2999.

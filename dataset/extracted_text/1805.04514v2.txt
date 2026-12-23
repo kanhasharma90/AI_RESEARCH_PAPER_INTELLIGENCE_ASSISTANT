@@ -1,0 +1,1799 @@
+PAPER ID: 1805.04514v2
+NUMBER OF PAGES: 27
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Metatrace Actor-Critic: Online Step-size Tuning
+by Meta-gradient Descent
+for Reinforcement Learning Control
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+Borealis AI, Edmonton, Alberta, Canada
+{kenny.young, brandon.wang, matthew.taylor}@BorealisAI.com
+Abstract. Reinforcement learning (RL) has had many successes in both
+“deep” and “shallow” settings. In both cases, signiﬁcant hyperparameter
+tuning is often required to achieve good performance. Furthermore, when
+nonlinear function approximation is used, non-stationarity in the state
+representation can lead to learning instability. A variety of techniques
+exist to combat this — most notably large experience replay buﬀers or
+the use of multiple parallel actors. These techniques come at the cost
+of moving away from the online RL problem as it is traditionally for-
+mulated (i.e., a single agent learning online without maintaining a large
+database of training examples). Meta-learning can potentially help with
+both these issues by tuning hyperparameters online and allowing the al-
+gorithm to more robustly adjust to non-stationarity in a problem. This
+paper applies meta-gradient descent to derive a set of step-size tuning
+algorithms speciﬁcally for online RL control with eligibility traces. Our
+novel technique, Metatrace, makes use of an eligibility trace analogous to
+methods like TD(λ). We explore tuning both a single scalar step-size and
+a separate step-size for each learned parameter. We evaluate Metatrace
+ﬁrst for control with linear function approximation in the classic moun-
+tain car problem and then in a noisy, non-stationary version. Finally,
+we apply Metatrace for control with nonlinear function approximation
+in 5 games in the Arcade Learning Environment where we explore how
+it impacts learning speed and robustness to initial step-size choice. Re-
+sults show that the meta-step-size parameter of Metatrace is easy to set,
+Metatrace can speed learning, and Metatrace can allow an RL algorithm
+to deal with non-stationarity in the learning task.
+Keywords: Reinforcement learning· Meta-learning· Adaptive step-size
+1
+Introduction
+In the supervised learning (SL) setting, there are a variety of optimization meth-
+ods that build on stochastic gradient descent (SGD) for tuning neural network
+(NN) parameters (e.g., RMSProp [17] and ADAM [7]). These methods generally
+aim to accelerate learning by monitoring gradients and modifying updates such
+that the eﬀective loss surface has more favorable properties.
+arXiv:1805.04514v2  [cs.LG]  24 May 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+2
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+Most such methods are derived for SGD on a ﬁxed objective (i.e., average loss
+over a training set). This does not translate directly to the online reinforcement
+learning (RL) problem, where targets incorporate future estimates, and subse-
+quent observations are correlated. Eligibility traces complicated this further, as
+individual updates no longer correspond to a gradient descent step toward any
+target on their own. Eligibility traces break up the target into a series of updates
+such that only the sum of updates over time moves toward it.
+To apply standard SGD techniques in the RL setting, a common strategy
+is to make the RL problem as close to the SL problem as possible. Techniques
+that help achieve this include: multiple actors [10], large experience replay buﬀers
+[11], and separate online and target networks [18]. These all help smooth gradient
+noise and mitigate non-stationarity such that SL techniques work well. They are
+not, however, applicable to the more standard RL setting where a single agent
+learns online without maintaining a large database of training examples.
+This paper applies meta-gradient descent, propagating gradients through the
+optimization algorithm itself, to derive step-size tuning algorithms speciﬁcally
+for the RL control problem. We derive algorithms for this purpose based on the
+IDBD approach [15]. We refer to the resulting methods as Metatrace algorithms.
+Using this novel approach to meta-gradient descent for RL control we deﬁne
+algorithms for tuning a scalar step-size, as well as a vector of step-sizes (one
+element for each parameter), and ﬁnally a mixed version which aims to leverage
+the beneﬁts of both. Aside from these algorithms, our main contributions include
+applying meta-gradient descent to actor-critic with eligibility traces (AC(λ)),
+and exploring the performance of meta-gradient descent for RL with a non-
+stationary state representation, including with nonlinear function approximation
+(NLFA). In particular, we evaluate Metatrace with linear function approximation
+(LFA) for control in the classic mountain car problem and a noisy, non-stationary
+variant. We also evaluate Metatrace for training a deep NN online in the 5
+original training set games in the Arcade Learning Environment (ALE) [9], with
+eligibility traces and without using either multiple actors or experience replay.
+2
+Related Work
+Our work is closely related to IDBD [15] and its extension autostep [8], meta-
+gradient decent procedures for step-size tuning in the supervised learning case.
+Even more closely related, are SID and NOSID [2], analogous meta-gradient
+descent procedures for SARSA(λ). Our approach diﬀers primarily by explicitly
+accounting for time-varying weights in the optimization objective for the step-
+size. In addition, we extend the approach to AC(λ) and to vector-valued step-
+sizes as well as a “mixed” version which utilizes a combination of scalar and
+vector step-sizes. Also related are TIDBD and it’s extension AutoTIDBD [5,6],
+to our knowledge the only prior work to investigate learning of vector step-sizes
+for RL. The authors focuses on TD(λ) for prediction, and explore both vector and
+scalar step-sizes. They demonstrate that for a broad range of parameter settings,
+both scalar and vector AutoTIDBD outperform ordinary TD(λ), while vector
+
+================================================================================
+PAGE 3
+================================================================================
+
+Metatrace
+3
+AutoTIDBD outperforms a variety of scalar step-size adaptation methods and
+TD(λ) with an optimal ﬁxed step-size. Aside from focusing on control rather
+than prediction, our methods diﬀers from TIDBD primarily in the objective
+optimized by the step-size tuning. They use one step TD error; we use a multistep
+objective closer to that used in SID. Another notable algorithm, crossprop [19],
+applies meta-gradient descent for directly learning good features from input1, as
+opposed to associated step-sizes. The authors demonstrate that using crossprop
+in place of backprop can result in feature representations which are more robust
+to non-stationarity in the task. Our NN experiments draw inspiration from [4],
+to our knowledge the only prior work to apply online RL with eligibility traces2
+to train a modern deep NN.
+3
+Background
+We consider the RL problem where a learning agent interacts with an envi-
+ronment while striving to maximize a reward signal. The problem is generally
+formalized as a Markov Decision Process described by a 5-tuple: ⟨S, A, p, r, γ⟩. At
+each time-step the agent observes the state St ∈S and selects an action At ∈A.
+Based on St and At, the next state St+1 is generated, according to a proba-
+bility p(St+1|St, At). The agent additionally observes a reward Rt+1, generated
+by r : S × A →R. Algorithms for reinforcement learning broadly fall into two
+categories, prediction and control. In prediction the agent follows a ﬁxed policy
+π : S × A →[0, 1] and seeks to estimate from experience the expectation value
+of the return Gt =
+∞
+P
+k=t
+γk−tRk+1, with discount factor γ ∈[0, 1]. In control, the
+goal is to learn, through interaction with the initially unknown environment, a
+policy π that maximizes the expected return Gt, with discount factor γ ∈[0, 1].
+In this work we will derive step-size tuning algorithms for the control case.
+Action-value methods like Q-learning are often used for RL control. However,
+for a variety of reasons, actor-critic (AC) methods are becoming increasingly
+more popular in Deep RL — we will focus on AC. AC methods separately
+learn a state value function for the current policy and a policy which attempts
+to maximize that value function. In particular, we will derive Metatrace for
+actor critic with eligibility traces, AC(λ) [3,13]. While eligibility traces are often
+associated with prediction methods like TD(λ) they are also applicable to AC.
+To specify the objective of TD(λ), and by extension AC(λ), we must ﬁrst de-
+ﬁne the lambda return Gλ
+w,t. Here we will deﬁne Gλ
+w,t associated with a particular
+set of weights w recursively:
+Gλ
+w,t = Rt+1 + γ
+ (1 −λ)Vw(St+1) + λGλ
+w,t+1
+
+Gλ
+w,t bootstraps future evaluations to a degree controlled by λ. If λ < 1, then
+Gλ
+w,t is a biased estimate of the return, Gt. If λ = 1, then Gλ
+w,t reduces to Gt.
+1 Crossprop is used in place of backprop to train a single hidden layer.
+2 In their case, they use SARSA(λ).
+
+================================================================================
+PAGE 4
+================================================================================
+
+4
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+Here we deﬁne Gλ
+w,t for a ﬁxed weight w; in Section 4 we will extend this to a time
+varying wt. Deﬁning TD-error, δt = Rt + γVw(St+1) −Vw(St), we can expand
+Gλ
+w,t as the current state value estimate plus the sum of future discounted δt
+values:
+Gλ
+w,t = Vw(St) +
+∞
+X
+k=t
+(γλ)k−tδk
+This form is useful in the derivation of TD(λ) as well as AC(λ). TD(λ) can be
+understood as minimizing the mean squared error
+ Gλ
+w,t −Vw(St)
+2 between the
+value function Vw (a function of the current state St parameterized by weights
+w) and the lambda return Gλ
+w,t. In deriving TD(λ), the target Gλ
+w,t is taken
+as constant despite its dependence on w. For this reason, TD(λ) is often called
+a “semi-gradient” method. Intuitively, we want to modify our current estimate
+to match our future estimates and not the other way around. For AC(λ), we
+will combine this mean squared error objective with a policy improvement term,
+such that the combined objective represents a trade-oﬀbetween the quality of
+our value estimates and the performance of our policy:
+Jλ(w) = 1
+2
+ ∞
+X
+t=0
+ Gλ
+w,t −Vw(St)
+2 −
+∞
+X
+t=0
+log(πw (At|St))
+ Gλ
+w,t −Vw(St)
+
+!
+(1)
+As in TD(λ), we apply the notion of a semi-gradient to optimizing equation 1.
+In this case along with Gλ
+w,t, the appearance of Vw(St) in the right sum is taken
+to be constant. Intuitively, we wish to improve our actor under the evaluation
+of our critic, not modify our critic to make our actor’s performance look better.
+With this caveat in mind, by the policy gradient theorem [16], the expectation
+of the gradient of the right term in equation 1 is approximately equal to the
+(negated) gradient of the expected return. This approximation is accurate to
+the extent that our advantage estimate
+ Gλ
+w,t −Vw(St)
+
+is accurate. Descending
+the gradient of the right half of Jλ(w) is then ascending the gradient of an
+estimate of expected return. Taking the semi-gradient of equation 1 yields:
+∂
+∂wJλ(w) = −
+∞
+X
+t=0
+∂Vw(St)
+∂w
++ 1
+2
+∂log(πw (At|St))
+∂w
+  Gλ
+t −Vw(St)
+
+= −
+∞
+X
+t=0
+∂Vw(St)
+∂w
++ 1
+2
+∂log(πw (At|St))
+∂w
+ ∞
+X
+k=t
+(γλ)k−tδk
+= −
+∞
+X
+t=0
+δt
+t
+X
+k=0
+(γλ)t−k
+∂Vw(St)
+∂w
++ 1
+2
+∂log(πw (At|St))
+∂w
+
+Now deﬁne for compactness Uw(St) ˙=Vw(St) + 1
+2 log(πw (At|St)) and deﬁne the
+eligibility trace at time t as zt =
+tP
+k=0
+(γλ)t−k ∂Uw(Sk)
+∂w
+, such that:
+∂
+∂wJλ(w) = −
+∞
+X
+t=0
+δtzt
+(2)
+
+================================================================================
+PAGE 5
+================================================================================
+
+Metatrace
+5
+Oﬄine AC(λ) can be understood as performing a gradient descent step along
+equation 2. Online AC(λ), analogous to online TD(λ) can be seen as an approx-
+imation to this oﬄine version (exact in the limit of quasi-static weights) that
+updates weights after every time-step. Advantages of the online version include
+making immediate use of new information, and being applicable to continual
+learning3. Online AC(λ) is deﬁned by the following set of equations:
+zt = γλzt−1 + ∂Uwt(St)
+∂wt
+wt+1 = wt + αztδt
+4
+Algorithm
+We will present three variations of Metatrace for control using AC(λ), scalar
+(single α for all model weights), vector (one α per model weight), and ﬁnally a
+“mixed” version that attempts to leverage the beneﬁts of both. Additionally, we
+will discuss two practical improvements over the basic algorithm, normalization
+that helps to mitigate parameter sensitivity across problems and avoid diver-
+gence, and entropy regularization which is commonly employed in actor-critic to
+avoid premature convergence [10].
+4.1
+Scalar Metatrace for AC(λ)
+Following [15], we deﬁne our step-size as α = eβ. For tuning α, it no longer
+makes sense to deﬁne our objective with respect to a ﬁxed weight vector w, as in
+equation 1. We want to optimize α to allow our weights to eﬃciently track the
+non-stationary AC(λ) objective. To this end we deﬁne the following objective
+incorporating time-dependent weights:
+J β
+λ (w0..w∞)
+= 1
+2
+ ∞
+X
+t=0
+ Gλ
+t −Vwt(St)
+2 −
+∞
+X
+t=0
+log(πwt (At|St))
+ Gλ
+t −Vwt(St)
+
+!
+(3)
+Here, Gλ
+t with no subscript w is deﬁned as Gλ
+t = Vwt(St) + P∞
+k=t(γλ)k−tδk,
+where δk = Rk + γVwk(Sk+1) −Vwk(Sk). We will follow a derivation similar to
+Section 4.3.1 of [2], but the derivation there does not explicitly account for the
+time dependence of wt. Instead, in equation 4.18 they diﬀerentiate Jλ(wt) with
+respect to α as follows4:
+∂
+∂αJλ(wt) =
+ ∂
+∂wt
+Jλ(wt)
+
+∂wt
+∂α
+
+= −
+∞
+X
+t=0
+
+δt
+
+zt
+
+∂wt
+∂α
+
+3 Where an agent interacts with an environment indeﬁnitely, with no distinct episodes.
+4 Bra-ket notation (⟨·|·⟩) indicates dot product.
+
+================================================================================
+PAGE 6
+================================================================================
+
+6
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+The ﬁrst line applies the chain rule with Jλ(wt) treated as a function of a single
+wt vector. The second line is unclear, in that it takes
+∂wt
+∂α inside the sum in
+equation 2. The time index of the sum is not a priori the same as that of wt. We
+suggest this ambiguity stems from propagating gradients through an objective
+deﬁned by a single wt value, while the signiﬁcance of α is that it varies the
+weights over time. For this reason, we hold that it makes more sense to minimize
+equation 3 to tune α. We will see in what follows that this approach yields an
+algorithm very similar to TD(λ) for tuning the associated step-sizes.
+Consider each wt a function of β, diﬀerentiating equation 3, with the same
+semi-gradient treatment used in AC(λ) yields:
+∂
+∂β Jλ(w0..w∞) = −
+∞
+X
+t=0
+∂Vwt(St)
+∂β
++ 1
+2
+log(πwt (At|St))
+∂β
+  Gλ
+t −Vwt(St)
+
+= −
+∞
+X
+t=0
+∂Uwt(St)
+∂wt
+
+∂wt
+∂β
+ ∞
+X
+k=t
+(γλ)k−tδk
+= −
+∞
+X
+t=0
+δt
+t
+X
+k=0
+(γλ)t−k
+∂Uwt(St)
+∂wt
+
+∂wt
+∂β
+
+Now, deﬁne a new eligibility trace. This time as:
+zβ,t ˙=
+t
+X
+k=0
+(γλ)t−k
+∂Uwk(Sk)
+∂wk
+
+∂wk
+∂β
+
+(4)
+such that:
+∂
+∂β Jλ(w0..w∞) = −
+∞
+X
+t=0
+δtzβ,t
+(5)
+To compute h(t) ˙= ∂wt
+∂β , we use a method analogous to that in [2]. As z itself
+is a sum of ﬁrst order derivatives with respect to w, we will ignore the eﬀects
+of higher order derivatives and approximate
+∂zt
+∂w = 0. Since log(πwt (At|St))
+necessarily involves some non-linearity, this is only a ﬁrst order approximation
+even in the LFA case. Furthermore, in the control case, the weights aﬀect action
+selection. Action selection in turn aﬀects expected weight updates. Hence, there
+are additional higher order eﬀects of modifying β on the expected weight updates,
+and like [2] we do not account for these eﬀects. We leave open the question of
+how to account for this interaction in the online setting, and to what extent it
+would make a diﬀerence. We compute h(t) as follows:
+
+================================================================================
+PAGE 7
+================================================================================
+
+Metatrace
+7
+h(t + 1) = ∂
+∂β [wt + αδtzt]
+≈h(t) + αδtzt + αzt
+∂δt
+∂β
+= h(t) + αzt
+
+δt +
+ ∂δt
+∂wt
+
+∂wt
+∂β
+
+= h(t) + αzt
+
+δt +
+
+γ ∂Vwt(St+1)
+∂wt
+−∂Vwt(St)
+∂wt
+h(t)
+
+(6)
+Note that here we use the full gradient of δt as opposed to the semi-gradient
+used in computing equation 5. This can be understood by noting that in equation
+5 we eﬀectively treat α similarly to an ordinary parameter of AC(λ), following a
+semi-gradient for similar reasons5. h(t) on the other hand is meant to track, as
+closely as possible, the actual impact of modifying α on w, hence we use the full
+gradient and not the semi-gradient. All together, Scalar Metatrace for AC(λ) is
+described by:
+zβ ←γλzβ +
+∂Uwt(St)
+∂wt
+h
+
+β ←β + µzβδt
+h ←h + eβz
+
+δt +
+
+γ ∂Vwt(St+1)
+∂wt
+−∂Vwt(St)
+∂wt
+h
+
+The update to zβ is an online computation of equation 4. The update to β is
+exactly analogous to the AC(λ) weight update but with equation 5 in place of
+equation 2. The update to h computes equation 6 online. We will augment this
+basic algorithm with two practical improvements, entropy regularization and
+normalization, that we will discuss in the following subsections.
+Entropy Regularization In practice it is often helpful to add an entropy
+bonus to the objective function to discourage premature convergence [10]. Here
+we cover how to modify the step-size tuning algorithm to cover this case. We
+observed that accounting for the entropy bonus in the meta-optimization (as
+opposed to only the underlying objective) improved performance in the ALE
+domain. Adding an entropy bonus with weight ψ to the actor critic objective of
+equation 2 gives us:
+Jλ(w) = 1
+2
+ ∞
+X
+t=0
+ Gλ
+t −Vw(st)
+2 −
+∞
+X
+t=0
+log(πw (At|St))
+ Gλ
+t −Vw(St)
+
+!
+−ψ
+∞
+X
+t=0
+Hw(St)
+(7)
+5 As explained in Section 3.
+
+================================================================================
+PAGE 8
+================================================================================
+
+8
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+with Hwt(St) = −P
+a∈A
+πwt (a|St) log(πwt (a|St)). The associated parameter up-
+date algorithm becomes:
+z ←γλz + ∂Uwt(st)
+∂wt
+w ←w + α
+
+zδt + ψ ∂Hwt(st)
+∂wt
+
+To modify the meta update algorithms for this case, modify equation 7 with
+time dependent weights:
+J β
+λ (w0..w∞)
+= 1
+2
+ ∞
+X
+t=0
+ Gλ
+w,t −Vwt(st)
+2 −
+∞
+X
+t=0
+log(πwt (At|St))
+ Gλ
+w,t −Vwt(st)
+
+!
+−ψ
+∞
+X
+t=0
+Hwt(St)
+(8)
+Now taking the derivative of equation 8 with respect to β:
+∂
+∂β Jλ(w0..w∞) =
+∞
+X
+t=0
+  
+∂
+ Gλ
+t −Vwt(st)
+
+∂β
+−∂log(πwt (At|St))
+∂β
+!
+ Gλ
+t −Vwt(St)
+
+−ψ ∂Hwt(St)
+∂β
+!
+= −
+∞
+X
+t=0
+∂Uwt(St)
+∂β
+ Gλ
+t −Vwt(St)
+
++ ψ ∂Hwt(St)
+∂β
+
+= −
+∞
+X
+t=0
+ 
+∂Uwt(St)
+∂β
+∞
+X
+k=t
+(γλ)k−tδk + ψ ∂Hwt(St)
+∂β
+!
+= −
+∞
+X
+t=0
+ ∂Uwt(St)
+∂wt
+
+∂wt
+∂β
+ ∞
+X
+k=t
+(γλ)k−tδk
++ ψ
+∂Hwt(St)
+∂wt
+
+∂wt
+∂β
+!
+= −
+∞
+X
+t=0
+ 
+δt
+t
+X
+k=0
+(γλ)t−k
+∂Uwk(Sk)
+∂wk
+
+∂wk
+∂β
+
++ ψ
+∂Hwt(St)
+∂wt
+
+∂wt
+∂β
+!
+= −
+∞
+X
+t=0
+
+zβ,tδt + ψ
+∂Hwt(St)
+∂wt
+
+∂wt
+∂β
+
+We modify h(t) ˙= ∂wt
+∂β slightly to account for the entropy regularization. Sim-
+ilar to our handling of the eligibility trace in deriving equation 6, we treat all
+
+================================================================================
+PAGE 9
+================================================================================
+
+Metatrace
+9
+second order derivatives of Hwt(St) as zero:
+h(t + 1) = ∂
+∂β
+
+w + α
+
+ztδt + ψ ∂Hwt(st)
+∂wt
+
+≈h(t) + α
+
+ztδt + ψ ∂Hwt(st)
+∂wt
++ zt
+∂δt
+∂β + ψ ∂
+∂β
+∂Hwt(st)
+∂wt
+
+= h(t) + α
+
+ztδt + ψ ∂Hwt(st)
+∂wt
++ zt
+ ∂δt
+∂wt
+
+∂wt
+∂β
+
++ ψ
+ ∂
+∂wt
+∂Hwt(st)
+∂wt
+
+∂wt
+∂β
+
+≈h(t) + α
+
+ztδt + ψ ∂Hwt(st)
+∂wt
++ zt
+ ∂δt
+∂wt
+
+∂wt
+∂β
+
+= h(t) + α
+
+zt
+
+δt +
+ ∂δt
+∂wt
+h(t)
+
++ ψ ∂Hwt(st)
+∂wt
+
+All together, Scalar Metatrace for AC(λ) with entropy regularization is described
+by:
+zβ ←γλzβ +
+∂Uwt(St)
+∂wt
+h
+
+β ←β + µ
+
+zβδt + ψ
+∂Hwt(St)
+∂wt
+
+∂wt
+∂β
+
+h ←h + eβ
+
+z
+
+δt +
+
+γ ∂Vwt(St+1)
+∂wt
+−∂Vwt(St)
+∂wt
+h
+
++ ψ ∂Hwt(st)
+∂wt
+
+This entropy regularized extension to the basic algorithm is used in lines 7, 10,
+and 14 of algorithm 1. Algorithm 1 also incorporates a normalization technique,
+analogous to that used in [8], that we will now discuss.
+Normalization The algorithms discussed so far can be unstable, and sensitive
+to the parameter µ. Reasons for this and recommended improvements are dis-
+cussed in [8]. We will attempt to map these improvements to our case to improve
+the stability of our tuning algorithms.
+The ﬁrst issue is that the quantity µzβδt added to β on each time-step is
+proportional to µ times a product of δ values. Depending on the variance of the
+returns for a particular problem, very diﬀerent values of µ may be required to
+normalize this update. The improvement suggested in [8] is straight-forward to
+map to our case. They divide the β update by a running maximum, and we will
+do the same. This modiﬁcation to the beta update is done using the factor v on
+line 9 of algorithm 1. v computes a running maximum of the value ∆β. ∆β is
+deﬁned as the value multiplied by µ to give the update to β in the unnormalized
+algorithm.
+The second issue is that updating the step-size by naive gradient descent
+can rapidly push it into large unstable values (e.g., α larger than one over the
+
+================================================================================
+PAGE 10
+================================================================================
+
+10
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+squared norm of the feature vector in linear function approximation, which leads
+to updates which over shoot the target). To correct this they deﬁne eﬀective step-
+size as fraction of distance moved toward the target for a particular update. α
+is clipped such that eﬀective step-size is at most one (implying the update will
+not overshoot the target).
+With eligibility traces the notion of eﬀective step-size is more subtle. Consider
+the policy evaluation case and note that our target for a given value function
+is Gλ
+t and our error is then
+ Gλ
+t −Vwt(st)
+
+, the update towards this target is
+broken into a sum of TD-errors. Nonetheless, for a given ﬁxed step-size our
+overall update ∆Vwt(St) in the linear case (or its ﬁrst order approximation in
+the nonlinear case) to a given value is:
+∆Vwt(St) = α
+
+∂Vwt(St)
+∂wt
+
+2  Gλ
+t −Vwt(st)
+
+(9)
+Dividing by the error, our fractional update, or “eﬀective step-size”, is then:
+α
+
+∂Vwt(St)
+∂wt
+
+2
+However, due to our use of eligibility traces, we will not be able to update each
+state’s value function with an independent step-size but must update towards
+the partial target for multiple states at each timestep with a shared step-size. A
+reasonable way to proceed then would be to simply choose our shared (scalar or
+vector) α to ensure that the maximum eﬀective-step size for any state contribut-
+ing to the current trace is still less than one to avoid overshooting. We maintain
+a running maximum of eﬀective step-sizes over states in the trace, similar to the
+running maximum of β updates used in [8], and multiplicatively decaying our
+αs on each time-step by the amount this exceeds one. This procedure is shown
+on lines 11, 12 and 13 of algorithm 1.
+Recall that the eﬀective step-size bounding procedure we just derived was for
+the case of policy evaluation. For the AC(λ), this is less clear as it is not obvious
+what target we should avoid overshooting with the policy parameters. We simply
+replace
+∂Vwt(st)
+∂wt
+with
+
+∂Vwt(st)
+∂wt
++ 1
+2
+∂log(πwt(At|St))
+∂wt
+
+in the computation of u.
+This is a conservative heuristic which normalizes α as if the combined policy
+improvement, policy evaluation objective were a pure policy evaluation objective.
+We consider this reasonable since we know of no straightforward way to place
+an upper bound on the useful step-size for policy improvement but it nonetheless
+makes sense to make sure it does not grow arbitrarily large. The constraint on
+the αs for policy evaluation will always be tighter than constraining based on
+the value derivatives alone. Other options for normalizing the step-size may be
+worth considering as well. We will depart from [8] somewhat by choosing µ
+itself as the tracking parameter for v rather than 1
+τ αi
+∂Vwt(St+1)
+∂wt
+2
+, where τ is a
+hyperparameter. This is because there is no obvious reason to use αi
+∂Vwt(St+1)
+∂wt
+2
+speciﬁcally here, and it is not clear whether the appropriate analogy for the RL
+
+================================================================================
+PAGE 11
+================================================================================
+
+Metatrace
+11
+Algorithm 1 Normalized Scalar Metatrace for Actor-Critic
+1: h ←0, β ←β0, v ←0
+2: for each episode do
+3:
+zβ ←0, u ←0
+4:
+while episode not complete do
+5:
+receive Vwt(St), πwt(St|At), δt, z
+6:
+Uwt ←Vwt + 1
+2 log(πwt (At|St))
+7:
+zβ ←γλzβ +
+D ∂Uwt
+∂wt
+h
+E
+8:
+∆β ←zβδt + ψ
+D ∂Hwt (St)
+∂wt
+h
+E
+9:
+v ←max(|∆β|, v + µ(|∆β| −v)
+10:
+β ←β + µ
+∆β
+(v if v>0 else 1)
+11:
+u ←max(eβ 
+∂Uwt
+∂wt
+
+2
+, u + (1 −γλ)(eβ 
+∂Uwt
+∂wt
+
+2
+−u))
+12:
+M ←max (u, 1)
+13:
+β ←β −log(M)
+14:
+h ←h + eβ(z(δt +
+D
+∂δt
+∂wt
+h
+E
+) + ψ
+∂Hwt (St)
+∂wt
+)
+15:
+output α = eβ
+16:
+end while
+17: end for
+case is to use αi
+∂Vwt(St+1)
+∂wt
+2
+, αiz2
+t , or something else. We use µ for simplicity,
+thus enforcing the tracking rate of the maximum used to normalize the step-
+size updates be proportional to the the magnitude of step-size updates. For the
+tracking parameter of u we choose (1 −γλ), roughly taking the maximum over
+all the states that are currently contributing to the trace, which is exactly what
+we want u to track.
+4.2
+Vector Metatrace for AC(λ)
+Now deﬁne αi = eβi to be the ith element of a vector of step-sizes, one for
+each weight such that the update for each weight element in AC(λ) will use the
+associated αi. Having a separate αi for each weight enables the algorithm to
+individually adjust how quickly it tracks each feature. This becomes particularly
+important when the state representation is non-stationary, as is the case when
+NN based models are used. In this case, features may be changing at diﬀerent
+rates, and some may be much more useful than others, we would like our algo-
+rithm to be able to assign high step-size to fast changing useful features while
+annealing the step-size of features that are either mostly stationary or not useful
+to avoid tracking noise [5,15].
+Take each wt to be a function of βi for all i and following [15] use the
+approximation ∂wi,t
+∂βj
+= 0 for all i̸ = j, diﬀerentiate equation 1, again with the
+same semi-gradient treatment used in AC(λ) to yield:
+
+================================================================================
+PAGE 12
+================================================================================
+
+12
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+∂
+∂βi
+J β
+λ (w0..w∞) = −
+∞
+X
+t=0
+∂Uwt(St)
+∂βi
+ Gλ
+t −Vwt(St)
+
+≈−
+∞
+X
+t=0
+∂Uwt(St)
+∂wi,t
+∂wi,t
+∂βi
+∞
+X
+k=t
+(γλ)k−tδk
+= −
+∞
+X
+t=0
+δt
+t
+X
+k=0
+(γλ)t−k ∂Uwk(Sk)
+∂wi,k
+∂wi,k
+∂βi
+Once again deﬁne an eligibility trace, now a vector, with elements:
+zβ,i,t ˙=
+t
+X
+k=0
+(γλ)t−k ∂Uwk(Sk)
+∂wi,k
+∂wi,k
+∂βi
+such that:
+∂
+∂βi
+Jλ(w0..w∞) ≈−
+∞
+X
+t=0
+δtzβ,i,t
+To compute hi(t) ˙= ∂wi,t
+∂βi
+we use the obvious generalization of the scalar case,
+again we use the approximation ∂wi,t
+∂βj = 0 for all i̸ = j:
+hi(t + 1) ≈hi(t) + αizi,t
+
+δt +
+ ∂δt
+∂wt
+
+∂wt
+∂βi
+
+≈hi(t) + αizi,t
+
+δt + ∂δt
+∂wi,t
+∂wi,t
+∂βi
+
+= hi(t) + αizi,t
+
+δt +
+
+γ ∂Vwt(St+1)
+∂wi,t
+−∂Vwt(St)
+∂wi,t
+
+hi(t)
+
+The ﬁrst line approximates
+∂zi,t
+wt
+= 0 as in the scalar case. The second line
+approximates ∂wi,t
+∂βj
+= 0 as discussed above. All together, Vector Metatrace for
+AC(λ) is described by:
+zβ ←γλzβ + ∂Uwt(St)
+∂wt
+⊙h
+β ←β + µzβδt
+h ←h + eβ ⊙z ⊙
+
+δt +
+
+γ ∂Vwt(St+1)
+∂wt
+−∂Vwt(St)
+∂wt
+
+⊙h
+
+where ⊙denotes element-wise multiplication.
+As in the scalar case we augment this basic algorithm with entropy regular-
+ization and normalization. The extension of entropy regularization to the vector
+case is a straightforward modiﬁcation of the derivation presented in Section 4.1.
+To extend the normalization technique note that v is now replaced by a vector
+denoted −→v on line 9 of algorithm 2. −→v maintains a separate running maximum
+for the updates to each element of −→
+β . To extend the notion of eﬀective step-size
+
+================================================================================
+PAGE 13
+================================================================================
+
+Metatrace
+13
+Algorithm 2 Normalized Vector Metatrace for Actor-Critic
+1: h ←0, −→
+β ←β0, −→v ←0
+2: for each episode do
+3:
+−→
+zβ ←0, u ←0
+4:
+while episode not complete do
+5:
+receive Vwt(St), πwt(At|St), δt, z
+6:
+Uwt ←Vwt + 1
+2 log(πwt (At|St))
+7:
+−→
+zβ ←γλ−→
+zβ +
+∂Uwt
+∂wt ⊙−→
+h
+8:
+∆−
+→
+β ←−→
+zβδt + ψ
+∂Hwt (St)
+∂wt
+⊙−→
+h
+9:
+−→v ←max(|∆−
+→
+β |, −→v + µ(|∆−
+→
+β | −−→v )
+10:
+−→
+β ←−→
+β + µ
+∆−
+→
+β
+(−
+→
+v where −
+→
+v >0 elsewhere 1)
+11:
+u ←max
+D
+e
+−
+→
+β 
+∂Uwt
+∂wt
+2E
+, u + (1 −γλ)
+D
+e
+−
+→
+β 
+∂Uwt
+∂wt
+2E
+−u
+
+12:
+M ←max (u, 1)
+13:
+−→
+β ←−→
+β −log(M)
+14:
+−→
+h ←−→
+h + e
+−
+→
+β ⊙
+−→z ⊙
+
+δt + ∂δt
+∂wt ⊙−→
+h
+
++ ψ
+∂Hwt (St)
+∂wt
+
+15:
+output −→
+α = e
+−
+→
+β
+16:
+end while
+17: end for
+to the vector case, follow the same logic used to derive equation 9 to yield an
+update ∆Vwt(St) of the form:
+∆Vwt(St) =
+*
+α
+
+∂Vwt(St)
+∂wt
+2+
+ Gλ
+t −Vwt(st)
+
+(10)
+where α is now vector valued. Dividing by the error our fractional update, or
+“eﬀective step-size”, is then:
+*
+α
+
+∂Vwt(St)
+∂wt
+2+
+(11)
+As in the scalar case, we maintain a running maximum of eﬀective step-sizes over
+states in the trace and multiplicatively decay α on each time step by the amount
+this exceeds one. This procedure is shown on lines 11, 12 and 13 of algorithm
+2. The full algorithm for the vector case augmented with entropy regularization
+and normalization is presented in algorithm 2.
+4.3
+Mixed Metatrace
+We also explore a mixed algorithm where a vector correction to the step-size −→
+β
+is learned for each weight and added to a global value ˆβ which is learned collec-
+tively for all weights. The derivation of this case is a straightforward extension
+of the scalar and vector cases. The full algorithm, that also includes entropy
+regularization and normalization, is detailed in Algorithm 3.
+
+================================================================================
+PAGE 14
+================================================================================
+
+14
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+Algorithm 3 Normalized Mixed Metatrace for Actor-Critic
+1: −→
+h ←0, ˆh ←0, ˆβ ←β0, −→
+β ←0, ˆv ←0, −→v ←0
+2: for each episode do
+3:
+−→
+zβ ←0, ˆzβ ←0, u ←0
+4:
+while episode not complete do
+5:
+receive Vwt(St), πwt(St|At), δt, z
+6:
+Uwt ←Vwt + 1
+2 log(πwt (At|st))
+7:
+−→
+zβ ←γλ−→
+zβ +
+∂Uwt
+∂wt ⊙−→
+h
+8:
+ˆzβ ←γλ ˆzβ +
+D ∂Uwt
+∂wt
+ˆh
+E
+9:
+∆−
+→
+β ←−→
+zβδt + ψ
+∂Hwt (St)
+∂wt
+⊙−→
+h
+10:
+∆ˆβ ←ˆzβδt + ψ
+D ∂Hwt (St)
+∂wt
+ˆh
+E
+11:
+−→v ←max(|∆−
+→
+β |, −→v + µ(|∆−
+→
+β | −−→v )
+12:
+ˆv ←max(|∆ˆβ|, ˆv + µ(|∆ˆβ| −ˆv)
+13:
+−→
+β ←−→
+β + µ
+∆−
+→
+β
+(−
+→
+v where v>0 elsewhere 1)
+14:
+ˆβ ←ˆβ + µ
+∆ˆ
+β
+(ˆv if ˆv>0 else 1)
+15:
+u ←max
+D
+exp(ˆβ + −→
+β )
+
+∂Uwt
+∂wt
+2E
+, u + (1 −γλ)
+D
+exp(ˆβ + −→
+β )
+
+∂Uwt
+∂wt
+2E
+−u
+
+16:
+M ←max (u, 1)
+17:
+ˆβ ←ˆβ −log(M)
+18:
+−→
+h ←−→
+h + exp(ˆβ + −→
+β ) ⊙
+
+z ⊙
+
+δt + ∂δt
+∂wt ⊙−→
+h
+
++ ψ
+∂Hwt (St)
+∂wt
+
+19:
+ˆh ←ˆh + exp(ˆβ + −→
+β ) ⊙
+
+z
+
+δt +
+D
+∂δt
+∂wt
+ˆh
+E
++ ψ
+∂Hwt (St)
+∂wt
+
+20:
+output −→
+α = exp(ˆβ + −→
+β )
+21:
+end while
+22: end for
+
+================================================================================
+PAGE 15
+================================================================================
+
+Metatrace
+15
+Fig. 1: Return vs. training episodes on mountain car for a variety of α values with
+no step-size tuning. Each curve shows the average of 10 repeats and is smoothed
+by taking the average of the last 20 episodes.
+5
+Experiments and Results
+5.1
+Mountain Car
+We begin by testing Scalar Metatrace on the classic mountain car domain using
+the implementation available in OpenAI gym [1]. A reward of −1 is given for each
+time-step until the goal is reached or a maximum of 200 steps are taken, after
+which the episode terminates. We use tile-coding for state representation: tile-
+coding with 16 10x10 tilings creates a feature vector of size 1600. The learning
+algorithm is AC(λ) with γ ﬁxed to 0.99 and λ ﬁxed to 0.8 in all experiments.
+For mountain car we do not use any entropy regularization, and all weights were
+initialized to 0.
+Figure 1 shows the results on this problem for a range of α values without
+step-size tuning. α values were chosen as powers of 2 which range from excessively
+low to too high to allow learning. Figure 2 shows the results of Normalized Scalar
+Metatrace for a range of µ values. For a fairly broad range of µ values, learning
+curves of diﬀerent α values are much more similar compared to without tuning.
+Figure 3 shows the performance of Unnormalized Scalar Metatrace over a
+range of µ and initial α values. As in Figure 2 for Normalized Scalar Metatrace,
+for a fairly broad range of µ values, learning curves over diﬀerent initial α values
+are much more similar compared to without tuning. Two qualitative diﬀerences
+of the normalized algorithm over the unnormalized version are: (1) the useful
+µ values are much larger, which for reasons outlined in [15] likely reﬂects less
+problem dependence, and (2) the highest initial alpha value tested, 2−5, which
+does not improve at all without tuning, becomes generally more stable. In both
+the normalized and unnormalized case, higher µ values than those shown cause
+increasing instability.
+We performed this same experiment for SID and NOSID [2], modiﬁed for
+AC(λ) rather than SARSA(λ). These results are presented in Figures 4 and 5.
+We found that the unnormalized variants of the two algorithms behaved very
+similarly on this problem, while the normalized variants showed diﬀerences. This
+is likely due to diﬀerences in the normalization procedures. Our normalization
+
+================================================================================
+PAGE 16
+================================================================================
+
+16
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+(a) µ = 2−6
+(b) µ = 2−7
+(c) µ = 2−8
+(d) µ = 2−9
+(e) µ = 2−10
+(f) µ = 2−11
+Fig. 2: Return vs. training episodes on mountain car for a variety of initial α
+values with Normalized Scalar Metatrace tuning with a variety of µ values. Each
+curve shows the average of 10 repeats and is smoothed by taking the average of
+the last 20 episodes. For a broad range of µ values, scalar Metatrace is able to
+accelerate learning, particularly for suboptimal values of the initial α.
+procedure is based on that found in [8]. The one used by NOSID is based on
+that found in [14]. The normalization of NOSID seems to make the method more
+robust to initial α values that are too high, as well as maintaining performance
+across a wider range of µ values. On the other hand, it does not shift the use-
+
+================================================================================
+PAGE 17
+================================================================================
+
+Metatrace
+17
+(a) µ = 2−14
+(b) µ = 2−15
+(c) µ = 2−16
+(d) µ = 2−17
+(e) µ = 2−18
+(f) µ = 2−19
+Fig. 3: Return on mountain-car for a variety of initial α values with unnormalized
+scalar Metatrace with a variety of µ values. Each curve shows the average of 10
+repeats and is smoothed by taking the average of the last 20 episodes.
+ful range of µ values up as much6, again potentially indicating more variation
+in optimal µ value across problems. Additionally, the normalization procedure
+of NOSID makes use of a hard maximum rather than a running maximum in
+normalizing the β update, which is not well suited for non-stationary state rep-
+resentations where the appropriate normalization may signiﬁcantly change over
+time. While this problem was insuﬃcient to demonstrate a diﬀerence between
+6 NOSID becomes unstable around 2−8
+
+================================================================================
+PAGE 18
+================================================================================
+
+18
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+(a) µ = 2−14
+(b) µ = 2−15
+(c) µ = 2−16
+(d) µ = 2−17
+(e) µ = 2−18
+(f) µ = 2−19
+Fig. 4: Return on mountain-car for a variety of initial α values with SID with a
+variety of µ values. Each curve shows the average of 10 repeats and is smoothed
+by taking the average of the last 20 episodes. On this problem the behavior of
+SID is very similar to that of Scalar Metatrace.
+SID and Metatrace, we conjecture that in less sparse settings where each weight
+is updated more frequently, the importance of incorporating the correct time
+index would be more apparent. Our ALE experiments certainly ﬁt this descrip-
+tion, however we do not directly compare with the update rule of SID in the
+ALE domain. For now, we note that [2] focuses on the scalar α case and does
+not extend to vector valued α. Comparing these approaches more thoroughly,
+both theoretically and empirically, is left for future work.
+
+================================================================================
+PAGE 19
+================================================================================
+
+Metatrace
+19
+(a) µ = 2−10
+(b) µ = 2−11
+(c) µ = 2−12
+(d) µ = 2−13
+(e) µ = 2−14
+(f) µ = 2−15
+Fig. 5: Return on mountain-car for a variety of initial α values with NOSID
+with a variety of µ values. Each curve shows the average of 10 repeats and is
+smoothed by taking the average of the last 20 episodes. NOSID behaves quite
+diﬀerently from Normalized Scalar Metatrace, likely owing to the diﬀerence in
+normalization technique applied.
+Vector Metatrace is much less eﬀective on this problem (results are omitted).
+This can be understood as follows: the tile-coding representation is sparse, thus
+at any given time-step very few features are active. We get very few training
+examples for each αi value when vector step-sizes are used. Using a scalar step-
+size generalizes over all weights to learn the best overall step-size and is far
+more useful. On the other hand, one would expect vector step-size tuning to be
+
+================================================================================
+PAGE 20
+================================================================================
+
+20
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+more useful with dense representations or when there is good reason to believe
+diﬀerent features require diﬀerent learning rates. An example of the later is when
+certain features are non-stationary or very noisy, as we will demonstrate next.
+5.2
+Drifting Mountain Car
+Here we extend the mountain car domain, adding noise and non-stationarity
+to the state representation. This is intended to provide a proxy for the issues
+inherent in representation learning (e.g., using a NN function approximator),
+where the features are constantly changing and some are more useful than others.
+Motivated by the noisy, non-stationary experiment from [15], we create a version
+of mountain car that has similar properties. We use the same 1600 tiling features
+as in the mountain car case but at each time-step, each feature has a chance to
+randomly ﬂip from indicating activation with 1 to −1 and vice-versa. We use
+a uniform ﬂipping probability per time step across all features that we refer to
+as the drift rate. Additionally we add 32 noisy features which are 1 or 0 with
+probability 0.5 for every time-step. In expectation, 16 will be active on a given
+time-step. With 16 tilings, 16 informative features will also be active, thus in
+expectation half of the active features will be informative.
+Due to non-stationarity, an arbitrarily small α is not asymptotically optimal,
+being unable to track the changing features. Due to noise, a scalar α will be
+suboptimal. Nonzero αi values for noisy features lead to weight updates when
+that feature is active in a particular state; this random ﬂuctuation adds noise to
+the learning process. This can be avoided by annealing associated αis to zero.
+Figure 6 shows the best µ value tested for several drift rate values for scalar,
+vector, and mixed Metatrace methods along with a baseline with no tuning.
+All methods learn quickly initially before many features have ﬂipped from their
+initial value. Once many features have ﬂipped we see the impact of the various
+tuning methods. Mixed Metatrace performs the best in the long run so there is
+indeed some beneﬁt to individually tuning αs on this problem. Scalar Metatrace
+is able to accelerate early learning but at the higher drift values eventually drops
+oﬀas it is unable to isolate the informative features from the noise. Vector Meta-
+trace tends to under-perform scalar near the beginning but eventually surpasses
+it as it is eventually able to isolate the informative features from the noise.
+Figure 7 a, c and e show all µ values tested for each method for one drift
+rate value to indicate the sensitivity of each method to µ. The general pattern is
+similar for a broad range of µ values. Figure 7 b, d and f show how the average
+β values for diﬀerent weights evolve over time for the various methods. Both
+vector and mixed metatrace show much stronger separation between the noisy
+and informative features for the value function than for the policy. One possible
+explanation for this is that small errors in the value function have far more
+impact on optimizing the objective Jβ
+λ in mountain car than small imperfections
+in the policy. Learning a good policy requires a ﬁne-grain ability to distinguish
+the value of similar states, as individual actions will have a relatively minor
+impact on the car. On the other hand, errors in the value function in one state
+have a large negative impact on both the value learning of other states and
+
+================================================================================
+PAGE 21
+================================================================================
+
+Metatrace
+21
+(a) drift rate= 4 × 10−6
+(b) drift rate= 6 × 10−6
+(c) drift rate= 8 × 10−6
+(d) drift rate= 1 × 10−5
+Fig. 6: Return vs. training episodes on drifting mountain car for a ﬁxed initial
+alpha value of 2−10 with best µ value for each tuning method based on average
+return over the ﬁnal 100 episodes. Each curve shows the average of 20 repeats,
+smoothed over 40 episodes. While all tuning methods improve on the baseline
+to some degree, mixed Metatrace is generally best.
+the ability to learn a good policy. We expect this outcome would vary across
+problems.
+5.3
+Arcade Learning Environment
+Here we describe our experiments with the 5 original training set games of the
+ALE (asterix, beam rider, freeway, seaquest, space invaders). We use the non-
+deterministic ALE version with repeat action probability = 0.25, as endorsed
+by [9]. We use a convolutional architecture similar to that used in the original
+DQN paper [12]. Input was 84x84x4, downsampled, gray-scale versions of the
+last 4 observed frames, normalized such that each input value is between 0 and
+1. We use frameskipping such that only every 4th frame is observed. We use 2
+convolutional layers with 16 8x8 stride 4, and 32 4x4 stride 2 ﬁlters, followed
+by a dense layer of 256 units. Following [4], activations were dSiLU in the fully
+connected layer and SiLU in the convolutional layers. Output consists of a linear
+
+================================================================================
+PAGE 22
+================================================================================
+
+22
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+(a) Scalar Metatrace µ sweep.
+(b) Scalar Metatrace β evolution.
+(c) Vector Metatrace µ sweep.
+(d) Vector Metatrace β evolution.
+(e) Mixed Metatrace µ sweep.
+(f) Mixed Metatrace β evolution.
+Fig. 7: (a, c, e) Return vs. training episodes on drifting mountain car for a ﬁxed
+initial alpha value of 2−10 with various µ value and drift ﬁxed to 6×10−6. (b, d,
+f) Evolution of average β values for various weights on drifting mountain car for
+diﬀerent tuning methods for initial α = 2−10, µ = 2−10, drift= 6 × 10−6. Each
+curve shows the average of 20 repeats, smoothed over 40 episodes.
+state value function and softmax policy. We ﬁx γ = 0.99 and λ = 0.8 and use
+entropy regularization with ψ = 0.01. For Metatrace we also ﬁx µ = 0.001, a
+value that (based on our mountain car experiments) seems to be reasonable. We
+run all experiments up to 12.5 million observed frames7.
+7 Equivalent to 50 million emulator frames when frame skipping is accounted for.
+
+================================================================================
+PAGE 23
+================================================================================
+
+Metatrace
+23
+(a) No tuning.
+(b) Scalar Metatrace.
+(c) Mixed Metatrace.
+(d) Vector Metatrace.
+Fig. 8: Return vs. learning steps for diﬀerent step-size tuning methods across
+initial α values for seaquest. In all cases normalization was enabled and µ ﬁxed
+to 0.001.
+We ﬁrst performed a broad sweep of α values with only one repeat each for
+each of the 3 tuning methods, and an untuned baseline on seaquest to get a
+sense of how the diﬀerent methods perform in this domain. While it is diﬃcult
+to draw conclusions from single runs, the general trend we observed is that
+the scalar tuning method helped more initial α values break out of the ﬁrst
+performance plateau and made performance of diﬀerent initial α values closer
+across the board. Scalar tuning however did not seem to improving learning of
+the strongest initial αs. Vector and mixed tuning, on the other hand, seemed
+to improve performance of near optimal αs as well as reducing the discrepancy
+between them, but did not seem to help with enabling weaker initial α values to
+break out of the ﬁrst performance plateau. Note also, likely owing in part to the
+normalization, with each tuning method the highest α tested is able to improve
+to some degree, while it essentially does not improve at all without tuning.
+After this initial sweep we performed more thorough experiments on the 5
+original training set games using mixed Metatrace with the 3 best α values found
+in our initial sweep. Additionally, we test a baseline with no tuning with the same
+α values. We ran 5 random seeds with each setting. Figure 9 shows the results
+of these experiments.
+
+================================================================================
+PAGE 24
+================================================================================
+
+24
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+Metatrace signiﬁcantly decreases the sensitivity to the initial choice of α.
+In many cases, metatrace also improved ﬁnal performance while accelerating
+learning. In space invaders, all 3 α values tested outperformed the best α with
+no tuning, and in seaquest 2 of the 3 did. In asterix, the ﬁnal performance of all
+initial αs with Metatrace was similar to the best untuned alpha value but with
+faster initial learning. In beam rider, however, we see that using no tuning results
+in faster learning, especially for a well tuned initial α. We hypothesize that this
+result can be explained by the high α sensitivity and slow initial learning speed
+in beam rider. There is little signal for the α tuning to learn from early on,
+so the α values just drift due to noise and the long-term impact is never seen.
+In future work it would be interesting to look at what can be done to make
+Metatrace robust to this issue. In freeway, no progress occurred either with or
+without tuning.
+6
+Conclusion
+We introduce Metatrace, a novel set of algorithms based on meta-gradient de-
+scent, which performs step-size tuning for AC(λ). We demonstrate that Scalar
+Metatrace improves robustness to initial step-size choice in a standard RL do-
+main, while Mixed Metatrace facilitates learning in an RL problem with non-
+stationary state representation. The latter result extends results of [15] and [8]
+from the SL case. Reasoning that such non-stationarity in the state represen-
+tation is an inherent feature of NN function approximation, we also test the
+method for training a neural network online for several games in the ALE. Here
+we ﬁnd that in three of the four games where the baseline was able to learn,
+Metatrace allows a range of initial step-sizes to learn faster and achieve similar
+or better performance compared to the best ﬁxed choice of α.
+In future work we would like to investigate what can be done to make Meta-
+trace robust to the negative example we observed in the ALE. One thing that
+may help here is a more thorough analysis of the nonlinear case to see what can
+be done to better account for the higher order eﬀects of the step-size updates on
+the weights and eligibility traces, without compromising the computational eﬃ-
+ciency necessary to run the algorithm on-line. We are also interested in applying
+a similar meta-gradient descent procedure to other RL hyperparameters, for ex-
+ample the bootstrapping parameter λ, or the entropy regularization parameter
+ψ. More broadly we would like to be able to abstract the ideas behind online
+meta-gradient descent to the point where one could apply it automatically to
+the hyperparameters of an arbitrary online RL algorithm.
+Acknowledgements
+The authors would like to acknowledge Pablo Hernandez-Leal, Alex Kearney
+and Tian Tian for useful conversation and feedback.
+
+================================================================================
+PAGE 25
+================================================================================
+
+Metatrace
+25
+(a) No tuning on space invaders.
+(b) Metatrace on space invaders.
+(c) No tuning on seaquest.
+(d) Metatrace with on seaquest.
+(e) No tuning on asterix.
+(f) Metatrace on asterix.
+
+================================================================================
+PAGE 26
+================================================================================
+
+26
+Kenny Young, Baoxiang Wang, and Matthew E. Taylor
+(g) No tuning on beam rider.
+(h) Metatrace on beam rider.
+(i) No tuning on freeway.
+(j) Metatrace on freeway.
+Fig. 9: Return vs. learning steps for ALE games. Each curve is the average of 5
+repeats and is smoothed by taking a running average over the most recent 40
+episodes. The meta-step-size parameter µ was ﬁxed to 0.001 for each run. For
+ease of comparison, the plots for Metatrace also include the best tested constant
+α value in terms of average return over the last 100 training episodes.
+
+================================================================================
+PAGE 27
+================================================================================
+
+Metatrace
+27
+References
+1. Brockman, G., et al.: Open AI Gym. arXiv preprint arXiv:1606.01540 (2016).
+2. Dabney, W.C.: Adaptive step-sizes for reinforcement learning. Doctoral Disserta-
+tions. 173. https://scholarworks.umass.edu/dissertations 2/173 (2014).
+3. Degris, T., Pilarski, M.P., and Sutton, R.S.: Model-free reinforcement learning with
+continuous action in practice. American Control Conference (ACC), IEEE, 2012.
+4. Elfwing, S., Uchibe, E., and Doya, K.: Sigmoid-weighted linear units for neural
+network function approximation in reinforcement learning. Neural Networks (2018).
+5. Kearney, A., Veeriah, V., Travnik, J., Sutton, R., Pilarski, P.M.: Every step you
+take: Vectorized Adaptive Step-sizes for Temporal-Diﬀerence Learning. 3rd Mul-
+tidisciplinary Conference on Reinforcement Learning and Decision Making. 2017.
+(Poster and abstract.)
+6. Kearney, A., Veeriah, V., Travnik, J., Sutton, R., Pilarski, P.M.: TIDBD: Adapt-
+ing Temporal-diﬀerence Step-sizes Through Stochastic Meta-descent. arXiv preprint
+arXiv:1804.03334 (2018). (v1 from May 19, 2017).
+7. Kingma, D.P., Ba, J.: Adam: A method for stochastic optimization. arXiv preprint
+arXiv:1412.6980 (2014).
+8. Mahmood, A.R., et al.: Tuning-free step-size adaptation. Acoustics, Speech and
+Signal Processing (ICASSP), IEEE, 2012.
+9. Machado, M.C., et al.: Revisiting the Arcade Learning Environment: Evaluation
+Protocols and Open Problems for General Agents. JAIR 61, 523-562 (2018)
+10. Mnih, V., et al.: Asynchronous methods for deep reinforcement learning. Interna-
+tional Conference on Machine Learning. 2016.
+11. Mnih, V., et al.: Human-level control through deep reinforcement learning. Nature
+518, 529-533. (2015)
+12. Mnih, V., et al.: Playing atari with deep reinforcement learning. arXiv preprint
+arXiv:1312.5602 (2013).
+13. Schulman, J., et al.: High-dimensional continuous control using generalized advan-
+tage estimation. arXiv preprint arXiv:1506.02438 (2015).
+14. Ross, S., Mineiro, P. and Langford, J.: Normalized online learning. arXiv preprint
+arXiv:1305.6646 (2013).
+15. Sutton, R.S.: Adapting bias by gradient descent: An incremental version of delta-
+bar-delta. AAAI. 1992.
+16. Sutton, R.S., et al.: Policy gradient methods for reinforcement learning with func-
+tion approximation. Advances in neural information processing systems. 2000.
+17. Tieleman, T., Hinton, G.: Lecture 6.5-rmsprop: Divide the gradient by a running
+average of its recent magnitude. COURSERA: Neural networks for machine learning
+4.2 (2012): 26-31.
+18. Van Hasselt, H., Guez, A., and Silver, D.: Deep Reinforcement Learning with
+Double Q-Learning. AAAI. Vol. 16. 2016.
+19. Veeriah, V., Zhang, S., Sutton. R.S.: Crossprop: Learning Representations by
+Stochastic Meta-Gradient Descent in Neural Networks. ECML. 2017

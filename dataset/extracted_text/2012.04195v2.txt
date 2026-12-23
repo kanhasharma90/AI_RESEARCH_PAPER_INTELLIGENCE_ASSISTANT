@@ -1,0 +1,922 @@
+PAPER ID: 2012.04195v2
+NUMBER OF PAGES: 8
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Neural ﬁdelity warping for efﬁcient robot morphology design
+Sha Hu1, Zeshi Yang1, and Greg Mori1
+Abstract— We consider the problem of optimizing a robot
+morphology to achieve the best performance for a target
+task, under computational resource limitations. The evalua-
+tion process for each morphological design involves learning
+a controller for the design, which can consume substantial
+time and computational resources. To address the challenge
+of expensive robot morphology evaluation, we present a con-
+tinuous multi-ﬁdelity Bayesian Optimization framework that
+efﬁciently utilizes computational resources via low-ﬁdelity eval-
+uations. We identify the problem of non-stationarity over ﬁdelity
+space. Our proposed ﬁdelity warping mechanism can learn
+representations of learning epochs and tasks to model non-
+stationary covariances between continuous ﬁdelity evaluations
+which prove challenging for off-the-shelf stationary kernels.
+Various experiments demonstrate that our method can utilize
+the low-ﬁdelity evaluations to efﬁciently search for the optimal
+robot morphology, outperforming state-of-the-art methods.
+I. INTRODUCTION
+A longstanding goal in robotics [1] is the automatic
+construction of robots that are functional in the real world.
+To realize this grand goal, full autonomy should be achieved
+not only at the level of robot control, but also at the level
+of robot design. However, compared with recent successes
+in automatic robot control, the progress towards automatic
+robot design is limited.
+The robot design problem is challenging. It requires
+efﬁcient search over a large robot design space. Furthermore,
+precise robot design evaluation requires obtaining a controller
+and then executing actions to perform a task. Learning a
+deep reinforcement learning based controller is computation-
+intensive and time-consuming; thus it is expensive to conduct
+iterations of precise evaluation to search for an optimal design.
+Designers often use cheap simulators to get a sense of how
+a robot model would perform in the real world. Inspired by
+the fact that cheap yet inaccurate evaluations can unravel
+a "black box" problem, we propose leveraging low ﬁdelity
+levels of evaluation to optimize a robot morphology. Instead of
+evaluating the performance on a difﬁcult task (e.g., long time
+horizon, complex scenarios), we can use easier tasks (shorter
+time horizon, simple scenarios) to test a candidate robot
+design. Similarly, we can reduce the time used to train the
+controller. Performance on easier tasks and performance on
+a target difﬁcult task are related because they share a similar
+reward function and state transition probability. Similarly,
+performance with a policy learned from fewer epochs of
+learning is related to that from many epochs because they
+share a controller of the same architecture. Therefore, the
+knowledge we obtain by evaluating one design on easier tasks
+1School of Computing Science, Simon Fraser University, BC, CA.
+hushah@sfu.ca, zeshiy@sfu.ca, mori@cs.sfu.ca
+Fig. 1: Our goal is to efﬁciently search an optimal robot
+morphology. By utilizing easier tasks and fewer epochs to
+evaluate candidate morphologies, we can efﬁciently explore
+the morphology space. However, the correlations between the
+evaluations by different ﬁdelities cannot be captured by the
+distance measured in the raw ﬁdelity space. We present an
+approach to model the complex relationships across ﬁdelities.
+or with fewer epochs can help identify optimal morphology
+on the target ﬁdelity. These multi-ﬁdelity evaluations enable
+us to explore the robot morphology space efﬁciently.
+We ground this multi-ﬁdelity idea in a Bayesian Optimiza-
+tion (BO) framework. BO is not immediately a practical
+framework for the automatic robot design task due to
+extremely costly evaluation. Multi-ﬁdelity BO (MFBO) has
+emerged as a cost-efﬁcient method for solving expensive
+evaluations and has achieved impressive success in many
+applications such as hyperparameter tuning for machine
+learning algorithms [2]–[6]. A key component that makes
+MFBO effective is to accurately estimate the relations between
+evaluations from different ﬁdelities so that information from
+low-ﬁdelity evaluations can be aggregated to estimate the
+target-ﬁdelity objective. The correlations between evaluations
+at different ﬁdelities are complex. However, existing MFBO
+approaches assume the correlation is invariant to translations
+in ﬁdelity space using a stationary kernel [3] or impose a
+monotonic correlation structure by simple basis function [4].
+Hence, they can be less accurate in estimating the objective
+function, leading to suboptimal return and higher search cost.
+In this work, we propose a simple yet effective method
+to address the non-stationarity across the ﬁdelity space.
+Speciﬁcally, we use a neural network based warping function
+to project the raw representations of the task and number of
+epochs to new representations so that the new representations
+can be modeled with a standard stationary kernel. Our method
+is ﬂexible to capture the complex relationships between
+the ﬁdelities, and all the posterior computation remains
+tractable. Our algorithm efﬁciently achieves better robot
+design optimization results.
+arXiv:2012.04195v2  [cs.RO]  9 Dec 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+II. RELATED WORK
+Automatic Robot Morphology Design. The morphology of
+a robot imposes a prior on the capacity and learning behavior
+of the robot. The pivotal role of morphology has been well
+acknowledged [7], and studied under various methodologies.
+Pioneering works include evolutionary computation [8]–[13].
+[8], [9] use an Evolutionary Strategy (ES) to train a neural
+network based controller, and mutate the robot structure graph
+after each generation. [10] build physical versions of the
+generated robots from ES by Lego blocks, and [11] use rapid
+manufacturing technology to fabricate the evolved robots.
+[14] employ a Covariance Matrix Adaptation Evolution
+Strategy to optimize over both the motion control and muscle
+attachment points. However, evolutionary approaches have
+limited guarantees on optimality. Instead, our approach is
+based on a global optimization algorithm that can efﬁciently
+explore design spaces.
+Several other approaches have been explored in the
+direction of evolutionary robotics. [15] propose using a sparse
+sequential quadratic programming solver to optimize the
+robot’s physical and trajectory parameters jointly. However, it
+requires a robot designer to provide initial guesses over those
+parameters to achieve a feasible solution. [16], [17] apply the
+implicit function theorem to derive the relationships among
+the design and trajectory parameters. [18] integrate motion
+planning into Adaptive Simulated Annealing search over the
+robot design space and provide a theoretical analysis of the
+asymptotic optimality of their method. Different from all the
+above methods that adopt trajectory optimization to control
+the robots, we adopt a parametric control policy, with the
+aim of studying robot morphology design with powerful deep
+learning based robot control.
+Recent learning based approaches of co-optimizing a
+robot’s morphology and its control include [19]–[23]. [19]
+propose using a learned morphology conditioned action
+value function as the surrogate objective to estimate the
+performance of the candidate designs to avoid executing a
+large number of episodes. The estimated performances are
+then used to guide the design optimization by a Particle
+Swarm Optimizer. [20] utilize a graph structured policy to
+enable fast policy learning during morphology search. [21]
+treat the design parameters as a context variable and feed
+it to the policy network together with the robot state. The
+parametric design distribution is then optimized by the policy
+gradient, similar to the policy optimization. [22] introduces
+the population-based policy gradient method to update the
+design distribution and policy distribution simultaneously.
+[23] learn a low-dimensional latent representation for robots’
+states via a variational autoencoder to simultaneously optimize
+the controller and material parameters. However, none of
+these methods addresses the issue of expensive evaluation
+per design.
+There also has been a large body of research on modular
+robots [24]–[36] where a set of predeﬁned reusable modules
+is designed to compose versatile robotic systems to solve a
+wide variety of tasks on the ﬂy. [29], [33] formulate the design
+search as a Markov Decision Process. [29] learn to perform
+composing actions such as "link" and "unlink" through deep
+reinforcement learning. [33] train an action value network
+to predict the expected return of different assemblies to
+plan which module to add next. [35] develop a platform
+that enables a human-in-the-loop iterative design process for
+customized assembly. [31] formulate the design process as a
+path planning problem and propose to use A* with a heuristic
+function to guide design search. However, those approaches
+for modular robot design solve discrete optimizations over
+the combinatorial set of possible arrangements of given ﬁnite
+modules. In contrast, the method we propose searches over
+continuous design space and can produce robots of novel
+components entirely from scratch.
+Multi-ﬁdelity Bayesian Optimization. Bayesian Optimiza-
+tion (BO) [37], [38] is a well-studied global optimization
+method for solving expensive-to-evaluate black-box optimiza-
+tion problems with relatively few function evaluations. BO
+has been used for robot pushing [39], bipedal locomotion [40],
+and robot path planing [41]. [42] is a recent work adopting
+BO to address the robot morphology design problem. It
+employs Batch BO to enable parallel evaluations for a batch
+of morphologies in the application settings where parallel
+manufacture is available. Multi-ﬁdelity BO (MFBO) [2]–[6]
+has been proposed for solving a computationally expensive
+primary problem by actively querying a cheap yet relevant
+task. The desiderata for robot morphology design include
+sufﬁcient explorations over the design space without paying
+huge expense. We adopt the basic multi-ﬁdelity framework
+of [4] as a starting point for our method, and develop it further
+to accommodate the robot morphology design setting, and
+instill ﬁdelity space warping capability to model the complex
+relations between evaluations from different ﬁdelities.
+III. PRELIMINARIES
+A. Problem Formulation
+In this work, we address the robot morphology design
+problem under computational resource limitations, where the
+goal is to search over the robot morphology space X ⊆Rn
+to ﬁnd the optimal morphology x∗∈X with ε epochs to
+learn a policy for performing task τ. The cost to evaluate
+a robot morphology is a function of τ and ε, i.e., c(τ, ε).
+We formally deﬁne the robot morphology evaluation function
+f : X →R as follows:
+f(x; τ, ε) =
+X
+t
+E(st,at)∼ρπτ,ε
+θ
+,x,τ [r(st, at; x)] ,
+(1)
+where πτ,ε
+θ
+is a deep neural network parameterized policy
+and the parameters are denoted as θ. The superscript (τ, ε)
+means πτ,ε
+θ
+is obtained after training epochs of ε under the
+task τ. ρπτ,ε
+θ
+,x,τ is the state-action marginals of the trajectory
+distribution induced by the policy πτ,ε
+θ
+conducted by the
+morphology x under the task τ. The task environment emits
+a reward r(·; x) on each state-action transition pair (st, at),
+and the performance of one morphology x is deﬁned as
+the expected sum of rewards. Therefore, the goal of robot
+
+================================================================================
+PAGE 3
+================================================================================
+
+morphology design is expressed as:
+x∗= argmax
+x∈X
+f(x; τ, ε).
+(2)
+There are two important features of the robot morphology
+evaluation function f. Firstly, f is considered as a "black-
+box" function, we do not have access to its gradients due
+to unknown stochasticity (e.g., unknown state transition
+probability). We can only access f(·) by observing the
+outcome of f(x) by evaluating x. Secondly, the evaluation
+process of x is expensive. The quality of one morphology
+x is measured by how x behaves in the target task, thus to
+compute the expected return a policy that controls the robot
+should be learned, which is a compute-intensive process.
+Therefore we formulate the morphology design problem as
+expensive-to-evaluate black-box optimization.
+B. Bayesian Optimization with Gaussian processes
+Bayesian Optimization (BO) is a popular approach for
+optimizing black-box functions that are expensive to evaluate.
+Among the components of BO, the surrogate model is a
+critical one to ﬁt observed information and predict outcomes
+of unseen data. Guassian Processes (GPs) [43] are typically
+used as the surrogate model because GPs are a powerful and
+tractable prior distribution over the objective function. By uti-
+lizing the posterior predicted distribution over evaluations of
+unseen data, BO is effective at exploiting previous evaluations
+and exploring promising regions to identify optima.
+A GP model deﬁnes a distribution over functions of the
+form f : X →R, and it is characterized by a mean function
+m(x) : X →R and a covariance function k(x, x′) : X 2 →
+R. m(x) speciﬁes the expected function value at a given x,
+and k(x, x′) encodes how the function values of x and x′ are
+correlated. A common choice of the kernel is the anisotropic
+radial basis function (ARBF) kernel:
+k(x, x′) = θ1exp(|x −x′|⊤M|x −x′|),
+(3)
+where θ1 represents the magnitude of variation of function
+values. M is a diagonal matrix of hyperparameters termed
+length scale and captures the sensitivity of the function value
+with respect to changes in x. We denote the parameters of
+the kernel as θk = [θ1, M].
+Given a history of T evaluations, denoted as DT
+=
+{(xt, yt)}T
+t=0 where yt = f(xt) + υt ∈R and υt ∼
+N(0, σ2
+noise), the GP model has an analytical posterior
+prediction for an unseen data point x⋆conditioned on previous
+evaluations and kernel parameters: y⋆|DT , θk ∼N(u⋆, σ2
+⋆),
+and the posterior predictive mean and posterior predictive
+variance are respectively:
+u⋆(x⋆)|DT , θk = k⊤(K + σ2
+noiseI)−1Y ,
+σ2
+⋆(x⋆)|DT , θk = k(x⋆, x⋆) −k⊤(K + σ2
+noiseI)−1k,
+(4)
+where k ∈RT is a vector with kt = k(x⋆, xt), Y ∈RT
+with Y t = yt, and K ∈RT ×T with Ki,j = k(xi, xj).
+An acquisition function built upon the posterior prediction
+is used as the selection criterion to determine the (T + 1)th
+Fig. 2: Approach overview. (a) robot space and ﬁdelity space;
+(b) evaluation on a selected design and a ﬁdelity vector; (c)
+ﬁtting a surrogate model with multi-ﬁdelity evaluations.
+robot morphology to evaluate. We use the information-
+theoretic acquisition function [44]–[46], due to its global
+utility measure and relatively fewer hyper-parameters.
+However, directly applying BO for robot morphology
+design is problematic. BO is sample efﬁcient with respect
+to the number of evaluations needed to achieve an optimal
+design, but BO still suffers from the expensive cost of robot
+morphology evaluations. In the following sections, we will
+present a novel multi-ﬁdelity method which can reduce the
+required cost of each evaluation.
+IV. NEURAL FIDELITY WARPING FOR MULTI-FIDELITY
+BAYESIAN OPTIMIZATION
+The computational cost of evaluating a robot design
+depends on the target task and assigned epochs for learning
+a controller. It takes more trials for a robot to accomplish
+or learn a high difﬁculty task than one of low difﬁculty. For
+example, a robot would spend more iterations of trial and
+error to successfully navigate to a farther destination than a
+near one or to push an object to a more distant goal location
+than a near one.
+This motivates us to design a method that can utilize cheap
+approximate evaluations from easier tasks and fewer epochs
+of policy learning to guide search over the robot morphology
+space. The evaluations on non-target tasks or fewer epochs
+are referred to as low-ﬁdelity evaluations since they are
+approximations to the target evaluations. These low-ﬁdelity
+evaluations are cheap yet relevant to the target evaluations.
+Therefore, low-ﬁdelity evaluations can be leveraged to escape
+non-promising regions in morphology space without paying
+huge expense, and the budget then is reserved for identifying
+smaller promising regions. Our approach towards sample-
+efﬁcient and resource-efﬁcient robot morphology optimization
+is shown in Fig. 2. In the following subsections, we introduce
+a novel surrogate model that can accurately ﬁt a history
+of evaluations from different ﬁdelity levels, and a selection
+criterion for deciding which ﬁdelity evaluations to query.
+
+================================================================================
+PAGE 4
+================================================================================
+
+Algorithm 1 Neural ﬁdelity warping for Multi-ﬁdelity BO
+Input: X, Z, z⋆, c(z) and budget
+Output: x∗
+1: Initialize D0 with initial designs and evaluations
+2: cost = 0
+3: repeat
+4:
+Learn the embedding weights θe and the GP hyperparame-
+ters θk on data Dt−1 by minimize Equation 5
+5:
+Choose (xt, zt) by maximizing the acquisition function in
+Equation 7
+6:
+Evaluate (xt, zt) to obtain yt = g(xt, zt)
+7:
+Dt ←Dt−1
+S {(xt, zt, yt)}
+8:
+cost ←cost + c(zt)
+9: until cost > budget
+10: return best g(x, z = z⋆) recorded and the x∗
+A. Neural Fidelity Warping Multi-ﬁdelity Gaussian Process
+The key challenge of Multi-ﬁdelity Bayesian Optimization
+(MFBO) is to build a surrogate model that can ﬁt data from
+different ﬁdelity evaluations and predict outcomes of unseen
+robot morphologies at an arbitrary ﬁdelity level. The surrogate
+model of standard BO is for a single ﬁdelity (i.e., evaluations
+only by learning the target task with ﬁxed epochs).
+Since our goal is to search a robot morphology by its
+performance only on the target evaluation function, we
+consider the evaluations performed by a [τ, ε] where τ̸ = τ⋆
+and ε̸ = ε⋆as of low ﬁdelity compared to evaluations
+performed by a [τ⋆, ε⋆]. Low-ﬁdelity evaluations are related
+to the target evaluation; hence, exploring the morphology
+space through low-ﬁdelity evaluations can inform the target
+one’s optimal location. Formally, we deﬁne a function g :
+(X ×Z) →R, where Z ⊆R2 represents the two dimensional
+space of task and number of epochs and z = [τ, ε] ∈Z is
+termed as ﬁdelity vector. The space of tasks can be speciﬁed
+as the time horizon for locomotion, the distance to a goal
+position for robot pushing, etc. The target f which we aim
+to maximize is related to g by f(x) = g(x, z⋆), where z⋆=
+[τ⋆, ε⋆]. Instead of maintaining a dataset of past evaluations
+as DT = {(xt, yt)}T
+t=0, here we store past evaluations of
+different ﬁdelity vectors as DT = {(xt, zt, yt)}T
+t=0 where zt
+represents the ﬁdelity vector queried for t-th evaluation.
+Adding the ﬁdelity vector as an additional input to the
+surrogate model for MFBO has been previously studied by [2]–
+[4]. [2] study MFBO in a limited setting where the ﬁdelity
+space is a discrete ﬁnite set. In contrast, we follow the setting
+from [3], [4] that propose to utilize approximate evaluations
+by continuous ﬁdelity space. Restricting access to a ﬁnite set
+of low-ﬁdelity evaluations prevents the beneﬁts of exploring
+a broad range of low-ﬁdelity functions when a continuous
+spectrum of approximations is available.
+Furthermore, it
+is nontrivial to pick a set of discrete low-ﬁdelity functions
+since the ﬁdelity vector is naturally deﬁned in a continuous
+space for many problems. In a robot morphology design
+problem, for example, the target evaluation could be deﬁned
+by a locomotion task of learning to move forward by 1000
+steps with 1000 training epochs, i.e., z⋆= [1000, 1000]. It is
+unclear if exploring g(·, z = [900, 1000]) can help to unravel
+more information about the optima of the target f = g(·, z⋆)
+than exploring g(·, z = [800, 1000]) or g(·, z = [1000, 800]).
+Thus a g over a continuous ﬁdelity space Z = [0, 1000] ×
+[0, 1000] is more reasonable than a ﬁnite discrete set.
+As in standard BO, we assume g is sampled from a GP
+model, i.e., g ∼GP(m, k), where m : X × Z →R and
+k : (X ×Z)2 →R. Since the GP here models a multi-ﬁdelity
+function, it is named Multi-ﬁdelity Gaussian Process (MFGP).
+The kernel function k deﬁnes the covariance between evalua-
+tions of morphology-ﬁdelity pairs. Following [3], [4], we use
+a factorized kernel k([x, z], [x′, z′]) = kx(x, x′)kz(z, z′).
+kx measures the relationships between x and kz measures
+the relationships between z. [3] adopt a ARBF kernel (see
+Equation 3) for both kx and kz, and [4] adopt a Matérn kernel
+for kx and a ﬁnite-rank kernel for kz.
+Previous works [3], [4] fail to consider the complex
+relationships between different ﬁdelity evaluations. This
+results from the limited kernels they adopt. Both ARBF
+kernel and Matérn kernel use an assumption of stationarity,
+which means they only depend on the distance between inputs
+and are invariant to the translations in inputs. However, the
+assumption of stationarity is not true in the robot morphology
+design problem. The distance between ﬁdelity level can
+not well capture the covariance between the corresponding
+evaluations. For example, the covariance between evaluations
+by 1000 training iterations and evaluations by 900 iterations
+should not be treated as equal as the covariance between 200
+training iterations and 100 iterations. The performance gap
+between ﬁnal stages (e.g., 900 iterations and 1000 iterations)
+of learning can be less signiﬁcant than the gap between initial
+stages (e.g., 100 iterations and 200 iterations). Adopting the
+commonly used stationary kernels can mislead the search
+over the ﬁdelity space. Previous works [47]–[50] have tackled
+the non-stationary issue of a single ﬁdelity setting, though
+don’t consider the non-stationarity over the ﬁdelity space.
+Moreover, since the non-stationary properties are not known
+a priori, simple operations such as transforming the ﬁdelity
+using logarithm, which is usually used by searching learning
+rates for machine learning algorithms [51], is not a general
+method.
+We address the non-stationarity by a neural network
+parameterized embedding function φe(·; θe) to embed the
+ﬁdelity vector z into a representation r. The goal of the
+embedding function is to embed the original ﬁdelity to a
+space where the distance can well represent the covariance
+between evaluations. The embedding weights θe are jointly
+learned with the kernel parameters θk. Now we describe the
+learning and inference for the neural ﬁdelity warping MFGP.
+Hyperparameters Learning θ = [θk, θe]. θ are learnt by
+minimizing the Negative Log Marginal Likelihood:
+−log p(Y |X, θ) = 1
+2Y ⊤(K + σ2
+noiseI)−1Y +
+1
+2log|K + σ2
+noiseI|
+(5)
+where Y ∈RT is a T dimensional vector with Y [t] = yt,
+X ∈RT ×n is a matrix of dimension T × n whose t-th row
+
+================================================================================
+PAGE 5
+================================================================================
+
+element equals xt, and K ∈RT ×T is a matrix of dimension
+T × T with K[i, j] = k([xi, φe(zi)], [xj, φe(zj)])
+Inference over unseen morphology-ﬁdelity pair. Denote
+y as the predicted outcome of evaluating (x, z), then
+the posterior probability density of y is also a Gaussian
+distribution: y|DT , θ ∼N(u, σ2):
+u(x, z) = k⊤(K + σ2
+noiseI)−1Y ,
+σ2(x, z) = k([x, φe(z)], [x, φe(z)]) −k⊤(K + σ2
+noiseI)−1k,
+(6)
+where k ∈RT with kt = k([x, φe(z)], [xt, φe(zt])).
+B. Maximum Entropy reduction per cost for morphology and
+ﬁdelity selection
+In the multi-ﬁdelity setting, each evaluation’s observation
+is determined by a triplet of the task, the number of learning
+epochs, and a candidate robot morphology. As in standard
+BO, selection criteria should be set to compute the next
+robot morphology and next task and number of epochs.
+We follow [4] which adopt a Multi-ﬁdelity entropy search
+acquisition function. The next-to-evaluate (x, z) is aimed to
+acquire more information about the location of x(z⋆)
+∗
+, the
+global optima of f. Given DT , the information about x(z⋆)
+∗
+can be measured in terms of the negative differential entropy
+of x(z⋆)
+∗
+. Therefore, the selection strategy is to determine
+next (x, z) which can maximize the expected reduction in
+this conditional differential entropy per cost.
+a(x, z) = 1
+c(z){H(x(z⋆)
+∗
+|DT )−
+EP (y(z)
+x
+|DT ,(x,z)) H(x(z⋆)
+∗
+|DT ∪{(x, z, y(z)
+x )})},
+(7)
+where x(z⋆)
+∗
+:= argmaxx∈X g(x, z⋆) := argmaxx∈X f(x),
+and y(z)
+x
+is the observation obtained by evaluating x at
+ﬁdelity z. H(x(z⋆)
+∗
+|DT ) is the differential entropy of x(z⋆)
+∗
+conditioned on DT , and the expectation is taken over the
+posterior predictive distribution of y(z)
+x .
+The full algorithm is summarised in Algorithm 1. In each
+iteration, the hyperparameters are ﬁrst learned with past
+evaluation data, then the next robot morphology and ﬁdelity
+vector are computed by maximizing the acquisition function.
+The algorithm terminates when the cost budget is exhausted.
+V. EXPERIMENTAL RESULTS
+We perform experiments on two robot morphology design
+tasks to verify the efﬁcacy of our method. In this section we
+ﬁrst provide implementation details and then compare our
+method to standard baselines.
+A. Implementation Details and Baselines
+The embedding function for the ﬁdelity vector is φe(·),
+which is a multi-layer perceptron with Sigmoid activations,
+and the hidden units of φe(·) are of dimensions (2, 6, 2).
+We implemented NFW-MFBO in GPy1, an open-sourced
+GP framework. We adopt L-BFGS [52] for learning and
+1https://github.com/ShefﬁeldML/GPy
+DIRECT [53] to optimize the acquisition function. Op-
+timization starts with initial designs computed by Latin
+hypercube sampling (LHS). For all the legged robots, we use
+PPO [54] as the locomotion controller. We use 10 parallel
+threads and 256 mini batches per PPO epoch, and PPO
+parameters are trained using Adam [55] with a learning
+rate of 3 × 10−4. The code and videos are available at
+https://github.com/husha1993/FWBO.
+We compare our approach against two non-BO methods: (1)
+Random search; (2) Covariance Matrix Adaptation Evolution
+Strategy (CMA-ES); two single ﬁdelity BO methods: (3) BO
+with entropy search acquisition [44]; (4) HPC-BBO [42]; and
+two MFBO methods: (5) BOCA [3] that adopts an ARBF
+kernel for kz; (6) FABOLAS [4] that adopts a ﬁnite-rank
+kernel for kz. The main distinction between our approach
+and the two MFBO baselines lies in the surrogate model,
+therefore we keep the acquisition function identical for a fair
+comparison. We also report the performance of the default
+morphologies from PyBullet denoted as Human.
+B. Robot morphology design
+We consider two robot morphology design problems:
+Cheetah and Ant. Our environments are simulated with
+PyBullet [56]. We ﬁrst describe the morphology space, action
+space, state space, and reward function for each environment.
+Cheetah Env: We consider a 13D morphology space for
+Cheetah where 6 dimensions indicate scaling factor of
+length of 6 limbs and 7 dimensions indicate scaling fac-
+tor of radius of 6 limbs plus 1 torso. The morphology
+is hence represented by an element-wise multiplication
+between the design vector x and a unit design: x ◦
+[0.12, 0.12, 0.12, 0.12, 0.12, 0.12, 0.046, 0.046, 0.046, 0.046,
+0.046, 0.046, 0.046]. The range of the design vector is the
+product space using the interval xi ∈[0.3, 2] for each element.
+The action space is 6D, representing 6D continuous torques
+at each of the hip, knee, and ankle on both front and back
+legs. The state space is 18D and consists of pose, and speed
+of joints and torso. The goal of the Cheetah is to move
+along the x-direction as fast as possible, and the reward is
+the speed along the x-direction. Every episode terminates
+when the robot torso touches the ground or after a maximum
+number of timesteps. We report the performance by the return
+averaged over steps. We set the target evaluation as one of 250
+training epochs, and 250 steps. The ﬁdelity vector z = [τ, ε]
+uses the interval τ, ε ∈[0, 1]. The low-ﬁdelity evaluations are
+of training epochs computed by 50+ε×200, and task length
+by 50 + τ × 200. We consider the FLoating point OPerations
+(FLOPs) as the cost per evaluation since FLOPs do not
+depend on the implementation platforms. The FLOPs for each
+evaluation is proportional to the number of learning epochs,
+thus we deﬁne the cost function as c(z) =
+1
+250(50+ε×200).
+The budget is set to 50.
+Ant Env: We consider a 25D morphology space for Ant
+where 12 dimensions indicate the absolute length of 12 limbs
+and 13 dimensions indicate absolute radius of 12 limbs plus
+1 head. The action space is 12D, representing 12D torques at
+each joint. The state space is 28D and consists of pose, and
+
+================================================================================
+PAGE 6
+================================================================================
+
+(a) a Cheetah designed by a human
+(b) a Cheetah optimized by our method
+(c) an Ant designed by a human
+(d) an Ant optimized by our method
+Fig. 3: (a), (b): Side view: Cheetah performing cantering. (c), (d): Top-down view: Ant performing crawling.
+speed of joints and head. The reward is the distance travelled
+along the x-direction averaged over steps. The deﬁnition of
+ﬁdelity space, the target evaluation function, the cost function
+and the budget are the same as Cheetah.
+Quantitative Evaluation. Table I reports the best morphol-
+ogy’s performance on the target evaluation returned by
+baselines and our method. For Cheetah, the initial designs
+are obtained by sampling 6 designs through LHS for single
+ﬁdelity baselines. For MFBO methods, the initial designs
+are obtained by sampling 10 designs through LHS, sampling
+10 ﬁdelity vectors, and then randomly concatenating them
+to produce 10 pairs. The cost for initial designs for single
+ﬁdelity baselines and MFBO is 6, 6.55, respectively. For Ant,
+the number of initial designs is 15 for single ﬁdelity baselines
+and is 25 for MFBO, and the costs are 15, 15.99, respectively.
+The numbers of initial designs are chosen so that the initial
+budget is roughly the same for all methods.
+Our method can ﬁnd a morphology whose performance
+exceeds the morphologies returned by all baselines. As
+expected, CMA-ES and standard BO, which only evaluate
+candidate morphologies by an expensive target evaluation
+function, can waste some budget in exploring non-promising
+morphology regions and end with a sub-optimal return. HPC-
+BBO performs worse than standard BO. This may result from
+HPC-BBO’s reliance on hallucinated evaluations to predict
+a batch of candidate morphologies. Incorrect hallucinations
+can be a risk in wasting budget on a batch of evaluations.
+Such risk would be more serious when the design space is
+high dimensional, where hallucinating evaluations can be
+even more challenging. In contrast, our method only predicts
+one morphology each step, hence reduces the impact of an
+imperfect surrogate model.
+By comparing our method to the other two MFBO
+baselines, we can validate the importance of modeling
+non-stationarity across the ﬁdelity space. FABOLAS [4]
+intends to incorporate a strong prior that a machine learning
+algorithm’s performance usually increases with more training
+data by adopting a ﬁnite-rank kernel of linear basis functions.
+However, such a prior is not ﬂexible enough to capture
+complex non-stationarity compared to our neural ﬁdelity
+warping method. FABOLAS [4] performs worse in the two
+design problems than our method and even worse in Ant than
+BOCA [3], which ignores the non-stationarity.
+Method
+Cheetah
+Ant
+Human
+0.352
+0.460
+Random
+0.367 ± 0.017
+1.280 ± 0.130
+CMA-ES
+0.368 ± 0.051
+1.205 ± 0.211
+BO [44]
+0.462 ± 0.007
+1.390 ± 0.091
+HPC-BBO [42]
+0.413 ± 0.018
+1.337 ± 0.131
+BOCA [3]
+0.526 ± 0.123
+1.511 ± 0.093
+FABOLAS [4]
+0.552 ± 0.133
+1.398 ± 0.169
+NFW (Ours)
+0.717 ± 0.101
+1.871 ± 0.117
+TABLE I: Quantitative results in two robots morphology
+design tasks. ± indicates standard deviation measured using
+three independently seeded optimization runs.
+Qualitative Evaluation. We further investigate the optimized
+morphologies. For Cheetah Env, the optimal design found
+by our method has a muscular back thigh that can support
+Cheetah to lift its front limbs to a very high position (Fig. 3b)
+to obtain massive momentum to perform a leap. In contrast,
+the default Cheetah from PyBullet has equal front thigh and
+back thigh, and it cannot raise its front limbs to as high a
+position as our optimal Cheetah. For Ant Env, the optimal
+design found by our method has a light-weighted head and a
+long thin back leg functioning like a tail (Fig. 3d). In contrast,
+the default Ant from PyBullet has four legs of the same length
+and radius. By sweeping the long back leg, the optimal Ant
+can swiftly crawl forward.
+VI. CONCLUSION
+We contribute to methods for automatic robot design by
+developing a continuous multi-ﬁdelity Bayesian Optimization
+framework that efﬁciently utilizes computational resources via
+low-ﬁdelity evaluations. By considering the non-stationarity
+across ﬁdelities, our method can leverage information from
+multi-ﬁdelity evaluations to accurately estimate the target-
+ﬁdelity objective, leading to better robot design optimization
+results within a limited computational resource budget.
+
+================================================================================
+PAGE 7
+================================================================================
+
+REFERENCES
+[1] R. Brooks, “From robot dreams to reality,” Nature, vol. 406, no. 6799,
+pp. 945–947, 2000.
+[2] K. Swersky, J. Snoek, and R. P. Adams, “Multi-task bayesian
+optimization,” in Advances in neural information processing systems,
+2013, pp. 2004–2012.
+[3] K. Kandasamy, G. Dasarathy, J. Schneider, and B. Póczos, “Multi-
+ﬁdelity bayesian optimisation with continuous approximations,” in
+Proceedings of the 34th International Conference on Machine Learning-
+Volume 70.
+JMLR. org, 2017, pp. 1799–1808.
+[4] A. Klein, S. Falkner, S. Bartels, P. Hennig, and F. Hutter, “Fast bayesian
+optimization of machine learning hyperparameters on large datasets,”
+in Artiﬁcial Intelligence and Statistics, 2017, pp. 528–536.
+[5] J. Song, Y. Chen, and Y. Yue, “A general framework for multi-
+ﬁdelity bayesian optimization with gaussian processes,” in The 22nd
+International Conference on Artiﬁcial Intelligence and Statistics, 2019,
+pp. 3158–3167.
+[6] S. Takeno, H. Fukuoka, Y. Tsukada, T. Koyama, M. Shiga, I. Takeuchi,
+and M. Karasuyama, “Multi-ﬁdelity bayesian optimization with max-
+value entropy search,” arXiv preprint arXiv:1901.08275, 2019.
+[7] R. Pfeifer and J. Bongard, How the body shapes the way we think: a
+new view of intelligence, 2006.
+[8] K. Sims, “Evolving virtual creatures,” in Proceedings of the 21st annual
+conference on Computer graphics and interactive techniques, 1994,
+pp. 15–22.
+[9] ——, “Evolving 3d morphology and behavior by competition,” Artiﬁcial
+life, vol. 1, no. 4, pp. 353–372, 1994.
+[10] P. Funes and J. Pollack, “Evolutionary body building: Adaptive physical
+designs for robots,” Artiﬁcial Life, vol. 4, no. 4, pp. 337–357, 1998.
+[11] H. Lipson and J. B. Pollack, “Automatic design and manufacture of
+robotic lifeforms,” Nature, vol. 406, no. 6799, pp. 974–978, 2000.
+[12] J. C. Bongard and R. Pfeifer, “Evolving complete agents using artiﬁcial
+ontogeny,” in Morpho-functional Machines: The new species. Springer,
+2003, pp. 237–258.
+[13] C. Paul and J. C. Bongard, “The road less travelled: Morphology in
+the optimization of biped robot locomotion,” in Proceedings 2001
+IEEE/RSJ International Conference on Intelligent Robots and Systems.
+Expanding the Societal Role of Robotics in the the Next Millennium
+(Cat. No. 01CH37180), vol. 1.
+IEEE, pp. 226–232.
+[14] T. Geijtenbeek, M. Van De Panne, and A. F. Van Der Stappen, “Flexible
+muscle-based locomotion for bipedal creatures,” ACM Transactions on
+Graphics (TOG), vol. 32, no. 6, pp. 1–11, 2013.
+[15] A. Spielberg, B. Araki, C. Sung, R. Tedrake, and D. Rus, “Functional
+co-optimization of articulated robots,” in 2017 IEEE International
+Conference on Robotics and Automation (ICRA).
+IEEE, 2017, pp.
+5035–5042.
+[16] S. Ha, S. Coros, A. Alspach, J. Kim, and K. Yamane, “Joint optimization
+of robot design and motion parameters using the implicit function
+theorem.” in Robotics: Science and Systems, 2017.
+[17] ——, “Computational co-optimization of design parameters and motion
+trajectories for robotic systems,” The International Journal of Robotics
+Research, vol. 37, no. 13-14, pp. 1521–1536, 2018.
+[18] C. Baykal and R. Alterovitz, “Asymptotically optimal design of
+piecewise cylindrical robots using motion planning.” in Robotics:
+Science and Systems, vol. 2017, 2017.
+[19] K. S. Luck, H. B. Amor, and R. Calandra, “Data-efﬁcient co-adaptation
+of morphology and behaviour with deep reinforcement learning,” in
+Conference on Robot Learning, 2019, pp. 854–869.
+[20] T. Wang, Y. Zhou, S. Fidler, and J. Ba, “Neural graph evolu-
+tion: Towards efﬁcient automatic robot design,” arXiv preprint
+arXiv:1906.05370, 2019.
+[21] C. Schaff, D. Yunis, A. Chakrabarti, and M. R. Walter, “Jointly learning
+to construct and control agents using deep reinforcement learning,” in
+2019 International Conference on Robotics and Automation (ICRA).
+IEEE, 2019, pp. 9798–9805.
+[22] D. Ha, “Reinforcement learning for improving agent design,” Artiﬁcial
+life, vol. 25, no. 4, pp. 352–365, 2019.
+[23] A. Spielberg, A. Zhao, Y. Hu, T. Du, W. Matusik, and D. Rus,
+“Learning-in-the-loop optimization: End-to-end control and co-design
+of soft robots through learned deep latent representations,” in Advances
+in Neural Information Processing Systems, 2019, pp. 8284–8294.
+[24] M. Yim, W.-M. Shen, B. Salemi, D. Rus, M. Moll, H. Lipson,
+E. Klavins, and G. S. Chirikjian, “Modular self-reconﬁgurable robot
+systems [grand challenges of robotics],” IEEE Robotics & Automation
+Magazine, vol. 14, no. 1, pp. 43–52, 2007.
+[25] V. Zykov, E. Mytilinaios, M. Desnoyer, and H. Lipson, “Evolved and
+designed self-reproducing modular robotics,” IEEE Transactions on
+robotics, vol. 23, no. 2, pp. 308–319, 2007.
+[26] J. W. Romanishin, K. Gilpin, and D. Rus, “M-blocks: Momentum-
+driven, magnetic modular robots,” in 2013 IEEE/RSJ International
+Conference on Intelligent Robots and Systems.
+IEEE, 2013, pp. 4288–
+4295.
+[27] E. Icer, H. A. Hassan, K. El-Ayat, and M. Althoff, “Evolutionary
+cost-optimal composition synthesis of modular robots considering a
+given task,” in 2017 IEEE/RSJ International Conference on Intelligent
+Robots and Systems (IROS).
+IEEE, 2017, pp. 3562–3568.
+[28] A. M. Mehta, J. DelPreto, B. Shaya, and D. Rus, “Cogeneration of
+mechanical, electrical, and software designs for printable robots from
+structural speciﬁcations,” in 2014 IEEE/RSJ International Conference
+on Intelligent Robots and Systems.
+IEEE, 2014, pp. 2892–2897.
+[29] D. Pathak, C. Lu, T. Darrell, P. Isola, and A. A. Efros, “Learning to
+control self-assembling morphologies: a study of generalization via
+modularity,” in Advances in Neural Information Processing Systems,
+2019, pp. 2295–2305.
+[30] C. Wright, A. Johnson, A. Peck, Z. McCord, A. Naaktgeboren,
+P. Gianfortoni, M. Gonzalez-Rivero, R. Hatton, and H. Choset, “Design
+of a modular snake robot,” in 2007 IEEE/RSJ International Conference
+on Intelligent Robots and Systems.
+IEEE, 2007, pp. 2609–2614.
+[31] S. Ha, S. Coros, A. Alspach, J. M. Bern, J. Kim, and K. Yamane,
+“Computational design of robotic devices from high-level motion
+speciﬁcations,” IEEE Transactions on Robotics, vol. 34, no. 5, pp.
+1240–1251, 2018.
+[32] M. Yim, D. G. Duff, and K. D. Roufas, “Polybot: a modular recon-
+ﬁgurable robot,” in Proceedings 2000 ICRA. Millennium Conference.
+IEEE International Conference on Robotics and Automation. Symposia
+Proceedings (Cat. No. 00CH37065), vol. 1.
+IEEE, 2000, pp. 514–520.
+[33] J. Whitman, R. Bhirangi, M. J. Travers, and H. Choset, “Modular robot
+design synthesis with deep reinforcement learning.” in AAAI, 2020, pp.
+10 418–10 425.
+[34] T. Campos, J. P. Inala, A. Solar-Lezama, and H. Kress-Gazit, “Task-
+based design of ad-hoc modular manipulators,” in 2019 International
+Conference on Robotics and Automation (ICRA).
+IEEE, 2019, pp.
+6058–6064.
+[35] R. Desai, Y. Yuan, and S. Coros, “Computational abstractions for
+interactive design of robotic devices,” in 2017 IEEE International
+Conference on Robotics and Automation (ICRA).
+IEEE, 2017, pp.
+1196–1203.
+[36] L. Carlone and C. Pinciroli, “Robot co-design: beyond the monotone
+case,” in 2019 International Conference on Robotics and Automation
+(ICRA).
+IEEE, 2019, pp. 3024–3030.
+[37] D. R. Jones, M. Schonlau, and W. J. Welch, “Efﬁcient global
+optimization of expensive black-box functions,” Journal of Global
+optimization, vol. 13, no. 4, pp. 455–492, 1998.
+[38] B. Shahriari, K. Swersky, Z. Wang, R. P. Adams, and N. De Freitas,
+“Taking the human out of the loop: A review of bayesian optimization,”
+Proceedings of the IEEE, vol. 104, no. 1, pp. 148–175, 2015.
+[39] Z. Wang, S. Jegelka, L. P. Kaelbling, and T. Lozano-Pérez, “Focused
+model-learning and planning for non-gaussian continuous state-action
+systems,” in 2017 IEEE International Conference on Robotics and
+Automation (ICRA).
+IEEE, 2017, pp. 3754–3761.
+[40] R. Calandra, A. Seyfarth, J. Peters, and M. P. Deisenroth, “An experi-
+mental comparison of bayesian optimization for bipedal locomotion,”
+in 2014 IEEE International Conference on Robotics and Automation
+(ICRA).
+IEEE, 2014, pp. 1951–1958.
+[41] R. Marchant and F. Ramos, “Bayesian optimisation for informative
+continuous path planning,” in 2014 IEEE International Conference on
+Robotics and Automation (ICRA).
+IEEE, 2014, pp. 6136–6143.
+[42] T. Liao, G. Wang, B. Yang, R. Lee, K. Pister, S. Levine, and R. Calandra,
+“Data-efﬁcient learning of morphology and controller for a microrobot,”
+in 2019 International Conference on Robotics and Automation (ICRA).
+IEEE, 2019, pp. 2488–2494.
+[43] C. E. Rasmussen, “Gaussian processes in machine learning,” in Summer
+School on Machine Learning.
+Springer, 2003, pp. 63–71.
+[44] P. Hennig and C. J. Schuler, “Entropy search for information-efﬁcient
+global optimization,” The Journal of Machine Learning Research,
+vol. 13, no. 1, pp. 1809–1837, 2012.
+[45] J. M. Hernández-Lobato, M. W. Hoffman, and Z. Ghahramani,
+“Predictive entropy search for efﬁcient global optimization of black-box
+functions,” in Advances in neural information processing systems, 2014,
+pp. 918–926.
+
+================================================================================
+PAGE 8
+================================================================================
+
+[46] Z. Wang and S. Jegelka, “Max-value entropy search for efﬁcient
+bayesian optimization,” arXiv preprint arXiv:1703.01968, 2017.
+[47] J. Snoek, K. Swersky, R. Zemel, and R. Adams, “Input warping for
+bayesian optimization of non-stationary functions,” in International
+Conference on Machine Learning, 2014, pp. 1674–1682.
+[48] J.-A.
+M.
+Assael,
+Z.
+Wang,
+B.
+Shahriari,
+and
+N.
+de
+Fre-
+itas, “Heteroscedastic treed bayesian optimisation,” arXiv preprint
+arXiv:1410.7172, 2014.
+[49] R. Calandra, J. Peters, C. E. Rasmussen, and M. P. Deisenroth,
+“Manifold gaussian processes for regression,” in 2016 International
+Joint Conference on Neural Networks (IJCNN).
+IEEE, 2016, pp.
+3338–3345.
+[50] R. Martinez-Cantin, “Bayesian optimization with adaptive kernels for
+robot control,” in 2017 IEEE International Conference on Robotics
+and Automation (ICRA).
+IEEE, 2017, pp. 3350–3356.
+[51] J. Bergstra and Y. Bengio, “Random search for hyper-parameter
+optimization,” The Journal of Machine Learning Research, vol. 13,
+no. 1, pp. 281–305, 2012.
+[52] D. C. Liu and J. Nocedal, “On the limited memory bfgs method for
+large scale optimization,” Mathematical programming, vol. 45, no. 1-3,
+pp. 503–528, 1989.
+[53] D. R. Jones, C. D. Perttunen, and B. E. Stuckman, “Lipschitzian
+optimization without the lipschitz constant,” Journal of optimization
+Theory and Applications, vol. 79, no. 1, pp. 157–181, 1993.
+[54] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Prox-
+imal policy optimization algorithms,” arXiv preprint arXiv:1707.06347,
+2017.
+[55] D. P. Kingma and J. Ba, “Adam: A method for stochastic optimization,”
+arXiv preprint arXiv:1412.6980, 2014.
+[56] E. Coumans and Y. Bai, “Pybullet, a python module for physics
+simulation for games, robotics and machine learning,” 2016.

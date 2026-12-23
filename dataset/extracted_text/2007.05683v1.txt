@@ -1,0 +1,614 @@
+PAPER ID: 2007.05683v1
+NUMBER OF PAGES: 6
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Batch-level Experience Replay with Review for Continual Learning
+Zheda Mai
+Mechanical and Industrial Engineering
+University of Toronto
+zheda.mai@mail.utoronto.ca
+Hyunwoo Kim
+AI Division
+LG Sciencepark
+eugenehw.kim@lgsp.co.kr
+Jihwan Jeong, Scott Sanner
+Mechanical and Industrial Engineering
+University of Toronto
+{jhjeong,ssanner}@mie.utoronto.ca
+Abstract
+Continual learning is a branch of deep learning that
+seeks to strike a balance between learning stability and
+plasticity.
+The CVPR 2020 CLVision Continual Learn-
+ing for Computer Vision challenge is dedicated to eval-
+uating and advancing the current state-of-the-art con-
+tinual learning methods using the CORe50 dataset with
+three different continual learning scenarios.
+This pa-
+per presents our approach, called Batch-level Experi-
+ence Replay with Review, to this challenge.
+Our team
+achieved the 1’st place in all three scenarios out of 79
+participated teams 1.
+The codebase of our implementa-
+tion is publicly available at https://github.com/
+RaptorMai/CVPR20_CLVision_challenge
+1. Introduction
+Humans are capable of learning continuously from un-
+limited and non-stationary environments throughout their
+lives. However, without special techniques, neural networks
+can not learn in such manner because of catastrophic for-
+getting – the inability of a network to perform well in pre-
+viously seen tasks after learning new tasks.For this reason,
+conventional deep learning tends to focus on ofﬂine train-
+ing, where each mini-batch is sampled iid from a static
+dataset with multiple epochs over the training data. In re-
+cent years, Continual Learning (CL) has received increas-
+ing attention in the machine learning community [14].It
+studies the problem of learning from a non-iid stream of
+data, with the goal of preserving and extending the acquired
+knowledge.
+1The ﬁnal ranking can be found: https://sites.google.com/
+view/clvision2020/challenge/challenge-winners
+Current CL methods can be taxonomized into three ma-
+jor categories: regularization-based, parameter isolation,
+and memory-based methods [14].
+Some regularization-
+based methods encode the knowledge from past tasks into
+a prior and utilize the prior to either regularize the update
+of parameters that were important to past tasks [8, 18, 13]
+while others leverage knowledge distillation from the model
+trained on previous tasks to the model being trained on
+the current task [9, 7].
+Parameter isolation methods as-
+sign per-task parameters to bypass interference by expand-
+ing the network and masking parameters to prevent forget-
+ting [12, 17]. Memory-based methods use a memory buffer
+to store a subset of data from previous tasks. The samples
+from the buffer can be either used to constrain the parameter
+updates such that the loss on previous tasks cannot increase
+[4, 11], or simply for replay to prevent forgetting [5].
+Although there have been several efforts for a compara-
+tive study of continual learning, these evaluations have only
+been done over limited datasets and benchmarks [14]. The
+CVPR 2020 CLVision challenge on Continual Learning for
+Computer Vision provides an opportunity for a comprehen-
+sive comparison of state-of-the-art CL techniques [1].
+Our approach to this challenge is based on a replay
+method called Experience Replay(ER), which has been
+shown effective in various CL problems [5, 2, 3]. In the tra-
+ditional ER, for every incoming mini-batch, we need to re-
+trieve another mini-batch from the memory buffer, concate-
+nate it with the incoming mini-batch and update the memory
+buffer with this incoming mini-batch. Since the data arrives
+in batches in this challenge, to be more efﬁcient, we only
+perform the retrieval and update steps when we receive the
+new batch of data. Moreover, compared with ER, we add a
+review step before the ﬁnal testing to remind the model of
+the knowledge it has learned during the training.
+In the following sections, we will start with a short intro-
+1
+arXiv:2007.05683v1  [cs.LG]  11 Jul 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+duction to the challenge framework, followed by a detailed
+description of our approach.
+2. Challenge Framework
+The challenge is based on the CORe50 dataset with three
+different scenarios and ﬁve metrics. This section summa-
+rizes the framework of the challenge; for more details, we
+refer the reader to the challenge website [1].
+CORe50 dataset: CORe50 is an object recognition dataset
+designed for different CL scenarios [10]. It consists of 50
+domestic objects, where each object belongs to one of the
+10 categories. The dataset has been acquired in 11 distinct
+sessions covering different backgrounds and lighting con-
+ditions so that different CL scenarios can be evaluated. In
+total, the dataset includes 164,866 RGB-D images with 128
+x 128 pixels.
+Challenge Scenarios: The challenge is composed of three
+different scenarios: (1) New Instances, (2) Multi-Task New
+Classes, and (3) New Instances and Classes. Their bench-
+mark protocols will be described later in Section 3.
+Metrics:
+To measure the performance, ﬁve metrics are
+evaluated as follows: The ﬁrst two metrics evaluate classiﬁ-
+cation accuracy. (1) Final Accuracy on the Test Set is com-
+puted once at the end of training on the hidden test set to
+estimate generalization performance, and (2) Average Ac-
+curacy Over Time on the Validation Set is calculated at ev-
+ery batch/task to measure the forgetting in the incremental
+setting. The other three metrics evaluate the computing and
+memory resource usage to promote the efﬁcient methods.
+(3) Total Training/Test time, which is total running time,
+is measured to analyze the computational efﬁciency. The
+memory usages of RAM and disk are computed at every
+epoch. (4) RAM usage computes the total memory occu-
+pancy of the process and sub-processes, and (5) Disk usage
+calculates extra data during training time, such as replay
+memory and pre-trained weights.
+3. Approach
+3.1. New Instances (NI)
+In the NI scenario, there are a total of 8 training batches
+presented sequentially, and each batch consists of the same
+50 classes. Images within a batch are captured in similar
+background and lighting. The differences of background
+and lighting between two batches vary. Some batches are
+very contrasting, while some batches are quite similar. We
+also remark that in the NI scenario, no batch label is given
+during both training and testing time.
+Since the data batches are encountered over time, a naive
+way to train the dataset is to train each batch in an ofﬂine
+manner, with multiple epochs over the data and shufﬂing
+of the data to ensure they are i.i.d. within this batch. How-
+ever, when the neural network trained on the previous batch
+encounters a new batch, due to the difference between the
+data distributions of two batches, it often experiences catas-
+trophic forgetting [14].
+To mitigate this problem, a common approach in CL
+is the memory-based method described in 1, which uses
+episodic memory to store a subset of the data from past
+batches to tackle forgetting. The data from the episodic
+memory can be used to either constrain the optimization of
+parameters such that the loss on past batches can never in-
+crease [11, 4] or conduct experience replay [5, 2]. In this
+competition, we chose the experience replay approach as it
+is more efﬁcient and computationally cheaper compared to
+the constraint optimization approach.
+Batch-level Experience Replay with Review: Compared
+with the simplest baseline model that ﬁne-tunes the parame-
+ters based on the new task without any techniques to prevent
+forgetting, ER stores a subset of the samples from the past
+batches in a memory buffer M of limited size mem sz.
+During the training of the current batch, it concatenates the
+incoming mini-batch with another mini-batch of samples
+retrieved from the memory buffer. Then, it simply takes an
+SGD step with the combined batch, followed by an update
+of the memory [5].
+Since we need to perform the retrieval and update steps
+for every minibatch, this approach will not be efﬁcient when
+we have thousands of mini-batches. Also, as data arrives in
+batches in the challenge, we concatenate the memory exam-
+ples at the batch level instead of concatenating the memory
+examples at the minibatch level. Additionally, we add a re-
+view step before the ﬁnal testing to remind the model with
+the knowledge it has learned.
+The overall training procedure is presented in Algo-
+rithm 1. For every batch of data except the ﬁrst batch, we
+do a batch level experience replay. Concretely, for every
+epoch, we draw another batch of data DM randomly from
+the episodic memory with size replay sz, concatenate it
+with the current batch and conduct the gradient descent pa-
+rameters update. We note that DM is different for every
+epoch. When we ﬁnish the last epoch of the current batch,
+we will randomly select mem sz
+n
+examples from the current
+batch where n is the total number of batches in the whole
+scenario. After training all the data batches, we will do a
+ﬁnal review step where we draw a batch of size DR from
+memory and conduct the gradient update again. We note
+that, to prevent overﬁtting, the learning rate in this step is
+usually lower than the learning rate used when processing
+new batches.
+3.2. New Instances and Classes (NIC)
+In the NIC scenario, there are 391 training batches con-
+taining 300 images of a single class. Similar to the NI sce-
+nario, if we just ﬁne-tune the model with new incoming
+batches, the model will experience catastrophic forgetting.
+
+================================================================================
+PAGE 3
+================================================================================
+
+Algorithm 1 Batch-level Experience Replay
+1: procedure ER(D, mem sz, replay sz, review sz, batch sz, lr replay, lr review)
+2:
+M ←{} ∗mem sz
+▷Allocate memory of size mem sz
+3:
+for t ∈{1, . . . , T} do
+4:
+for epochs do
+5:
+if t > 1 then
+6:
+DM
+replay sz
+∼
+M
+▷Sample a batch of data with size replay sz from M
+7:
+Dtrain = DM ∪Dt
+▷Concatenate the current data batch and the memory batch
+8:
+else
+9:
+Dtrain = Dt
+10:
+θ ←SGD(Dtrain, θ, lr replay, batch sz)
+▷One pass minibatch gradient descent over Dtrain
+11:
+M ←UpdateMemory(Dt, mem sz)
+▷Update memory
+12:
+DR
+review sz
+∼
+M
+▷Sample a batch of data with size review size from M
+13:
+θ ←SGD(DR, θ, lr review, batch sz)
+▷One pass minibatch gradient descent over DR
+14:
+return θ
+So, we use the same algorithm to tackle the NIC scenario
+as NI but the parameters used in NIC are very different than
+the ones we used in NI. The detailed hyper-parameters of
+the models for each scenario will be listed in Appendix A.
+3.3. Multi-Task New Classes (Multi-Task-NC)
+In this scenario, 50 different classes are split into 9 dif-
+ferent batches: 10 classes in the ﬁrst batch and 5 classes in
+the other 8. The main difference between this setting and
+the other two is that in this case, the task label will be pro-
+vided during training and test. Therefore, the task difﬁculty
+is much smaller than the other two scenarios.
+As [15] proposed recently, we can treat the CL problem
+as solving Transfer-Interference Trade-off, where we want
+to maximize transfer and minimize interference. In this sce-
+nario, we found that interference outweighs transfer when
+we share the same model across all the batches. Thus we
+decided to assign a fresh pre-trained model for each batch
+to prevent interference. Moreover, since we don’t need any
+extra steps to avoid forgetting, we will have shorter train-
+ing time as well. But the drawback of this method is that it
+prevents positive transfer due to a lack of weight sharing.
+Figure 1: DenseNet-161 Architecture [16]
+3.4. Architecture and Training Details
+For all three scenarios, we use the DenseNet-161
+model [6] pre-trained on ImageNet. DenseNet-161 is the
+largest model in the DenseNet group with a size around
+100MB. As shown in Figure 1, the DenseNet-161 model
+consists of 4 dense blocks and we freeze all the layers be-
+fore the third blocks. This ensures the pre-trained model
+can extract the basic features from the image and shorten
+the training time as well. The network is trained via cross-
+entropy loss and stochastic gradient descent with the mini-
+batch size equal to 32. The detailed hyper-parameters of the
+optimizer for each scenario are listed in Appendix A.
+The size of an image in the challenge is (128, 128, 3).
+Before feeding an image to the model, we preprocess the
+image by center-cropping the image with size (100, 100)
+and resizing it to (224, 224, 3). As we mentioned in 3.1,
+the critical differences between batches are background and
+lighting, and most of the target objects are in the center of
+the images. Therefore, center-cropping helps mitigate the
+background’s effect to some extent as the target object takes
+more space in the cropped image. As we do not train any
+layers before the third dense block, we resize the cropped
+image to the size of (224, 224, 3) to ensure no size discrep-
+ancy between the pre-trained model and the training images.
+Noted that this preprocessing step is applied to both train-
+ing and testing images. Figure 2 shows an example of the
+center-cropped image.
+Figure 2: Example of pre-processing (e.g., center-crop)
+Moreover, to get better generalization, we leverage data
+
+================================================================================
+PAGE 4
+================================================================================
+
+augmentation techniques, including pixel-level and spatial-
+level transformations.
+Speciﬁcally, we use ﬁve spatial-
+level transformations, including HorizontalFlip, Random-
+Rotate90, ElasticTransform, GridDistortion, and OpticalD-
+istortion. For pixel-level transformations, we use Random-
+Contrast, RandomGamma, and RandomBrightness. The de-
+tails of the data preprocessing steps used in the ﬁnal submis-
+sion are listed in Appendix B.
+4. Experiment
+4.1. Multi-Task New Classes (Multi-Task-NC)
+The Baseline method in Multi-Task-NC shares all the
+layers of the model before the last fully-connected layer
+between all the batches and each batch has its own fully
+connected layer.
+Ind model represents the independent
+model approach mentioned in 3.3 that a fresh pre-trained
+model is assigned to each batch of data. Ind model preproc
+is the Ind mdoel plus the preprocessing steps mentioned
+in 3.4. DenseNet161 tune all means tuning the model with-
+out freezing any of the layers and DenseNet161 freeze
+freezes all the layers before the third block as mentioned
+in 3.4.
+As we can see in Table 1, the baseline method experi-
+ences huge forgetting. By assigning an independent model
+to each batch and freezing the ﬁrst half of the model, the
+performance improves signiﬁcantly and the processing step
+helps the model generalize better.
+Table 1: Multi-Task-NC Performance Comparison
+Method
+Architecture
+avg val acc
+ﬁnal val acc
+Baseline
+DenseNet161 tune all
+14.0%
+12.8%
+Ind model
+DenseNet161 freeze
+54.7%
+98.6%
+Ind model preproc
+DenseNet161 freeze
+55.1%
+99.3%
+4.2. New Instances (NI)
+In the NI scenario, all batches share the same model and
+the baseline is ﬁne-tuning the model based on new incoming
+batches without any steps to prevent forgetting. The Batch-
+level Experience Replay (BER) improves the ﬁnal valida-
+tion accuracy by around 7.7%. The ﬁnal review step in-
+creases the ﬁnal validation accuracy by 1.1% but it does not
+help the average validation accuracy since the ﬁnal review
+is done by the end of the training. The data preprocess-
+ing and augmentation yield much better generalization and
+consequently enhance both metrics.
+4.3. New Instances and Classes (NIC)
+The baseline of NIC is the same as NI. However, since
+in NIC, every batch contains only one class, the data distri-
+bution difference between two batches is much greater than
+the NI scenario, which explains the extremely poor result
+Table 2: NI Performance Comparison
+Method
+Architecture
+avg val acc
+ﬁnal val acc
+Baseline
+DenseNet161 tune all
+71.1%
+81.1%
+BER
+DenseNet161 tune all
+77.1%
+88.7%
+BER review
+DenseNet161 tune all
+77.0%
+89.8%
+BER review preproc
+DenseNet161 freeze
+90.1%
+96.7%
+of the baseline. We use the same algorithm, Batch-level
+Experience Replay with Review, to tackle this scenario as
+well. Similar to the result of NI, the BER review preproc
+method gets the highest values in both metrics. The average
+validation accuracy of NIC is much lower than NI. This is
+because we capture validation accuracy by the end of each
+batch and at the beginning of the training, the validation ac-
+curacy is very low as the model has not seen enough data
+yet.
+Table 3: NIC Performance Comparison
+Method
+Architecture
+avg val acc
+ﬁnal val acc
+Baseline
+DenseNet161 tune all
+0.02%
+0.02%
+BER review
+DenseNet161 tune all
+55.3%
+90.1%
+BER review preproc
+DenseNet161 freeze
+59.4%
+96.0%
+5. Conclusion
+In this paper, we described our approach for the CVPR
+2020 CLVision Continual Learning for Computer Vision
+challenge.
+Compared with the traditional ER, the pro-
+posed Batch-level Experience Replay with Review makes
+two modiﬁcations: (1) it retrieves samples from memory
+when the model receives a new batch of data and updates
+the memory after training the current batch to reduce the
+total number of memory retrieval and update steps; (2) it
+performs a review step before the ﬁnal testing to remind
+the model of the knowledge it has learned during the whole
+training.
+In NI and NIC scenarios, the proposed method improved
+the ﬁnal validation accuracy and the average validation
+accuracy by large margins in comparison to the baseline
+method. In the Multi-Task-NC scenario, ﬁne-tuning a fresh
+pre-trained model for each batch turns out to be a simple
+but effective approach. Overall, our approaches achieved
+highly competitive performance and won the 1’st place in
+all three scenarios out of 79 teams.
+Acknowledgement
+We thank our colleague Ga Wu who provided insight and
+expertise that greatly helped us during the challenge.
+
+================================================================================
+PAGE 5
+================================================================================
+
+References
+[1] CVPR 2020 CLVision challenge on ”Continual Learning for
+Computer Vision, 14th June 2020.
+https://sites.
+google.com/view/clvision2020/challenge.
+[2] Rahaf Aljundi, Eugene Belilovsky, Tinne Tuytelaars, Lau-
+rent Charlin, Massimo Caccia, Min Lin, and Lucas Page-
+Caccia. Online continual learning with maximal interfered
+retrieval. In NeurIPS, 2019.
+[3] Rahaf Aljundi, Min Lin, Baptiste Goujaud, and Yoshua Ben-
+gio. Gradient based sample selection for online continual
+learning. In Advances in Neural Information Processing Sys-
+tems 32, pages 11816–11825. 2019.
+[4] Arslan Chaudhry, MarcAurelio Ranzato, Marcus Rohrbach,
+and Mohamed Elhoseiny. Efﬁcient lifelong learning with a-
+GEM. In ICLR, 2019.
+[5] Arslan Chaudhry, Marcus Rohrbach, Mohamed Elhoseiny,
+Thalaiyasingam Ajanthan, Puneet K Dokania, Philip HS
+Torr, and MarcAurelio Ranzato. Continual learning with tiny
+episodic memories. arXiv preprint arXiv:1902.10486, 2019,
+2019.
+[6] G. Huang, Z. Liu, L. Van Der Maaten, and K. Q. Weinberger.
+Densely connected convolutional networks. In CVPR, pages
+2261–2269, 2017.
+[7] Heechul Jung, Jeongwoo Ju, Minju Jung, and Junmo Kim.
+Less-forgetting learning in deep neural networks.
+arXiv
+preprint arXiv:1607.00122, 2016.
+[8] James Kirkpatrick, Razvan Pascanu, Neil Rabinowitz, Joel
+Veness, Guillaume Desjardins, Andrei A Rusu, Kieran
+Milan, John Quan, Tiago Ramalho, Agnieszka Grabska-
+Barwinska, et al. Overcoming catastrophic forgetting in neu-
+ral networks. Proceedings of the National Academy of Sci-
+ences of the United States of America, 114 13:3521–3526,
+2017.
+[9] Zhizhong Li and Derek Hoiem. Learning without forgetting.
+In ECCV, pages 614–629. Springer, 2016.
+[10] Vincenzo Lomonaco and Davide Maltoni. Core50: a new
+dataset and benchmark for continuous object recognition. In
+CoRL, 2017.
+[11] David Lopez-Paz and Marc’Aurelio Ranzato.
+Gradient
+episodic memory for continual learning. In NIPS, 2017.
+[12] Arun Mallya and Svetlana Lazebnik. Packnet: Adding mul-
+tiple tasks to a single network by iterative pruning. In Pro-
+ceedings of the IEEE Conference on Computer Vision and
+Pattern Recognition, pages 7765–7773, 2018.
+[13] Cuong V. Nguyen, Yingzhen Li, Thang D. Bui, and
+Richard E. Turner.
+Variational continual learning.
+In In-
+ternational Conference on Learning Representations, 2018.
+[14] German I. Parisi, Ronald Kemker, Jose L. Part, Christopher
+Kanan, and Stefan Wermter. Continual lifelong learning with
+neural networks: A review. Neural Networks, 113:54 – 71,
+2019.
+[15] Matthew Riemer, Ignacio Cases, Robert Ajemian, Miao Liu,
+Irina Rish, Yuhai Tu, , and Gerald Tesauro. Learning to learn
+without forgetting by maximizing transfer and minimizing
+interference. In ICLR, 2019.
+[16] Thalles Silva.
+Densely Connected Convolutional Net-
+works in Tensorﬂow, Dec. 2017. https://sthalles.
+github.io/densely-connected-conv-nets/.
+[17] Jaehong Yoon, Eunho Yang, Jeongtae Lee, and Sung Ju
+Hwang. Lifelong learning with dynamically expandable net-
+works. In International Conference on Learning Represen-
+tations, 2018.
+[18] Friedemann Zenke, Ben Poole, and Surya Ganguli. Contin-
+ual learning through synaptic intelligence. In Proceedings
+of the 34th International Conference on Machine Learning-
+Volume 70, pages 3987–3995. JMLR. org, 2017.
+
+================================================================================
+PAGE 6
+================================================================================
+
+Appendix
+A. Hyper-parameters of the model training
+Parameter
+Scenario
+NC
+NI
+NIC
+Method
+Ind model preproc
+ER review preproc
+ER review preproc
+Optimizer
+SGD
+SGD
+SGD
+Batch size
+32
+32
+32
+Preload data
+No
+No
+No
+# Replay examples
+-
+10000
+200
+# Replay used
+-
+10000
+600
+Epochs
+1
+2
+2
+Review size
+-
+20000
+20000
+Review epoch
+-
+1
+1
+Review lr decay factor
+-
+0.5
+0.5
+Table 4: Hyper-parameters of the model training.
+B. The data preprocessing steps
+Step
+Augmentation
+Probability
+Step 1
+CenterCrop(100, 100)
+p = 1.0
+Step 2
+One of
+(
+HorizontalFlip(p = 1)
+RandomRotate90(p = 1)
+p = 0.5
+Step 3
+One of
+
+
+
+
+
+RandomContrast(0.4)
+RandomGamma(20, 180)
+RandomBrightness(0.4)
+p = 0.5
+Step 4
+One of
+
+
+
+
+
+ElasticTransform(α = 120, σ = 6, αafﬁne = 3.6)
+GridDistortion()
+OpticalDistortion(distort limit = 2, shift limit = 0.5)
+p = 0.3
+Step 5
+Resize(224, 224)
+p = 1.0
+Step 6
+Normalize
+ mean = [0.485, 0.456, 0.406],
+std = [0.229, 0.224, 0.225]
+
+p = 1.0
+Table 5: The details of the data preprocessing steps.

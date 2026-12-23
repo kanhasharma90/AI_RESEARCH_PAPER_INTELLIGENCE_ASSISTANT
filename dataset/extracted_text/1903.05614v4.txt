@@ -1,0 +1,1546 @@
+PAPER ID: 1903.05614v4
+NUMBER OF PAGES: 11
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Computing Approximate Equilibria in Sequential
+Adversarial Games by Exploitability Descent
+Edward Lockhart1 , Marc Lanctot1 , Julien P´erolat1 ,
+Jean-Baptiste Lespiau1 , Dustin Morrill1,2 , Finbarr Timbers1 , Karl Tuyls1
+1DeepMind
+2University of Alberta, Edmonton, Canada
+{locked, lanctot, perolat, jblespiau, dmorrill, ﬁnbarrtimbers, karltuyls}@google.com,
+morrill@ualberta.ca
+Abstract
+In this paper, we present exploitability descent, a
+new algorithm to compute approximate equilibria
+in two-player zero-sum extensive-form games with
+imperfect information, by direct policy optimization
+against worst-case opponents. We prove that when
+following this optimization, when using counterfac-
+tual values, the exploitability of a player’s strategy
+converges asymptotically to zero, and hence when
+both players employ this optimization, the joint poli-
+cies converge to a Nash equilibrium. Unlike ﬁc-
+titious play (XFP) and counterfactual regret mini-
+mization (CFR), our convergence result pertains to
+the policies being optimized rather than the average
+policies. Our experiments demonstrate convergence
+rates comparable to XFP and CFR in four bench-
+mark games in the tabular case. Using function
+approximation, we ﬁnd that our algorithm outper-
+forms the tabular version in two of the games, which,
+to the best of our knowledge, is the ﬁrst such result
+in imperfect information games among this class of
+algorithms.
+1
+Introduction
+Extensive-form games model sequential interactions between
+multiple agents, each of which maximize their own utility.
+Classic examples are perfect information games (e.g. chess
+and Go), which have served as milestones for measuring
+the progress of artiﬁcial intelligence [Campbell et al., 2002;
+Silver et al., 2016]. When there are simultaneous moves, such
+as in Markov games, the players may need stochastic policies
+to guarantee their worst-case expected utility, and must use
+linear programming at each state for value back-ups. Comput-
+ing policies for imperfect information games is much more
+difﬁcult: no Bellman operator exists, so approximate dynamic
+programming is not applicable; exact equilibrium solutions
+can be found by sequence-form linear programming [Koller
+et al., 1994; Shoham and Leyton-Brown, 2009], but these
+techniques do not scale to very large games.
+The challenge domain for imperfect information has been
+computer Poker, which has driven much of the progress in
+computational approaches to equilibrium-ﬁnding [Rubin and
+Watson, 2011]. While there are gradient descent techniques
+that can ﬁnd an ϵ-Nash equilibrium in O( 1
+ϵ ) iterations [Hoda
+et al., 2007], the dominant technique has been counterfactual
+regret minimization (CFR) [Zinkevich et al., 2008]. Based
+on CFR, recent techniques have solved heads-up limit Texas
+Hold’em [Bowling et al., 2015] and beat human professionals
+in no-limit Texas Hold’em [Moravˇc´ık et al., 2017; Brown and
+Sandholm, 2017].
+Other techniques have emerged in recent years, based ﬁrst
+on ﬁctitious play (XFP) [Heinrich et al., 2015], and general-
+ized to double oracle and any meta-game solver over sets of
+policies [Lanctot et al., 2017]. Both require a subroutine that
+computes a best response (an “oracle”). Here, reinforcement
+learning can be used to compute approximate oracles, and
+function approximation can be used to generalize over the
+state space without domain-speciﬁc abstraction mechanisms.
+Hence, deep neural networks can trained from zero knowl-
+edge as in AlphaZero [Silver et al., 2018]. Policy gradient
+techniques are also compatible with function approximation in
+this setting [Srinivasan et al., 2018]. Combining data buffers
+with CFR using regression to predict regrets has also shown
+promise in medium-sized poker variants [Waugh et al., 2015;
+Brown et al., 2019].
+In this paper, we introduce a new algorithm for computing
+approximate Nash equilibria. Like XFP, best responses are
+computed at each iteration. Unlike XFP, players optimize their
+policies directly against their worst-case opponent. When us-
+ing tabular policies and ℓ2 projections after policy updates,
+the sequence of policies will contain an ϵ-Nash equilibrium,
+unlike CFR and XFP that only converge-in-average. Our algo-
+rithm works well with function approximation, as the problem
+can be expressed directly as a policy gradient optimization.
+Our experiments show convergence rates comparable to XFP
+and CFR in the tabular setting, exhibit generalization over the
+state space using neural networks in four different games.
+At the time of original submission, we were unaware of a
+similar algorithm recently presented at the Deep RL Work-
+shop NeurIPS 2018: Self-Play Against a Best Response
+(SPAR) [Tang et al., 2018]. The work we present in this
+paper was done independently. In this paper, we provide con-
+vergence guarantees, as well as results in both the tabular and
+neural network cases. We do so on four benchmark games
+(both commonly used poker benchmarks used in [Tang et al.,
+arXiv:1903.05614v4  [cs.AI]  12 Jun 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+2018] and two additional games), whereas results of SPAR
+focus on the sample-based setting not covered in this paper.
+2
+Background and Terminology
+An extensive-form game describes a sequential interaction
+between players i ∈{1, 2, · · · , n} ∪{c}, where c is consid-
+ered a special player called chance with a ﬁxed stochastic
+policy that determines the transition probabilities given states
+and actions. We will often use −i to refer to all the opponents
+of i. In this paper, we focus on the n = 2 player setting.
+The game starts in the empty history h = ∅. On each turn,
+a player i chooses an action a ∈Ai, changing the history
+to h′ = ha. Here h is called a preﬁx history of h′, denoted
+h ⊏h′. The full history is sometimes also called a ground
+state because it uniquely identiﬁes the true state, since chance’s
+actions are included. In poker, for example, a ground state
+would include all the players’ private cards. We deﬁne an
+information state s ∈S for player i as the state as perceived
+by an agent which is consistent with its observations. For-
+mally, each s is a set of histories, speciﬁcally h, h′ ∈s ⇔
+the sequence of of player i’s observations along h and h′ are
+equal. In poker, an information state groups together all the
+histories that differ only in the private cards of −i. Denote Z
+the set of terminal histories, each corresponding to the end of
+a game, and a utility to each player ui(z) for z ∈Z. We also
+deﬁne τ(s) as the player whose turn it is at s, and Z(h) the
+subset of terminal histories that share h as a preﬁx.
+Since players cannot observe the ground state h, policies
+are deﬁned as πi : Si →∆(Ai), where ∆(Ai) is the set of
+probability distributions over Ai. Each player tries to max-
+imize their expected utility given the initial starting history
+∅. We assume ﬁnite games, so every history h is bounded in
+length. The expected value of a joint policy π (all players’
+policies) for player i is deﬁned as
+vi,π = Ez∼π[ui(z)],
+(1)
+where the terminal histories z ∈Z are composed of actions
+drawn from the joint policy. We also deﬁne state-action values
+for joint policies. The value qi,π(s, a) represents the expected
+return starting at state s, taking action a, and playing π:
+qi,π(s, a) =Ez∼π[ui(z) | h ∈s, ha ⊑z]
+=
+X
+h∈s,z∈Z(h)
+Pr(h|s)ui(z)
+=
+P
+h∈s ηπ(h)qi,π(h, a)
+P
+h∈s ηπ(h)
+,
+(2)
+where qi,π(h, a)
+=
+Ez∼π[ui(z) | ha
+⊑
+z]
+=
+P
+h∈s,z∈Z(h) ηπ(h, z)ui(z) is the expected utility of the
+ground state-action pair (h, a), and ηπ(h) is the probability of
+reaching h under the policy π. We make the common assump-
+tion that players have perfect recall, i.e. they do not forget
+anything they have observed while playing. Under perfect
+recall, the distribution of the states can be obtained only from
+the opponents’ policies using Bayes’ rule (see [Srinivasan et
+al., 2018, Section 3.2]).
+Each player i tries to ﬁnd a policy that maximizes their own
+value vi,π. However, this is difﬁcult to do independently since
+the value depends on the joint policy, not just player i’s policy.
+A best response policy for player i is deﬁned to be bi(π−i) ∈
+BR(π−i) = {πi | vi,(πi,π−i) = maxπ′
+i vi,(π′
+i,π−i)}. Given a
+joint policy π, the exploitability of a policy π−i is how much
+the other player could gain if they switched to a best response:
+δi(π) = maxπ′
+i vi,(π′
+i,π−i) −vi,π. In two-player zero-sum
+games, an ϵ-minmax (or ϵ-Nash equilibrium) policy is one
+where maxi δi(π) ≤ϵ. A Nash equilibrium is achieved when
+ϵ = 0. A common metric to measure the distance to Nash is
+NASHCONV(π) = P
+i δi(π).
+2.1
+Extensive-Form Fictitious Play (XFP)
+Extensive-form ﬁctitious play (XFP) is equivalent to standard
+ﬁctitious play, except that it operates in the extensive-form
+representation of the game [Heinrich et al., 2015]. In ﬁctitious
+play, the joint policy is initialized arbitrarily (e.g. uniform ran-
+dom distribution at each information state), and players learn
+by aggregating best response policies. The extensive-form
+Algorithm 1: Fictitious Play
+input :π0 — initial joint policy
+1 for t ∈{1, 2, · · · } do
+2
+for i ∈{1, . . . , n} do
+3
+Compute a best response bt
+i(πt−1
+−i )
+4
+Update average policy πt to include bt
+i
+version, XFP, requires game-tree traversals to compute the
+best responses and speciﬁc update rules that account for the
+reach probabilities to ensure that the updates are equivalent to
+the classical algorithm, as described in [Heinrich et al., 2015,
+Section 3]. Fictitious play converges to a Nash equilibrium
+asymptotically in two-player zero-sum games. Sample-based
+approximations to the best response step have also been devel-
+oped [Heinrich et al., 2015] as well as function approximation
+methods to both steps [Heinrich and Silver, 2016]. Both steps
+have also been generalized to other best response algorithms
+and meta-strategy combinations [Lanctot et al., 2017].
+2.2
+Counterfactual Regret Minimization (CFR)
+CFR decomposes the full regret computation over the tree
+into per information-state regret tables and updates [Zinkevich
+et al., 2008]. Each iteration traverses the tree to compute
+the local values and regrets, updating cumulative regret and
+average policy tables, using a local regret minimizer to derive
+the current policies at each information state.
+The quantities of interest are counterfactual values, which
+are similar to Q-values, but differ in that they weigh
+only the opponent’s reach probabilities, and are not nor-
+malized.
+Formally, let η−i,π(h) be only the opponents’
+contributions to the probability of reaching h under π.
+Then, similarly to equation 2, we deﬁne counterfactual val-
+ues: qc
+i,π(s, a) = P
+h∈s η−i,π(h)qi,π(h, a), and vc
+i,π(s) =
+P
+a∈Ai πi(s, a)qc
+i,π(s, a). On each iteration k, with a joint
+policy πk, CFR computes a counterfactual regret r(s, a) =
+qc
+i,πk(s, a) −vc
+i,πk(s) for all information states s, and a new
+policy from the cumulative regrets of (s, a) over the iter-
+ations using regret-matching [Hart and Mas-Colell, 2000].
+
+================================================================================
+PAGE 3
+================================================================================
+
+The average policies converge to an ϵ-Nash equilibrium in
+O(|Si|2|Ai|/ϵ2) iterations.
+CFR Versus a Best Response Oracle (CFR-BR)
+Instead of both players employing CFR (CFR-vs-CFR), each
+player can use CFR versus their worst-case (best response)
+opponent, i.e. simultaneously running CFR-vs-BR and BR-
+vs-CFR. This is the main idea behind counterfactual regret
+minimization against a best response (CFR-BR) algorithm [Jo-
+hanson et al., 2012]. The combined average policies of the
+CFR players is also guaranteed to converge to an ϵ-Nash equi-
+librium. In fact, the current strategies also converge with high
+probability. Our convergence analyses are based on CFR-BR,
+showing that a policy gradient versus a best responder also
+converges to an ϵ-Nash equilibrium.
+2.3
+Policy Gradients in Games
+We consider policies πθ = (πi,θi)i each policy are parameter-
+ized by a vector of parameter (θi)i = θ. Using the likelihood
+ratio method, the gradient of vi,πθ with respect to the vector
+of parameters θi is:
+∇θivi,πθ =
+X
+s∈Si
+ X
+h∈s
+ηπ(h)
+! X
+a
+∇θiπi,θi(s, a)qi,πθ(s, a)
+(3)
+This result can be seen as an extension of the policy gradi-
+ent Theorem [Sutton et al., 2000; Glynn and L’ecuyer, 1995;
+Williams, 1992; Baxter and Bartlett, 2001] to imperfect infor-
+mation games and has been used under several forms: for a
+detailed derivation, see [Srinivasan et al., 2018, Appendix D].
+The critic (qi,πθ) can be estimated in many ways (Monte
+Carlo Return [Williams, 1992] or using a critic for instance
+in [Srinivasan et al., 2018] in the context of games. Then:
+θi
+←
+θi + α
+K
+X
+l=0
+1i=τ(sl)
+X
+a
+∇θiπi,θi(sl, a)ˆqi,πθ(sl, a),
+where α is the learning rate used by the algorithm and
+ˆqi,πθ(sl, a) is the estimation of the return used.
+3
+Exploitability Descent
+Exploitability Descent (ED) follows the basic form of the clas-
+sic convex-concave optimization problem for solving matrix
+games [Gale et al., 1951; Boyd and Vandenberghe, 2004].
+Conceptually, the algorithm is uncomplicated and shares the
+outline of ﬁctitious play: on each iteration, there are two steps
+that occur for each player. The ﬁrst step is identical to ﬁcti-
+tious play: compute the best response to each player’s policy.
+The second step then performs gradient ascent on the policy
+to increase each player’s utility against the respective best re-
+sponder (aiming to decrease each player’s exploitability). The
+change in the second step is important for two reasons. First, it
+leads to a convergence of the policies that are being optimized
+without having to compute an explicit average policy, which
+is complex in the sequential setting. Secondly, the policies
+can now be easily parameterized (i.e. using e.g. deep neural
+Algorithm 2: Exploitability Descent (ED)
+input :π0 — initial joint policy
+1 for t ∈{1, 2, · · · } do
+2
+for i ∈{1, · · · , n} do
+3
+Compute a best response bt
+i(πt−1
+−i )
+4
+for i ∈{1, · · · , n}, s ∈Si do
+5
+Deﬁne bt
+−i = {bt
+j}j̸=i
+6
+Let qb(s) = VALUESVSBRS(πt−1
+i
+(s), bt
+−i)
+7
+πt
+i(s) = GRADASCENT(πt−1
+i
+(s), αt, qb(s))
+networks) and trained using policy gradient ascent without
+storing a large buffer of previous data.
+The general algorithm is outlined in Algorithm 2, where αt
+the learning rate on iteration t. Two steps (lines 6 and 7) are
+intentionally unspeciﬁed: we will show properties for two spe-
+ciﬁc instantiations of this general ED algorithm. The quantity
+qb refers to a set of expected values for player i = τ(s), one
+for each action at s using πt−1
+i
+against a set of individual best
+responses. The GRADIENTASCENT update step unspeciﬁed
+for now as we will describe several forms, but the main idea
+is to increase/decrease the probability of higher/lower utility
+actions via the gradients of the value functions, and project
+back to the space of policies.
+3.1
+Tabular ED with q-Values and ℓ2 Projection
+For a vector of |A| real numbers θs, deﬁne the simplex as
+∆s = {θs,a | θs ≥0, P
+a θs,a = 1}, and the ℓ2 projection as
+Πℓ2(θs) = argminθ′
+s∈∆s ||θ′
+s −θs||2.
+Let πθ be a joint policy parameterized by θ, and πθi refer
+to the portion of player i’s parameters (i.e. in tabular form
+{θs | τ(s) = i}). Here each parameter is a probability of
+an action at a particular state: θs,a = πθ(s, a). We refer to
+TabularED(q, ℓ2) as an instance of exploitability descent with
+qb(s) = {qi,(πt−1
+θ
+,bt
+−i)(s, a)}a∈A,
+(4)
+and the policy gradient ascent update deﬁned to be
+θt
+s
+=
+Πℓ2
+ θt−1
+s
++ αt⟨∇θsπt−1
+θ
+(s), qb(s)⟩
+
+=
+Πℓ2
+ θt−1
+s
++ αtqb(s)
+
+,
+(5)
+where the Jacobian ∇θsπt−1
+θ
+(s) is an identity matrix because
+each parameter θs,a corresponds directly to the probability
+πθ(s, a), and ⟨·, ·⟩is the usual matrix inner product.
+3.2
+Tabular ED with Counterfactual Values and
+Softmax Transfer Function
+For some vector of real numbers, θs, deﬁne softmax(θs) =
+{Πsm(θs)}a = {exp(θs,a)/ P
+a′ exp(θs,a′)}a. Re-using the
+tabular policy notation from the previous section, we now
+deﬁne a different instance of exploitability descent. We re-
+fer to TabularED(qc, softmax) as the algorithm that speciﬁes
+πθ(s) = Πsm(θs),
+qb(s) = {qc
+i,π((πt−1
+θ
+, bt
+−i), s, a)}a∈A,
+(6)
+and the policy parameter update as
+θt
+s = θt−1
+s
++ αt⟨∇θsπt−1
+θ
+(s), qb(s)⟩,
+(7)
+where ∇θsπt−1
+θ
+(s) represents the Jacobian of softmax.
+
+================================================================================
+PAGE 4
+================================================================================
+
+3.3
+Convergence Analyses
+We now analyze the convergence guarantees of ED. We give
+results for two cases: ﬁrst, in cyclical perfect information
+games and Markov games, and secondly imperfect information
+games. All the proofs are found in the Appendix A.
+Cyclical Perfect Information Games and Markov Games
+The following result extends the policy gradient theorem [Sut-
+ton et al., 2000; Glynn and L’ecuyer, 1995; Williams, 1992;
+Baxter and Bartlett, 2001] to the zero-sum two-player case.
+It proves that a generalized gradient of the worst-case value
+function can be estimated from experience as in the single
+player case.
+Theorem 1 (Policy Gradient in the Worst Case). The gradient
+of policy πθi’s value, vi,(πθi,b), against a best response, β .=
+b−i(πθi) ∈BR(πθi) is a generalized gradient (see [Clarke,
+1975]) of πθi’s worst-case value function,
+∇θivi,(πθi,b−i(πθi)) ∈∂min
+π−i vi,(πθi,π−i).
+All of the proofs are found in Appendix A of the technical
+report version of the paper [Lockhart et al., 2019].
+This theorem is a natural extension of the policy gradient
+theorem to the zero-sum two-player case. As in policy gra-
+dient, this process is only guaranteed to converge to a local
+maximum of the worst case value minπ−i vi,(πθi,π−i) of the
+game but not necessarily to an equilibrium of the game. An
+equilibrium of the game is reached when the two following
+conditions are met simultaneously: (1) if the policy is tabular
+and (2) if all states are visited with at least some probability
+for all policies. This statement is proven in Appendix D.
+The method is called exploitability descent because policy
+gradient in the worst case minimizes exploitability. In a two-
+player, zero-sum game, if both players independently run ED,
+NASHCONV is locally minimized.
+Lemma 1. In the two-player zero-sum case, simultaneous pol-
+icy gradient in the worst case locally minimizes NASHCONV.
+Imperfect Information Games
+We now examine convergence guarantees in the imperfect
+information setting. There have two main techniques used
+to solve adversarial games in this case: the ﬁrst is to rely on
+the sequence-form representation of policies which makes the
+optimization problem convex [Koller et al., 1994; Hoda et al.,
+2007]. The second is to weight the values by the appropriate
+reach probabilities, and employ local optimizers [Zinkevich et
+al., 2008; Johanson et al., 2012]. Both take into account the
+probability of reaching information states, but the latter allows
+a convenient tabular policy representation.
+We prove ﬁnite time exploitability bounds for TabularED(q,
+ℓ2), and we relate TabularED(qc, softmax) to a similar algo-
+rithm that also has ﬁnite time bounds.
+The convergence analysis is built upon two previous results:
+the ﬁrst is CFR-BR [Johanson et al., 2012]. The second is a
+very recent result that relates policy gradient optimization in
+imperfect information games to CFR [Srinivasan et al., 2018].
+The result here is also closely related to the optimization
+against a worst-case opponent [Waugh and Bagnell, 2014,
+Theorem 4], except our policies are expressed in tabular
+(i.e. behavioral) form rather than the sequence form.
+Case: TabularED(q, ℓ2). Recall that the parameters θ =
+{θs,a}s∈S,a∈A correspond to the tabular policy. For conve-
+nience, let θs = {θs,a}a∈A.
+We now present the main theorem1, which states that if
+both players optimize their policies using TabularED(q, ℓ2), it
+will generate policies with decreasing regret, which combined
+form an approximate Nash equilibrium.
+Theorem 2. Let TabularED(q, ℓ2) be described as in Sec-
+tion 3.1 using tabular policies and the update rule in Def-
+inition 1. In a two-player zero-sum game, if each player
+updates their policy simultaneously using TabularED(q, ℓ2), if
+∀s, a ∈S × A : θs,a > 0 and αt = t−1
+2 , then for each player
+i: after T iterations, a policy π∗
+i ∈{π1
+i , · · · , πT
+i } will have
+been generated such that π∗
+i is i’s part of a 2ϵ
+T -Nash equilib-
+rium, where ϵ = |Si|
+√
+T + (
+√
+T −1
+2)|Ai|(∆ui)2
++O(T),
+and ∆u = maxz,z′∈Z(ui(z) −ui(z′)).
+ED is computing best responses each round already, so it is
+easy to track the best iterate: it will simply be the one with the
+highest expected value versus the opponent’s best response.
+However, because of the O(T) term, TabularED(q, ℓ2) may
+not converge to an equilibrium, whereas this is guaranteed
+when using counterfactual values qc (see below).
+The reasoning behind the proof can also be applied to the
+original CFR-BR theorem, so we present an improved guaran-
+tee, whereas the original CFR-BR theorem made a probabilis-
+tic guarantee.
+Corollary 1. (Improved [Johanson et al., 2012, Theorem 4]) If
+player i plays T iterations of CFR-BR, then it will have gener-
+ated a π∗
+i ∈{π1, π2, · · · , πT }, where π∗
+i is a 2ϵ-equilibrium,
+where ϵ is deﬁned as in [Johanson et al., 2012, Theorem 3].
+The best iterate can be tracked in the same way as ED, and
+the convergence is guaranteed.
+Remark 1. When using q-values, the values are normalized
+by a quantity, B−i(π, s), that depends on the opponents’ poli-
+cies [Srinivasan et al., 2018, Section 3.2]. Therefore, the regret
+bound is undeﬁned when B−i(π, s) = 0, which can happen
+when an opponent no longer plays to reach s.
+Case: TabularED(qc, ℓ2). Instead of using q-values, we
+can implement ED with counterfactual values. In this case,
+TabularED with the ℓ2 projection becomes CFR-BR(GIGA),
+which provably converges to approximate equilibria and avoids
+the issued discussed in Remark 1.
+Theorem 3. Let TabularED(qc, ℓ2) be described as in Sec-
+tion 3.1 using tabular policies and the following update rule:
+πt
+i(s) = Πℓ2
+ πt−1
+i
+(s) + αtqc,b(s)
+
+.
+Then, the Theorem 2 statement, excluding the O(T) term, also
+holds for TabularED(qc, ℓ2) .
+1Note that this theorem is different than the one presented in the
+original version of this work. Please see Appendix E for a discussion
+of the differences.
+
+================================================================================
+PAGE 5
+================================================================================
+
+Case: TabularED(qc, softmax) We now relate TabularED
+with counterfactual values and softmax policies closely to an
+algorithm with known ﬁnite time convergence bounds. For
+details, see Appendix C.
+TabularED(qc, softmax) is still a policy gradient algorithm:
+it differentiates the policy (i.e. softmax function) with respect
+to its parameters, and updates in the direction of higher value.
+With two subtle changes to the overall process, we can show
+that the algorithm would become CFR-BR using hedge [Fre-
+und and Schapire, 1997] as a local regret minimizer. CFR with
+hedge is known to have a better bound, but has typically not
+performed as well as regret matching in practice, though it has
+been shown to work better when combined with pruning based
+on dynamic probability thresholding [Brown et al., 2017].
+Instead of policy gradient, one can use a softmax transfer
+function over the the sum of action values (or regrets) over
+time, which are the gradients of the value function with respect
+to the policy. Accumulating the gradients in this way, the algo-
+rithm can be recognized as Mirror Descent [Nemirovsky and
+Yudin, 1983], which also coincides with hedge given the soft-
+max transfer [Beck and Teboulle, 2003]. When using the coun-
+terfactual values, ED then turns into CFR-BR(hedge), which
+converges for the same reasons as CFR-BR(regret-matching).
+We do not have a ﬁnite time bound of the exploitability of
+TabularED(qc, softmax) as we do for the same algorithm with
+an ℓ2 projection or CFR-BR(hedge). But since TabularED(qc,
+softmax) is a policy gradient algorithm, its policy will be
+adjusted toward a local optimum upon each update and will
+converge at that point when the gradient is zero. We use this
+algorithm because the policy gradient formulation allows for
+easily-applicable general function approximation.
+4
+Experimental Results
+We now present our experimental results. We start by com-
+paring empirical convergence rates to XFP and CFR in the
+tabular setting, following by convergence behavior when train-
+ing neural network functions to approximate the policy.
+In our initial experiments, we found that using q-values led
+to plateaus in convergence in some cases, possibly due to nu-
+merical instability caused by the problem outlined in Remark 1.
+Therefore, we present results only using TabularED(qc, soft-
+max), which for simplicity we refer to as TabularED for the
+remainder of this section. We also found that the algorithm
+converged faster with slightly higher learning rates than the
+ones suggested by Section 3.3.
+4.1
+Experiment Domains
+Our experiments are run across four different imperfect infor-
+mation games. We provide very brief descriptions here; see
+Appendix B as well as [Kuhn, 1950; Southey et al., 2005] and
+[Lanctot, 2013, Chapter 3] for more detail.
+Kuhn poker is a simpliﬁed poker game ﬁrst proposed by
+Harold Kuhn [Kuhn, 1950] Leduc poker is signiﬁcantly larger
+game with two rounds and a 6-card deck in two suits, e.g.
+{JS,QS,KS, JH,QH,KH}. Liar’s Dice(1,1) is dice game where
+each player gets a single private die, rolled at the start of the
+game, and players proceed to bid on the outcomes of all dice in
+the game. Goofspiel is a card game where players try to obtain
+point cards by bidding simultaneously. We use an imperfect
+information variant where bid cards are unrevealed.
+4.2
+Convergence Results
+We now present empirical convergence rates to ϵ-Nash equi-
+libria. The main results are depicted in Figure 1.
+Figure 1: Extensive-form ﬁctitious play (XFP), CFR, tabular and
+neural-net ED. The y-axis is NASHCONV deﬁned in Section 2, and
+the x-axis is number of iterations, both in log-scale.
+For the neural network experiments, we use a single policy
+network for both players, which takes as input the current state
+of the game and whose output is a softmax distribution over
+the actions of the game. The state of the game is represented
+in a game-dependent fashion as a ﬁxed-size vector of between
+11 and 52 binary bits, encoding public information, private
+information, and the game history.
+The neural network consists of a number of fully-connected
+hidden layers, each with the same number of units and with
+rectiﬁed linear activation functions after each layer. A linear
+output layer maps from the ﬁnal hidden layer to a value per ac-
+tion. The values for the legal actions are selected and mapped
+to a policy using the softmax function.
+At each step, we evaluate the policy for every state of the
+game, compute a best response to it, and evaluate each ac-
+tion against the best response. We then perform a single
+gradient descent step on the loss function: −P
+s πi(s) ·
+ qb(s) −B(s)
+
++ wr 1
+n
+P
+i θ2
+i , where the ﬁnal term is a regu-
+larization for all the neural network weights, and the baseline
+B(s) is a computed constant (i.e. it does not contribute to
+the gradient calculation) with B(s) = πi(s) · qb(s). We per-
+formed a sweep over the number of hidden layers (from 1 to 5),
+the number of hidden units (64, 128 or 256), the regularization
+weight (10−7, 10−6, 10−5, 10−4), and the initial learning rate
+
+================================================================================
+PAGE 6
+================================================================================
+
+(powers of 2). The plotted results show the best values from
+this sweep for each game.
+4.3
+Discussion
+There are several interesting observations to make about the
+results. First, the convergence of the neural network policies
+is more erratic than the tabular counterparts. However, in two
+games the neural network policies have learned more accurate
+approximate equilibria than any of the tabular algorithms for
+the same number of iterations. The network could be general-
+izing across the state space (discovering patterns) in a way that
+is not possible in the tabular case, despite raw input features.
+Although Tabular ED and XFP have roughly the same con-
+vergence rate, the respective function approximation versions
+have an order of magnitude difference in speed, with Neural
+ED reaching an exploitability of 0.08 in Leduc Poker after 105
+iterations, a level which NFSP reaches after approximately
+106 iterations [Heinrich and Silver, 2016]. Neural ED and
+NFSP are not directly comparable as NFSP is computing an
+approximate equilibrium using sampling and RL while ED
+uses true best response. However, NFSP uses a reservoir buffer
+dataset of 2 million entries, whereas this is not required in ED.
+5
+Conclusion
+We introduce Exploitability Descent (ED) that optimizes its
+policy directly against worst-case opponents. In cyclical per-
+fect information and Markov games, we prove that ED policies
+converge to strong policies that are unexploitable in the tab-
+ular case. In imperfect information games, we also present
+ﬁnite time exploitability bounds for tabular policies. While
+the empirical convergence rates using tabular policies are com-
+parable to previous algorithms, the policies themselves prov-
+ably converge. So, unlike XFP and CFR, there is no need to
+compute the average policy. Neural network function approx-
+imation is applicable via direct policy gradient ascent, also
+avoiding domain-speciﬁc abstractions, or the need to store
+large replay buffers of past experience, as in neural ﬁctitious
+self-play [Heinrich and Silver, 2016], or a set of past networks,
+as in PSRO [Lanctot et al., 2017].
+In some of our experiments, neural networks learned lower-
+exploitability policies than the tabular counterparts, which
+could be an indication of strong generalization potential by
+recognizing similar patterns across states. There are interesting
+directions for future work: using approximate best responses
+and sampling trajectories for the policy optimization in larger
+games where enumerating the trajectories is not feasible.
+Acknowledgments
+We would like to thank Neil Burch, Johannes Heinrich, and
+Martin Schmid for feedback. Dustin Morrill was supported by
+The Alberta Machine Intelligence Institute (Amii) and Alberta
+Treasury Branch (ATB) during the course of this research.
+References
+[Baxter and Bartlett, 2001] Jonathan Baxter and Peter L
+Bartlett. Inﬁnite-horizon policy-gradient estimation. Jour-
+nal of Artiﬁcial Intelligence Research, 15:319–350, 2001.
+[Beck and Teboulle, 2003] Amir Beck and Marc Teboulle.
+Mirror descent and nonlinear projected subgradient meth-
+ods for convex optimization. Operations Research Letters,
+31(3):167–175, May 2003.
+[Bowling et al., 2015] Michael
+Bowling,
+Neil
+Burch,
+Michael Johanson, and Oskari Tammelin. Heads-up Limit
+Hold’em Poker is solved. Science, 347(6218):145–149,
+January 2015.
+[Boyd and Vandenberghe, 2004] Stephen Boyd and Lieven
+Vandenberghe. Convex Optimization. Cambridge Univer-
+sity Press, 2004.
+[Brown and Sandholm, 2017] Noam Brown and Tuomas
+Sandholm. Superhuman AI for heads-up no-limit poker:
+Libratus beats top professionals. Science, 360(6385), De-
+cember 2017.
+[Brown et al., 2017] Noam Brown, Christian Kroer, and Tuo-
+mas Sandholm. Dynamic thresholding and pruning for
+regret minimization. In Proceedings of the AAAI Confer-
+ence on Artiﬁcial Intelligence (AAAI), 2017.
+[Brown et al., 2019] Noam Brown, Adam Lerer, Sam Gross,
+and Tuomas Sandholm. Deep counterfactual regret mini-
+mization. In Proceedings of the Thirty-sixth International
+Conference on Machine Learning (ICML), 2019. Full tech-
+nical report available at http://arxiv.org/abs/1811.00164.
+[Campbell et al., 2002] M. Campbell, A. J. Hoane, and
+F. Hsu.
+Deep blue.
+Artiﬁcial Intelligence, 134:57–83,
+2002.
+[Clarke, 1975] Frank H Clarke. Generalized gradients and
+applications. Transactions of the American Mathematical
+Society, 205:247–262, 1975.
+[Freund and Schapire, 1997] Yoav Freund and Robert E
+Schapire. A decision-theoretic generalization of on-line
+learning and an application to boosting. Journal of com-
+puter and system sciences, 55(1):119–139, 1997.
+[Gale et al., 1951] D. Gale, H.W. Kuhn, and A.W. Tucker.
+Linear programming and the theory of games. In T.C. Koop-
+mans et al., editor, Activity Analysis of Production and
+Allocation, pages 317–329. Wiley: New York, 1951.
+[Glynn and L’ecuyer, 1995] Peter
+W
+Glynn
+and
+Pierre
+L’ecuyer. Likelihood ratio gradient estimation for stochas-
+tic recursions. Advances in applied probability, 1995.
+[Hart and Mas-Colell, 2000] S. Hart and A. Mas-Colell. A
+simple adaptive procedure leading to correlated equilibrium.
+Econometrica, 68(5):1127–1150, 2000.
+[Hazan, 2015] Elad Hazan. Introduction to online convex
+optimization. Foundations and Trends in Optimization,
+2(3–4):157–325, 2015.
+[Heinrich and Silver, 2016] Johannes Heinrich and David
+Silver.
+Deep reinforcement learning from self-play in
+imperfect-information games.
+CoRR, abs/1603.01121,
+2016.
+[Heinrich et al., 2015] Johannes Heinrich, Marc Lanctot, and
+David Silver. Fictitious self-play in extensive-form games.
+In ICML 2015, 2015.
+
+================================================================================
+PAGE 7
+================================================================================
+
+[Hoda et al., 2007] S. Hoda, A. Gilpin, and J. Pe na.
+A
+gradient-based approach for computing Nash equilibria
+of large sequential games.
+Optimization Online, July
+2007. http://www.optimization-online.org/DB\ HTML/
+2007/07/1719.html.
+[Johanson et al., 2012] M. Johanson, N. Bard, N. Burch, and
+M. Bowling. Finding optimal abstract strategies in exten-
+sive form games. In Proceedings of the Twenty-Sixth Con-
+ference on Artiﬁcial Intelligence (AAAI), pages 1371–1379,
+2012.
+[Koller et al., 1994] D. Koller, N. Megiddo, and B. von Sten-
+gel. Fast algorithms for ﬁnding randomized strategies in
+game trees. In Proceedings of the 26th ACM Symposium on
+Theory of Computing (STOC ’94), pages 750–759, 1994.
+[Kuhn, 1950] H. W. Kuhn. Simpliﬁed two-person Poker. Con-
+tributions to the Theory of Games, 1:97–103, 1950.
+[Lanctot et al., 2017] Marc Lanctot, Vinicius Zambaldi, Au-
+drunas Gruslys, Angeliki Lazaridou, Karl Tuyls, Julien
+Perolat, David Silver, and Thore Graepel. A uniﬁed game-
+theoretic approach to multiagent reinforcement learning. In
+Advances in Neural Information Processing Systems, 2017.
+[Lanctot, 2013] Marc Lanctot. Monte Carlo Sampling and
+Regret Minimization for Equilibrium Computation and
+Decision-Making in Large Extensive Form Games. PhD
+thesis, Department of Computing Science, University of
+Alberta, Edmonton, Alberta, Canada, June 2013.
+[Lockhart et al., 2019] Edward Lockhart,
+Marc Lanctot,
+Julien P´erolat, Jean-Baptiste Lespiau, Dustin Morrill, Fin-
+barr Timbers, and Karl Tuyls. Computing approximate
+equilibria in sequential adversarial games by exploitability
+descent. CoRR, abs/1903.05614, 2019.
+[Moravˇc´ık et al., 2017] Matej Moravˇc´ık, Martin Schmid,
+Neil Burch, Viliam Lis´y, Dustin Morrill, Nolan Bard,
+Trevor Davis, Kevin Waugh, Michael Johanson, and
+Michael Bowling. Deepstack: Expert-level artiﬁcial in-
+telligence in heads-up no-limit poker. Science, 358(6362),
+October 2017.
+[Nemirovsky and Yudin, 1983] Arkadii
+Semenovich
+Ne-
+mirovsky and David Borisovich Yudin.
+Problem
+complexity and method efﬁciency in optimization. 1983.
+[Rubin and Watson, 2011] J. Rubin and I. Watson. Computer
+poker: A review. Artiﬁcial Intelligence, 175(5–6):958–987,
+2011.
+[Shalev-Shwartz and others, 2012] Shai Shalev-Shwartz et al.
+Online learning and online convex optimization. Founda-
+tions and Trends R⃝in Machine Learning, 4(2):107–194,
+2012.
+[Shoham and Leyton-Brown, 2009] Y.
+Shoham
+and
+K. Leyton-Brown.
+Multiagent Systems:
+Algorithmic,
+Game-Theoretic, and Logical Foundations. Cambridge
+University Press, 2009.
+[Silver et al., 2016] David Silver, Aja Huang, Chris J. Maddi-
+son, Arthur Guez, Laurent Sifre, George van den Driessche,
+Julian Schrittwieser, Ioannis Antonoglou, Veda Panneer-
+shelvam, Marc Lanctot, Sander Dieleman, Dominik Grewe,
+John Nham, Nal Kalchbrenner, Ilya Sutskever, Timothy
+Lillicrap, Madeleine Leach, Koray Kavukcuoglu, Thore
+Graepel, and Demis Hassabis.
+Mastering the game of
+Go with deep neural networks and tree search. Nature,
+529:484—-489, 2016.
+[Silver et al., 2018] David Silver, Thomas Hubert, Julian
+Schrittwieser, Ioannis Antonoglou, Matthew Lai, Arthur
+Guez, Marc Lanctot, Laurent Sifre, Dharshan Kumaran,
+Thore Graepel, Timothy Lillicrap, Karen Simonyan, and
+Demis Hassabis. A general reinforcement learning algo-
+rithm that masters chess, shogi, and Go through self-play.
+Science, 632(6419):1140–1144, 2018.
+[Southey et al., 2005] Finnegan Southey, Michael Bowling,
+Bryce Larson, Carmelo Piccione, Neil Burch, Darse
+Billings, and Chris Rayner. Bayes’ bluff: Opponent mod-
+elling in poker. In Proceedings of the Twenty-First Confer-
+ence on Uncertaintyin Artiﬁcial Intelligence (UAI), pages
+550–558, 2005.
+[Srinivasan et al., 2018] Sriram Srinivasan, Marc Lanctot,
+Vinicius Zambaldi, Julien P´erolat, Karl Tuyls, R´emi Munos,
+and Michael Bowling. Actor-critic policy optimization in
+partially observable multiagent environments. In Advances
+in Neural Information Processing Systems, 2018.
+[Sutton and Barto, 2018] R. Sutton and A. Barto. Reinforce-
+ment Learning: An Introduction. MIT Press, 2nd edition,
+2018.
+[Sutton et al., 2000] R. S. Sutton, D. McAllester, S. Singh,
+and Y. Mansour. Policy gradient methods for reinforcement
+learning with function approximation. In Advances in Neu-
+ral Information Processing Systems 12, pages 1057–1063.
+MIT Press, 2000.
+[Tang et al., 2018] Jie Tang, Keiran Paster, and Pieter Abbeel.
+Equilibrium ﬁnding via asymmetric self-play reinforce-
+ment learning. In Deep Reinforcement Learning Workshop
+NeurIPS 2018, 2018.
+[Waugh and Bagnell, 2014] Kevin Waugh and J. Andrew
+Bagnell. A uniﬁed view of large-scale zero-sum equilib-
+rium computation. CoRR, abs/1411.5007, 2014.
+[Waugh et al., 2015] Kevin Waugh, Dustin Morrill, J. An-
+drew Bagnell, and Michael Bowling. Solving games with
+functional regret estimation. In Proceedings of the AAAI
+Conference on Artiﬁcial Intelligence, 2015.
+[Williams, 1992] Ronald J Williams.
+Simple statistical
+gradient-following algorithms for connectionist reinforce-
+ment learning. Machine learning, 8(3-4):229–256, 1992.
+[Zinkevich et al., 2008] M.
+Zinkevich,
+M.
+Johanson,
+M. Bowling, and C. Piccione.
+Regret minimization in
+games with incomplete information. In Advances in Neural
+Information Processing Systems 20 (NIPS 2007), 2008.
+[Zinkevich, 2003] M. Zinkevich. Online convex program-
+ming and generalized inﬁnitesimal gradient ascent. In Pro-
+ceedings of Twentieth International Conference on Machine
+Learning (ICML-2003), 2003.
+Appendices
+
+================================================================================
+PAGE 8
+================================================================================
+
+A
+Proofs
+A.1
+Cyclical Perfect Information Games and
+Markov Games
+Proof of Theorem 1. The proof uses tools from the non-
+smooth analysis to properly handle gradients of a non-smooth
+function. We use the notion of generalized gradients deﬁned
+in [Clarke, 1975]. The generalized gradient of a Lipschitz func-
+tion is the convex hull of the limits of the form lim ∇f(x+hi)
+where hi →0. The only assumption we will require is that
+the parameters of our policy θi remains in a compact set Θi
+and that vi,(πθi,π−i) is differentiable with respect to θi for all
+π−i.
+More precisely we use [Clarke, 1975, Theorem 2.1] to state
+our result. The theorem requires the function to be uniformly
+semi-continuous which is the case if the policy is differentiable
+since the dependence of vi,(πθi,π−i) on π−i is polynomial. The
+function vi,(πθi,π−i) is Lipschitz with respect to (θi, π−i). The
+uniform continuity of ∇θivi,(πθi,π−i) comes from the fact that
+Θi is compact.
+Using [Clarke, 1975, Theorem 2.1], we have that
+∂minπ−i vi,(πθi,π−i) is the convex hull of {∇θivi,πθi,β|β ∈
+BR(πθi))}, so ∇θivi,πθi,β ∈∂minπ−i vi,(πθi,π−i).
+The proof follows by applying the policy gradient theo-
+rem [Baxter and Bartlett, 2001] to ∇θivi,πθi,β.
+Proof of Lemma 1. In
+a
+two-player,
+zero-sum
+game,
+NASHCONV reduces to the sum of exploitabilities:
+NASHCONV(πθi, πθ−i) =
+X
+i
+max
+π′
+i
+vi,(π′
+i,πθ−i) −vi,π
+=
+X
+i
+max
+π′
+i
+vi,(π′
+i,πθ−i) =
+X
+i
+−min
+π′
+i
+−vi,(π′
+i,πθ−i)
+= −(min
+π′
+1
+v2,(πθ2,π′
+1) + min
+π′
+2
+v1,(πθ1,π′
+2))
+so doing policy gradient in the worst case independently for
+all players locally minimizes the sum of exploitabilities and
+therefore NASHCONV. Formally we have2:
+∂θ
+X
+i
+max
+π′
+i
+vi,(π′i,π−i
+θi ) −vi,π
+(8)
+= −
+
+∂θ2 min
+π′
+1
+v2,(πθ2,π′
+1) + ∂θ2 min
+π′
+2
+v1,(πθ1,π′
+2)
+
+.
+A.2
+Imperfect Information Games
+Before we prove the main proof (of Theorem 2), we start with
+some deﬁnitions, a previous theorem, and a supporting lemma.
+Deﬁnition 1. Recall ∆s and Πℓ2 from Section 3.1. Deﬁne
+strong policy gradient policy iteration against speciﬁc oppo-
+nent(s), SPGPI(π−i), to be the process where player i up-
+dates their policy using state-localized gradient ascent while
+all other players use π−i, according to Eq 5.
+2Usually one would have ∂θ(f1 + f2) ⊂∂θf1 + ∂θf2. But
+since in our case the functions are deﬁned on two different sets of
+parameters, we have an equality.
+This is a form of strong policy gradient policy iteration
+(SPGPI) deﬁned in [Srinivasan et al., 2018, Theorem 2] that
+separates the optimization for each player. Also notice that an
+iteration of TabularED(q, ℓ2) is equivalent to n simultaneous
+applications of SPGPI(b−i(πi)).
+Deﬁnition 2. Suppose all players use a sequence of joint
+policies {π1, · · · , πT } over T iterations. Deﬁne player i’s
+regret after T iterations to be the difference in expected utility
+between the best possible policy in hindsight and the expected
+utility given the sequence of policies:
+RT
+i = max
+πi
+T
+X
+t=1
+
+vi,(πi,πt
+−i) −vi,πt
+
+.
+Theorem 4. [Srinivasan et al., 2018, Theorem 2] Suppose
+players play a ﬁnite game using joint policies {π1, · · · , πT }
+over T iterations.
+In a two-player zero-sum game, if
+∀s, a ∈S × A : θs,a > 0 and αt = t−1
+2 , then the re-
+gret of SPGPI(π−i) after T iterations is RT
+i
+≤ϵ, where
+ϵ = |Si|
+√
+T + (
+√
+T −1
+2)|Ai|(∆ui)2
++ O(T), and ∆u =
+maxz,z′∈Z(ui(z) −ui(z′)).
+Note that, despite the original application of policy gradi-
+ents in self-play, it follows from the original proof that the
+statement about the regret incurred by player i does not re-
+quire a speciﬁc algorithm generate the opponents’ policies: it
+is only a function of the speciﬁc sequence of opponent poli-
+cies. In particular, they could be best response policies, and so
+SPGPI(b−i(πi)) has the same regret guarantee.
+The following lemma states an optimality bound of the
+best iterate under time-independent loss functions equal to the
+average regret. The best strategy in a no-regret sequence of
+strategies then approaches an equilibrium strategy over time
+without averaging and without probabilistic arguments.
+Lemma 2. Denote [[T]] = {1, 2, · · · , T}. For any sequence
+of T iterates, {θt ∈Θ}t∈[[T ]], from decision set Θ, the regret
+of this sequence under loss, ℓ(θ) : Θ →ℜ, is
+RT =
+T
+X
+t=1
+ℓ(θt) −inf
+θ∗∈Θ
+T
+X
+t=1
+ℓ(θ∗).
+Then,
+the
+iterates
+with
+the
+lowest
+loss,
+ˆθ
+=
+argmint∈[[T ]] ℓ(θt), has an optimality gap bounded by
+the average regret:
+ℓ(ˆθ) −inf
+θ∗∈Θ ℓ(θ∗) ≤RT
+T .
+Proof. Since ℓis ﬁxed (not varying with t),
+RT
+=
+T
+X
+t=1
+ℓ(θt) −T inf
+θ∗∈Θ ℓ(θ∗)
+≥
+T( min
+t∈[[T ]] ℓ(θt) −inf
+θ∗∈Θ ℓ(θ∗))
+=
+T(ℓ(ˆθ) −inf
+θ∗∈Θ ℓ(θ∗)),
+and dividing by T yields the result.
+
+================================================================================
+PAGE 9
+================================================================================
+
+In ﬁnite games, we can replace the inf operation in Lemma 2
+with min when the decision set is the set of all possible strate-
+gies, since this set is closed.
+We now provide the proof of the main theorem.
+Proof of Theorem 2. The ﬁrst part of the proof follows the
+logic of the CFR-BR proofs [Johanson et al., 2012]. Unlike
+CFR-BR, we then use Lemma 2 to bound the quality of the
+best iterate.
+SPGPI(b−i(πi)), has regret for player i as described in The-
+orem 4. Deﬁne loss function, ℓi(πi) = −minπ−i vi,(πi,π−i),
+as the negated worst-case value for player i, like that described
+by [Waugh and Bagnell, 2014, Theorem 4]. Then by Lemma 2
+and Theorem 4 we have, for the best iterate:
+ℓi(π∗) −min
+π′
+i
+ℓi(π′
+i, π−i)
+≤
+RT
+T
+(9)
+≤
+ϵ
+T + O(1),
+(10)
+(11)
+so δi(π∗) ≤
+ϵ
+T + O(1), where δi(π) is the exploitability
+deﬁned in Section 2. The Nash equilibrium approximation
+bound is just the sum of the exploitabilities.
+The O(1) term here comes from the O(T) term in The-
+orem 4. When counterfactual values are used instead of q-
+values, the bound in Theorem 4 does not contain the O(T)
+term and hence there is no O(1) term. As a result Lemma 2
+can be used to obtain Corollary 1.
+Proof of Theorem 3. This update rule is identical to that of
+generalized inﬁnitesimal gradient ascent (GIGA) [Zinkevich,
+2003] at each information state with best response counter-
+factual values. CFR-BR(GIGA) therefore performs the same
+updates and the two algorithms coincide. With step sizes
+αt = t−1
+2 , 0 < t ≤T, each local GIGA instance has regret af-
+ter T iterations upper bounded by
+√
+T +(
+√
+T −1
+2)|Ai|(∆ui)2,
+where ∆u = maxz,z′∈Z(ui(z) −ui(z′)). Then, by the CFR
+Theorem [Zinkevich et al., 2008], the regret is bounded by
+RT
+i ≤|Si|
+√
+T + (
+√
+T −1
+2)|Ai|(∆ui)2
+
+.
+Speciﬁcally, the O(T) term is missing since counterfactual
+values are used instead of q-values, and the bound is instead
+inherited from the CFR theorem.
+B
+Longer Descriptions of Experiment
+Domains
+Kuhn poker is a simpliﬁed poker game ﬁrst proposed by
+Harold Kuhn [Kuhn, 1950]. Each player antes a single
+chip, and gets a single private card from a totally-ordered
+3-card deck, e.g.{J, Q, K}. There is a single betting
+round limited to one raise of 1 chip, and two actions:
+pass (check/fold) or bet (raise/call). If a player folds,
+they lose their commitment (2 if the player made a bet,
+otherwise 1). If neither player folds, the player with the
+higher card wins the pot (2, 4, or 6 chips). The utility
+for each player is deﬁned as the number of chips after
+playing minus the number of chips before playing.
+Leduc poker is signiﬁcantly larger game with two rounds
+and a 6-card deck in two suits, e.g.
+{JS,QS,KS,
+JH,QH,KH}. Like Kuhn, each player initially antes a
+single chip to play and obtains a single private card and
+there are three actions: fold, call, raise. There is a ﬁxed
+bet amount of 2 chips in the ﬁrst round and 4 chips in the
+second round, and a limit of two raises per round. After
+the ﬁrst round, a single public card is revealed. A pair is
+the best hand, otherwise hands are ordered by their high
+card (suit is irrelevant). Utilities are deﬁned similarly to
+Kuhn poker.
+Liar’s Dice(1,1) is dice game where each player gets a single
+private die in { ,
+, · · · ,
+}, rolled at the beginning of
+the game. The players then take turns bidding on the
+outcomes of both dice, i.e. with bids of the form q-f
+referring to quantity and face, or calling “Liar”. The bids
+represent a claim that there are at least q dice with face
+value f among both players. The highest die value,
+,
+counts as a wild card matching any value. Calling “Liar”
+ends the game, then both players reveal their dice. If the
+last bid is not satisﬁed, then the player who called “Liar”
+wins. Otherwise, the other player wins. The winner
+receives +1 and loser -1.
+Goofspiel or the Game of Pure Strategy, is a bidding card
+game where players are trying to obtain the most points.
+shufﬂed and set face-down. Each turn, the top point card
+is revealed, and players simultaneously play a bid card;
+the point card is given to the highest bidder or discarded if
+the bids are equal. In this implementation, we use a ﬁxed
+deck of decreasing points. In this paper, we use K = 4
+and an imperfect information variant where players are
+only told whether they have won or lost the bid, but not
+what the other player played.
+C
+Connections and Differences Between
+Gradient Descent, Mirror Descent, Policy
+Gradient, and Hedge
+There is a broad class of algorithms that attempt to make
+incremental progress on an optimization task by moving pa-
+rameters in the direction of a gradient. This elementary idea
+is intuitive, requiring only basic knowledge of calculus and
+functions to understand in abstract. One way to more formally
+justify this procedure comes from the ﬁeld of online convex
+optimization [Zinkevich, 2003; Hazan, 2015; Shalev-Shwartz
+and others, 2012]. The linearization trick [Shalev-Shwartz and
+others, 2012] reveals how simple parameter adjustments based
+on gradients can be used to optimize complicated non-linear
+functions. Perhaps the most well known learning rule is that
+of gradient descent: x ←x −α∇xf(x), where the goal is
+to minimize function f.
+Often problems will include constraints on x, such as the
+probability simplex constraint required of decision policies.
+One often convenient way to approach this problem is trans-
+form unconstrained parameters, θ, to the nearest point in the
+feasible set, x .= Π(θ), with a transfer function, Π. This
+separation between the unconstrained and constrained space
+produces some ambiguity in the way optimization algorithms
+
+================================================================================
+PAGE 10
+================================================================================
+
+are adapted to handle constraints. Do we adjust the trans-
+formed parameters or the unconstrained parameters with the
+gradient? And do we take the gradient with respect to the
+transformed parameters or the unconstrained parameters?
+Projected gradient descent (PGD) [Zinkevich, 2003] re-
+solves these ambiguities by adjusting the transformed parame-
+ters with the gradient of the transformed parameters. For PGD,
+the unconstrained parameters are not saved, they are only
+produced temporarily before they can be projected into the fea-
+sible set, x ←Π(x−α∇xf(x)). Mirror descent (MD) [Ne-
+mirovsky and Yudin, 1983; Beck and Teboulle, 2003], broadly,
+makes adjustments exclusively in the unconstrained space,
+and transfers to the feasible set on-demand. However, like
+PGD, MD uses the gradient with respect to the transformed
+parameters. E.g. A MD-based update is θ ←θ −α∇xf(x),
+and transfer is done on-demand, x .= Π(θ).
+Further difﬁculties are encountered when function approxi-
+mation is involved, that is, when x .= Π(g(θ)), for an arbitrary
+function g. Now PGD’s approach of making adjustments in
+the decision space where x resides is untenable because the
+function parameters, θ, might reside in a very different space.
+E.g. x may be a complete strategy while θ may be a vector of
+neural network parameters with many fewer dimensions. But
+the gradient with respect to the x is also in the decision space,
+so MD’s update cannot be done exactly either.
+A simple ﬁx is to apply the chain rule to ﬁnd the gradi-
+ent with respect to θ. This is the approach taken by policy
+gradient (PG) methods [Williams, 1992; Sutton et al., 2000;
+Sutton and Barto, 2018] (the “all actions” versions rather than
+sample action versions). A consequence of this choice, how-
+ever, is that PG updates in the tabular setting (when g is the
+identity function) generally do not reproduce MD updates.
+E.g.
+hedge, exponentially weighted experts, or en-
+tropic mirror descent [Freund and Schapire, 1997; Beck
+and Teboulle, 2003], is a celebrated algorithm for approxi-
+mately solving games. It is a simple no-regret algorithm that
+achieves the optimal regret dependence on the number of ac-
+tions, log |A|, and it can be used in the CFR and CFR-BR
+framework instead of the more conventional regret-matching
+to solve sequential imperfect information games. It is also an
+instance of MD, which we show here.
+Hedge accumulates values associated with each action (e.g.
+counterfactual values or regrets) and transfers them into the
+probability simplex with the softmax function to generate a
+policy. Formally, given a sequence of values [υt]T
+t=1, υt .=
+[υt
+a]a∈A and temperature, τ > 0, hedge plays
+πT
+hedge =
+e
+1
+τ
+PT
+t=1 υt
+P
+a∈A e
+1
+τ
+PT
+t=1 υt
+a .
+We now show how to recover this policy creation rule with
+MD.
+Given a vector of bounded action values, υ ∈Υ|A| ⊆
+R|A|, max Υ−min Υ ≤∆, the expected value of policy πMD
+interpreted as a probability distribution is just the weighted
+sum of values, ¯υ .= P
+a∈A πMD(a)υa.
+The gradient of the expected value of πMD’s value is then
+just the vector of action values, υ. MD accumulates the gradi-
+ents on each round,
+θt .= θt−1 + α∇πt−1 ¯υt
+= θt−1 + αυt
+= θ0 + α
+t
+X
+i=1
+υi,
+where α > 0 is a step-size parameter. If θ0 is zero, then the
+current parameters, θt, are simply the step-size weighted sum
+of the action values.
+If πt
+MD on each round, t ≥0 is chosen to be πt
+MD =
+Πsm(θt), then we can rewrite this policy in terms of the action
+values alone:
+πt
+MD =
+eα PT
+t=1 υt
+P
+a∈A eα PT
+t=1 υta ,
+which one can recognize as hedge with τ .= 1/α. This shows
+how hedge ﬁts into the ED framework. When counterfac-
+tual values are used for action values, ED with MD gradient-
+updates and a softmax transfer at every information state is
+identical to CFR-BR with hedge at every information state.
+In comparison, PG, using the same transfer and tabular
+parameterization, generates policies according to
+θt .= θt−1 + α⟨∇θt−1πt−1
+PG , υt⟩
+πt
+PG
+.= Πsm(θt).
+∂π(a′)
+∂θa
+= π(a′) [1a′=a −π(a)] [Sutton and Barto, 2018, Sec-
+tion 2.8], so the update direction, ⟨∇θπ, υ⟩, is actually the
+regret scaled by π:
+∂π
+∂θa
+· υ =
+X
+a′∈A
+∂π(a′)
+∂θa
+υa′
+=
+X
+a′∈A
+π(a′) [1a′=a −π(a)] υa′
+= π(a) [1 −π(a)] υa −
+X
+a′∈A,a′̸=a
+π(a′)π(a)υa′
+= π(a)
+
+[1 −π(a)] υa −
+X
+a′∈A,a′̸=a
+π(a′)υa′
+
+
+= π(a)
+
+υa −π(a)υa −
+X
+a′∈A,a′̸=a
+π(a′)υa′
+
+
+= π(a)
+"
+υa −
+X
+a′∈A
+π(a′)υa′
+#
+.
+Knowing this, we can write the πt
+PG in concrete terms:
+θt
+a
+.= θt−1
+a
++ απt−1
+PG (a)
+"
+υa −
+X
+a′∈A
+πt−1
+PG (a′)υa′
+#
+πt
+PG
+.= Πsm(θt).
+The fact that the PG parameters accumulate regret instead of
+action value is inconsequential because the difference between
+
+================================================================================
+PAGE 11
+================================================================================
+
+action values and regrets is a shift that is shared between each
+action, and the softmax function is shift-invariant. But there
+is a substantive difference in that updates are scaled by the
+current policy.
+D
+Global Minimum Conditions
+In this section we will suppose that the policy πi(s, a) = θs,a
+under the simplex constraints ∀s, a, θs,a −ψ2
+s,a = 0 and
+∀s, P
+a θs,a = 1 (where psi is a slack variable to enforce the
+inequality constrain ∀s, a, θs,a ≥0)
+maximize
+x
+min
+π−i vi,(πθi,π−i)
+subject to
+X
+a
+θs,a = 1, ∀s
+θs,a −ψ2
+s,a = 0, ∀s, a
+The Lagrangian is:
+L(θ, ψ, λ) = min
+π−i vi,(πθi,π−i) −
+X
+s∈Si
+λs(
+X
+a
+θs,a −1)
+−
+X
+s∈Si,a
+λs,a(θs,a −ψ2
+s,a)
+Knowing that for all br−i :
+∂vi,(πθi,br−i)
+θs,a
+= η(πθi,br−i)(s)qi,(πθi,br−i)(s, a)
+The gradient of the Lagrangian with respect to θ, ψ, λ is:
+
+η(πθi,br−i)(s)qi,(πθi,br−i)(s, a) −(λs + λs,a)
+
+s,a
+∈∂θiL(θ, ψ, λ)
+(12)
+∂L(θ, ψ, λ)
+∂λs
+= −(
+X
+a
+θs,a −1)
+(13)
+∂L(θ, ψ, λ)
+∂λs,a
+= −(θs,a −ψ2
+s,a)
+(14)
+∂L(θ, ψ, λ)
+∂ψs,a
+= 2ψs,aλs,a
+(15)
+(16)
+Suppose that there exists a best response br−i such that
+∂L(θ,ψ,λ)
+∂θs,a
+= ∂L(θ,ψ,λ)
+∂λs
+= ∂L(θ,ψ,λ)
+∂λs,a
+= ∂L(θ,ψ,λ)
+∂ψs,a
+= 0 (i.e. if 0
+is in the set of generalized gradients). Two cases can appear:
+-If θs,a > 0 then λs,a = 0 and then:
+∀s, a|θs,a > 0 η(πθi,br−i)(s)qi,(πθi,br−i)(s, a) = λs
+-If θs,a = 0 then ψs,a = 0 and then:
+η(πθi,br−i)(s)qi,(πθi,br−i)(s, a) = λs + λs,a
+Two cases (one stable and one unstable):
+• λs,a ≤0 then we have a stable ﬁxed point,
+• λs,a > 0 is not stable as then we could increase the value
+by switching to that action.
+We conclude by noticing that πθi is greedy with respect
+to the value of the joint policy (πθi, br−i), thus πθi is a best
+response to br−i. Since both policies are best responses to
+each other, (πθi, br−i) is a Nash equilibrium. πθi is also
+therefore unexploitable.
+E
+Corrections to the Original Paper
+We have modiﬁed this paper from its original version as a
+result of changes made to the theorem statements in [Srini-
+vasan et al., 2018]. In particular, the O(T) term was added
+to statements of Thereoms 2 and 4. Claims of TabularED(q,
+ℓ2)’s guaranteed convergence to equilibria were removed. The
+claim of convergence of TabularED(qc, ℓ2) was unaffected
+since it reduces to CFR-BR(GIGA). We have also modiﬁed
+the text to clarify the convergence properties.

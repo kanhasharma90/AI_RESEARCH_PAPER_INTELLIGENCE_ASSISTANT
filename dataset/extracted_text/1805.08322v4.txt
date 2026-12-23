@@ -1,0 +1,2288 @@
+PAPER ID: 1805.08322v4
+NUMBER OF PAGES: 23
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Teaching Multiple Concepts to a Forgetful Learner
+Anette Hunziker†
+Yuxin Chen¶
+Oisin Mac Aodha§
+Manuel Gomez Rodriguez*
+Andreas Krause‡
+Pietro Perona⋆
+Yisong Yue⋆
+Adish Singla*
+†University of Zurich, anette.hunziker@gmail.com,
+¶University of Chicago, chenyuxin@uchicago.edu,
+§University of Edinburgh, oisin.macaodha@ed.ac.uk,
+‡ETH Zurich, krausea@ethz.ch,
+⋆Caltech, {perona, yyue}@caltech.edu,
+*MPI-SWS, {manuelgr, adishs}@mpi-sws.org
+Abstract
+How can we help a forgetful learner learn multiple concepts within a limited time
+frame? While there have been extensive studies in designing optimal schedules for
+teaching a single concept given a learner’s memory model, existing approaches for
+teaching multiple concepts are typically based on heuristic scheduling techniques
+without theoretical guarantees. In this paper, we look at the problem from the
+perspective of discrete optimization and introduce a novel algorithmic framework
+for teaching multiple concepts with strong performance guarantees. Our framework
+is both generic, allowing the design of teaching schedules for different memory
+models, and also interactive, allowing the teacher to adapt the schedule to the
+underlying forgetting mechanisms of the learner. Furthermore, for a well-known
+memory model, we are able to identify a regime of model parameters where our
+framework is guaranteed to achieve high performance. We perform extensive eval-
+uations using simulations along with real user studies in two concrete applications:
+(i) an educational app for online vocabulary teaching; and (ii) an app for teaching
+novices how to recognize animal species from images. Our results demonstrate the
+effectiveness of our algorithm compared to popular heuristic approaches.
+1
+Introduction
+In many real-world educational applications, human learners often intend to learn more than one
+concept. For example, in a language learning scenario, a learner aims to memorize many vocabulary
+words from a foreign language. In citizen science projects such as eBird [34] and iNaturalist [38],
+the goal of a learner is to recognize multiple animal species from a given geographic region. As the
+number of concepts increases, the learning problem can become very challenging due to the learner’s
+limited memory and propensity to forget. It has been well established in the psychology literature that
+in the context of human learning, the knowledge of a learner decays rapidly without reconsolidation
+[7]. Somewhat analogously, in the sequential machine learning setting, modern machine learning
+methods, such as artiﬁcial neural networks, can be drastically disrupted when presented with new
+information from different domains, which leads to catastrophic interference and forgetting [19, 14].
+Therefore, to retain long-term memory (for both human and machine learners), it is crucial to devise
+teaching strategies that adapt to the underlying forgetting mechanisms of the learner.
+Teaching forgetful learners requires repetition. Properly scheduled repetitions and reconsolidations of
+previous knowledge have proven effective for a wide variety of real-world learning tasks, including
+piano [30], surgery [39, 33], video games [29], and vocabulary learning [4], among others. For many
+of the above applications, it has been shown that by carefully designing the scheduling policy, one can
+33rd Conference on Neural Information Processing Systems (NeurIPS 2019), Vancouver, Canada.
+arXiv:1805.08322v4  [cs.AI]  25 Oct 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+1
+3
+2
+jouet
+Submit
+Learning Phase (1)
+Answer: Spielzeug 
+x jouet
+Submit
+Learning Phase (3)
+Answer: Nachtisch 
+x
+Buch
+Submit
+Learning Phase (4)
+Answer: 
+Buch 
+✓ Buch
+nachs
+Submit
+Learning Phase (5)
+Answer: Nachtisch 
+x nachs
+Nachtisch
+Submit
+Learning Phase (6)
+Answer: Nachtisch 
+✓ Nachtisch
+Spielzeug
+Submit
+Learning Phase (2)
+Answer: Spielzeug 
+ ✓ Spielzeug
+Figure 1: Illustration of our adaptive teaching framework applied to German vocabulary learning, shown here for
+six time steps in the learning phase. Each time step proceeds in three stages: (1) the system displays a ﬂashcard
+with an image and its English description, (2) the learner inputs the German translation, and (3) the system
+provides feedback in the form of the correct answer if the input is incorrect.
+achieve substantial gains over simple heuristics (such as spaced repetition at ﬁxed time intervals, or a
+simple round robin schedule) [3]. Unfortunately, while there have been extensive (theoretical) results
+in teaching a single concept using spaced repetition algorithms, existing approaches for teaching
+multiple concepts are typically based on heuristics without theoretical guarantees.
+In this paper, we explore the following research question: Given limited time, can we help a forgetful
+learner efﬁciently learn multiple concepts in a principled manner? More concretely, we consider an
+adaptive setting where at each time step, the teacher needs to pick a concept from a ﬁnite set based on
+the learner’s previous responses, and the process iterates until the learner’s time budget is exhausted.
+Given a memory model of the learner, what is an optimal teaching curriculum? How should this
+sequence be adapted based on the learner’s performance history?
+1.1
+Overview of our approach
+For a high-level overview of our approach, consider the example in Fig. 1, which illustrates one of our
+applications on German vocabulary learning [2]. Here, our goal is to teach the learner three German
+words in six time steps. One trivial approach could be to show the ﬂashcards in a round robin fashion.
+However, the round robin sequence is deterministic and thus not capable of adapting to the learner’s
+performance. In contrast, our algorithm outputs an adaptive teaching sequence based on the learner’s
+performance.
+Our algorithm is based on a novel formulation of the adaptive teaching problem. In §2, we propose
+a novel discrete optimization problem, where we seek to maximize a natural surrogate objective
+function that characterizes the learner’s expected performance throughout the teaching session.
+Note that constructing the optimal teaching policy boils down to solving a stochastic sequence
+optimization problem, which is NP-hard in general. In §3, we introduce our greedy algorithm,
+and derive performance guarantees based on two intuitive data-dependent properties. While it can
+be challenging to compute these performance bounds, we show that for certain learner memory
+models, these bounds can be estimated efﬁciently. Furthermore, we identify parameter settings of the
+memory models where the greedy algorithm is guaranteed to achieve high performance. Finally, we
+demonstrate that our algorithm achieves signiﬁcant improvements over baselines for both simulated
+learners (cf. §4) and human learners (cf. §5).
+2
+The Teaching Model
+We now formalize the problem addressed in this paper.
+2.1
+Problem setup
+Suppose that the teacher aims to teach the learner n concepts in a ﬁnite time horizon T. We highlight
+the notion of a concept via two concrete examples: (i) when teaching the vocabulary of a foreign
+language, each concept corresponds to a word, and (ii) when teaching to recognize different animal
+species, each concept corresponds to an animal name. We consider ﬂashcard-based teaching, where
+each concept is associated with a ﬂashcard (cf. Fig. 1).
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+We study the following interactive teaching protocol: At time step t, the teacher picks a concept from
+the set {1, . . . , n} and presents its corresponding ﬂashcard to the learner without revealing its correct
+answer. The learner then tries to recall the concept. Let us use yt ∈{0, 1} to denote the learner’s
+recall at time step t. Here, yt = 1 means that the learner successfully recalls the concept (e.g., the
+learner correctly recognizes the animal species), and yt = 0 otherwise. After the learner makes an
+attempt, the teacher observes the outcome yt and reveals the correct answer.
+2.2
+Learner’s memory model
+Let us use (σ, y) to denote any sequence of concepts and observations. In particular, we use σ1:t
+to denote the sequence of concepts picked by the teacher up to time t. Similarly, we use y1:t to
+denote the sequence of observations up to time t. Given the history (σ1:t, y1:t), we are interested
+in modeling the learner’s probability to recall concept i at a future time τ ∈[t + 1, T]. In general,
+the learner’s probability to recall concept i could depend on the history of teaching concept i or
+related concepts.1 Formally, we capture the learner’s recall probability for concept i by a memory
+model gi (τ, (σ1:t, y1:t)) that depends on the entire history (σ, y). In §3.2, we study an instance of
+the learner model captured by exponential forgetting curve (see Eq. (9)).
+2.3
+The teaching objective
+There are several objectives of interest to the teacher, for instance, maximizing the learner’s perfor-
+mance in recalling all concepts measured at the end of the teaching session. However, given that the
+learning phase might stretch over a long time duration for language learning, another natural objective
+is to measure learner’s performance across the entire teaching session. For any given sequence of
+concepts and observations (σ1:T , y1:T ) of length T, we consider the following objective:
+f(σ1:T , y1:T ) =
+1
+nT
+n
+X
+i=1
+T
+X
+τ=1
+gi (τ + 1, (σ1:τ, y1:τ)) .
+(1)
+Here, gi (·) denotes the recall probability of concept i at τ + 1, given the history up to time step τ.
+Concretely, for a given concept i ∈[n], our objective function can be interpreted as the (discrete)
+area under the learner’s recall curve for concept i across the teaching session.
+The teacher’s teaching strategy can be represented as a policy π : (σ, y) →{1, . . . , n}, which maps
+any history (i.e., sequence of concepts selected σ and observations y) to the next concept to be taught.
+For a given policy π, we use (σπ
+1:T , yπ
+1:T ) to denote a random trajectory from the policy until time T.
+The average utility of a policy π is deﬁned as:
+F (π) = Eσπ,yπ[f(σπ
+1:T , yπ
+1:T )] .
+(2)
+Given the learner’s memory model for each concept i and the time horizon T, we seek the optimal
+teaching policy that achieves the maximal average utility:
+π∗∈max
+π
+F (π) .
+(3)
+It can be shown that ﬁnding the optimal solution for Eq. (3) is NP-hard (proof is provided in the
+supplemental materials).
+Theorem 1. Problem (3) is NP-hard, even when the objective function does not depend on the
+learner’s responses.
+3
+Teaching Algorithm and Analysis
+We now present a simple, greedy approach for constructing teaching policies. To measure the teaching
+progress at time t < T, we introduce the following generalization of objective deﬁned in Eq. (1):
+1As an example, for German vocabulary learning, the recall probability for the concept “Apfelsaft" (apple
+juice) could depend on the ﬂashcards shown for “Apfelsaft" and “Apfel" (apple).
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+f(σ1:t, y1:t) =
+1
+nT
+n
+X
+i=1
+T
+X
+τ=1
+gi
+ τ + 1,
+ σ1:min(τ,t), y1:min(τ,t)
+
+.
+(4)
+Note that this is equivalent to extending (σ1:t, y1:t) to length T by ﬁlling in the remaining sequence
+from t + 1 to T with empty concepts and observations. Given the history (σ1:t−1, y1:t−1), we deﬁne
+the conditional marginal gain of teaching a concept i at time t as:
+∆(i | σ1:t−1, y1:t−1) = Eyt [f(σ1:t−1 ⊕i, y1:t−1 ⊕yt)−f(σ1:t−1, y1:t−1)] ,
+(5)
+where ⊕denotes the concatenation operation, and the expectation is taken over the randomness of
+learner’s recall yt, conditioned on the history (σ1:t−1, y1:t−1). The greedy algorithm, as described in
+Algorithm 1, iteratively selects the concept that maximizes this conditional marginal gain.
+Algorithm 1 Adaptive Teaching Algorithm
+Sequence σ ←∅; observation history y ←∅
+for t = {1, . . . , T} do
+Select it ←arg maxi ∆(i | σ, y)
+Show it to the learner; Observe yt
+Update σ ←σ ⊕it, y ←y ⊕yt
+3.1
+Theoretical guarantees
+We now present a general theoretical framework for analyzing the performance of the adaptive
+teaching algorithm (Algorithm 1). Our bound depends on two natural properties of the objective
+function f, both related to a notion of diminishing returns of a sequence function. Intuitively, the
+following two properties reﬂect how much a greedy choice can affect the optimality of the solution.
+Deﬁnition 1 (Online stepwise submodular coefﬁcient). Consider policy π for time T. The online
+submodular coefﬁcient of function f with respect to policy π at step t is deﬁned as
+γπ
+t =
+min
+σπ
+1:t,yπ
+1:t
+γ(σπ
+1:t, yπ
+1:t)
+(6)
+where γ(σ, y) = mini,(σ′,y′):|σ|+|σ′|<T
+∆(i|σ,y)
+∆(i|σ⊕σ′,y⊕y′) denotes the minimal ratio between the gain
+of any concept i given the current history (σ, y) and the gain of i in any future steps.
+Deﬁnition 2 (Online stepwise backward curvature). Consider policy π for time T. The online
+backward curvature of function f with respect to policy π at step t is deﬁned as
+ωπ
+t = max
+σπ
+1:t,yπ
+1:t
+ω(σπ
+1:t, yπ
+1:t)
+(7)
+where ω(σ, y) = maxσπ′,yπ′
+
+1 −f(σ⊕σπ′,y⊕yπ′)−f(σπ′,yπ′)
+f(σ,y)−f(∅)
+
+denotes the normalized maximal
+second-order difference when considering the current history (σ, y).
+Here, γ(σ, y) and ω(σ, y) generalizes the notion of string submodularity and total backward curvature
+for sequence functions [43] to the stochastic setting. Intuitively, γ(σ, y) measures the degree of
+diminishing returns of a sequence function in terms of the ratio between the conditional marginal gains.
+If ∀(σ, y), γ(σ, y) = 1, then the conditional marginal gain of adding any concept to any subsequent
+observation history is non-decreasing. In contrast, ω(σ, y) measures the degree of diminishing returns
+in terms of the difference between the marginal gains. As our ﬁrst main theoretical result, we provide
+a data-dependent bound on the average utility of the greedy policy against the optimal policy.
+Theorem 2. Let πg be the online greedy policy induced by Algorithm 1, and F be the objective
+function as deﬁned in Eq. (2). Then for all policies π∗,
+F (πg) ≥F (π∗)
+T
+X
+t=1
+ 
+γg
+T −t
+T
+t−1
+Y
+τ=0
+
+1 −ωg
+τγg
+τ
+T
+!
+,
+(8)
+where γg
+t and ωg
+t denote the online stepwise submodular coefﬁcient and online stepwise backward
+curvature of f with respect to the policy πg at time step t.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+The summand on the R.H.S. of Eq. (8) is in fact a lower bound on the expected one-step gain of
+the greedy policy. We can further relax the bound by considering the worst-case online stepwise
+submodularity ratio and curvature across all time steps, given by the following corollary.
+Corollary 3. Let γg = mint γg
+t and ωg = maxt ωg
+t. For all π∗, F (πg) ≥
+1
+ωg
+ 1 −e−γgωg
+F (π∗) .
+Note that Corollary 3 generalizes the string submodular optimization result from [43] to the stochastic
+setting. In particular, for the special case where γg = ωg = 1 and f(σ1:t, y1:t) is independent
+of y1:t, Corollary 3 reduces to f(σg, ·) ≥
+ 1 −e−1
+f(σ∗, ·) where σg, σ∗denote the sequences
+selected by the greedy and the optimal algorithm. However, constructing the bounds in Theorem 2
+and Corollary 3 requires us to compute γg
+t , ωg
+t, which is as expensive as computing F (π∗). In
+the following subsection, we investigate a speciﬁc learning setting, and provide a polynomial time
+approximation algorithm for computing the theoretical lower bound in Theorem 2.
+3.2
+Analysis for HLR memory model
+Here, we consider the setting where the learner’s memory for each concept i ∈[n] is captured by
+an independent HLR memory model. Concepts being independent means that the memory model
+gi (τ, (σ1:t, y1:t)) for concept i only depends on the history when ﬂashcards for concept i was shown.2
+More speciﬁcally, we consider the case of an HLR memory model with the following exponential
+forgetting curve [28]:
+gi (τ, (σ1:t, y1:t)) = 2−τ−ℓi
+hi ,
+(9)
+where ℓi is the last time concept i was taught, and hi = 2⟨θi,ni⟩denotes the half life of the learner’s
+recall probability of concept i. Here, θi = (ai, bi, ci) parameterizes the learner’s retention rate,
+and ni = (ni
++, ni
+−, 1), where ni
++ := |{τ ′ ∈[t] : στ ′ = i ∧yτ ′ = 1}| and ni
+−:= |{τ ′ ∈[t] :
+στ ′ = i ∧yτ ′ = 0}| denote the number of correct and incorrect recalls of concept i in (σ1:t, y1:t),
+respectively. Intuitively, ai scales ni
++, bi scales ni
+−, and ci is an offset that can be considered as
+scaling time.
+We would like to bound the performance of Algorithm 1. While computing γg
+t , ωg
+t is intractable in
+general, we show that one can efﬁciently approximate γg
+t , ωg
+t for the HLR model with ai = bi.
+Theorem 4. Assume that the learner is characterized by the HLR model (Eq. (9)) where ∀i, ai = bi.
+We can compute empirical bounds on γt, ωt in polynomial time.
+Theorem 4 shows that it is feasible to compute explicit lower bounds on the utility of Algorithm 1
+against the maximal achievable utility. The following theorem shows that for certain types of learners,
+the algorithm is guaranteed to achieve a high utility.
+Theorem 5. Consider the task of teaching n concepts where each concept is following an independent
+HLR memory model sharing the same parameters, i.e., ∀i, θi = (a, a, 0). A sufﬁcient condition for
+the algorithm to achieve 1−ϵ utility is a ≥max
+n
+log T, log (3n) , log
+
+2n2
+ϵT
+o
+, where the parameter
+a essentially captures the learner’s memory strength.
+Note that Theorem 5 provides a sufﬁcient condition for our algorithm to achieve a high utility. One
+interesting open question is to establish an upper bound for the greedy (or the optimal) algorithm
+under particular model conﬁgurations, e.g., to provide a necessary condition for achieving a certain
+target utility under the HLR model.
+4
+Simulations
+In this section, we experimentally evaluate our algorithm by simulating learner responses based on a
+known memory model. This allows us to inspect the behavior of our algorithm and compare it with
+several baseline algorithms in a controlled setting.
+2We note that the hardness result of Theorem 1 doesn’t directly apply to this setting with independent
+concepts. Nevertheless, the problem setting is still computationally challenging. If we express the optimal
+solution using Bellman equations and apply dynamic programming, the number of states will be exponential in
+the number of concepts n and polynomial w.r.t. time horizon T.
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+40
+60
+80
+T
+0.4
+0.5
+0.6
+0.7
+Objective
+GR
+RR
+RD
+LR
+(a) F vs. T (n = 20)
+40
+60
+80
+T
+0.6
+0.7
+0.8
+0.9
+1.0
+Recall at T + s
+GR
+RR
+RD
+LR
+(b) Recall vs. T (n = 20)
+10
+20
+30
+n
+0.4
+0.5
+0.6
+0.7
+0.8
+Objective
+GR
+RR
+RD
+LR
+(c) F vs. n (T = 60)
+10
+20
+30
+n
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0
+Recall at T + s
+GR
+RR
+RD
+LR
+(d) Recall vs. n (T = 60)
+Figure 2: Simulation results comparing our algorithm (GR) and three baseline algorithms (RD, RR, and LR).
+Two performance metrics are considered: (i) the objective value in Eq. (4) and (ii) recall at the end of the
+teaching session denoted at ‘Recall at T + s” with s = 10.
+4.1
+Experimental setup
+Dataset
+We simulated concepts of two different types: “easy” and “difﬁcult”. The learner’s
+memory for each concept is captured by an independent HLR model. Concepts of the same type
+share the same parameter conﬁgurations. Speciﬁcally, for “easy” concepts the parameters are
+θ1 = (a1 = 10, b1 = 5, c1 = 0), and for “difﬁcult” concepts the parameters are θ2 = (a2 = 3, b2 =
+1.5, c2 = 0), with the following interpretation in terms of recall probabilities. For “easy” concepts,
+the recall probability of a concept i drops to gi (τ = 2, (σ1 = i, y1 = 1)) = 2−1/(2a1+c1) = 0.99
+and gi (τ = 2, (σ1 = i, y1 = 0)) = 2−1/(2b1+c1) = 0.98 in the immediate next step after showing
+concept i. For “difﬁcult” concepts these probabilities are (0.92, 0.78).
+Evaluation metric
+We consider two different criteria when assessing the performance. Our ﬁrst
+evaluation metric is the objective value as deﬁned in Eq. (4), which measures the learner’s average
+cumulative recall probability across the entire teaching session. The second evaluation metric is the
+learner’s average recall probability at the end of the teaching session. We call this second objective
+“Recall at T +s”, where s > 0 denotes how far in the future we choose to evaluate the learner’s recall.
+Baselines
+To demonstrate the performance of our adaptive greedy policy (referred to as GR), we
+consider three baseline algorithms. The ﬁrst baseline, denoted by RD, is a random teacher that
+presents a random concept at each time step. The second baseline, denoted by RR, is a round robin
+teaching policy that picks concepts according to a ﬁxed round robin schedule, i.e., iterating through
+concepts at each time step. Our third baseline is a variant of the teaching strategy employed by [28],
+which can be considered as a generalization of the popular Leitner and Pimsleur systems [16, 25]. At
+each time step, the teacher chooses to display the concept with the lowest recall probability according
+to the HLR memory model of the learner. We refer to this algorithm as LR.
+4.2
+Simulation results
+We ﬁrst evaluate the performance as a function of the teaching horizon T. In Fig. 2a and Fig. 2b, we
+plot the objective value and average recall at T + s for all algorithms over 10 random trials, where
+we set s = 10, n = 20 with half easy and half difﬁcult concepts, and vary T ∈[40, 80]. As we can
+see from both plots, GR consistently outperforms baselines in all scenarios. The gap between the
+performances of GR and the baselines is more signiﬁcant for smaller T. As we increase the time
+budget, the performance of all algorithms improves—this behavior is expected, as it corresponds to
+the scenario where all concepts get a fair chance of repetition with abundant time budget. In Fig. 2c
+and Fig. 2d, we show the performance plot for a ﬁxed teaching horizon of T = 60 when we vary the
+number of concepts n ∈[10, 30]. Here we observe a similar behavior as before—GR is consistently
+better; as n increases, the gap between the performances of GR and the baselines becomes more
+signiﬁcant. Our results suggest that the advantage of GR is most pronounced for more challenging
+settings, i.e., when we have a tight time budget (small T) or a large number of concepts (large n).
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+German
+Biodiversity
+GR
+LR
+RR
+RD
+GR
+LR
+RR
+RD
+avg gain
+0.572
+0.487
+0.462
+0.467
+0.475
+0.411
+0.390
+0.251
+p-value
+–
+0.0652
+0.0197
+0.0151
+–
+0.0017
+<0.0001
+<0.0001
+Biodiversity (common)
+Biodiversity (rare)
+GR
+LR
+RR
+RD
+GR
+LR
+RR
+RD
+avg gain
+0.143
+0.118
+0.150
+0.086
+0.766
+0.668
+0.601
+0.396
+p-value
+–
+0.3111
+0.8478
+0.0047
+–
+0.0001
+<0.0001
+<0.0001
+Table 1: Summary of the user study results. Here, the performance is measured as the gain in learner’s
+performance from prequiz phase to postquiz phase (see main text for details). We have n = 15, T = 40, and ran
+algorithms with a total of 80 participants for German app and 320 participants for Biodiversity app.
+5
+User Study
+We have developed online apps for two concrete real-world applications: (i) German vocabulary
+teaching [2], and (ii) teaching novices to recognize animal species from images, motivated by citizen
+science projects for biodiversity monitoring [1]. Next, we brieﬂy introduce the datasets used for these
+two apps and then present the user study results of teaching human learners.
+5.1
+Experimental setup
+Dataset
+For the German vocabulary teaching app, we collected 100 English-German word pairs in
+the form of ﬂashcards, each associated with a descriptive image. These word pairs were provided by
+a language expert (see [8]) and consist of popular vocabulary words taught in an entry-level German
+language course. For the biodiversity teaching app, we collected images of 50 animal species. To
+extract a ﬁne-grained signal for our user study, we further categorize the Biodiversity dataset into two
+difﬁculty levels, namely “common” and “rare”, based on the prevalence of these species. Examples
+from both datasets are provided in the supplemental materials.
+For real-world experiments, we do not know the learner’s memory model. While it is possible to
+ﬁt the HLR model through an extensive pre-study as in [28], we instead simply choose a ﬁxed set
+of parameters. For the Biodiversity dataset, we set the parameters of each concept based on their
+difﬁculty level. Namely, we set θ1 = (10, 5, 0) for “common” (i.e., easy) species and θ2 = (3, 1.5, 0)
+for “rare” (i.e., difﬁcult) species, as also used in our simulation. For the German dataset, since
+the parameters associated with a concept (i.e., vocabulary word) depend heavily on learner’s prior
+knowledge, we chose a more robust set of parameters for each of the concepts given by θ = (6, 2, 0).
+We defer the details of our sensitivity study of the HLR parameters to the supplemental materials.
+Online teaching interface
+Our apps provide an online teaching interface where a user (i.e., human
+learner) can participate in a “teaching session”. As in the simulations, here each session corresponds
+to teaching n concepts (sampled randomly from our dataset) via ﬂashcards over T time steps. We
+demonstrate the teaching interface and present the detailed design ideas in the supplemental materials.
+5.2
+User study results
+Results for German
+We now present the user study results for our German vocabulary teaching
+app [2]. We run our candidate algorithms with n = 15, T = 40 on a total of 80 participants (i.e.,
+20 per algorithm) recruited from Amazon Mechanical Turk. Results are shown in Table 1. where
+we computed the average gain of each algorithm, and performed statistical analysis on the collected
+results. The ﬁrst row (avg gain) is obtained by treating the performance for each (participant, word)
+pair as a separate sample (e.g., we get 20 × 15 samples per algorithm for the German app). The
+second row (p-value) indicates the statistical signiﬁcance of the results measured by the χ2 tests
+[6] (with contingency tables where rows are algorithms and columns are observed outcomes), when
+comparing GR with the baselines. Overall, GR achieved higher gains compared to the baselines.
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+Results for Biodiversity
+Next, we present the user study results on our Biodiversity teaching
+app [1]. We recruited a total of 320 participants (i.e., 80 per algorithm). Here, we used different
+parameters for the learner’s memory as described in §5.1; all other conditions (i.e., n = 15, T = 40,
+and interface) were kept the same as for the German app. In Table 1, in addition to the overall
+performance of the algorithms across all concepts, we also provide separate statistics on teaching
+the “common” and “rare” concepts. Note that, while the performance of GR is close to the baselines
+when teaching the “common" species (given the high prequiz score due to learner’s prior knowledge
+about these species), GR is signiﬁcantly more effective in teaching the “rare” species.
+Remarks
+This user study provides a proof-of-concept that the performance of our algorithm GR
+demonstrated on simulated learners is consistent with the performance observed on human learners.
+While teaching sessions in our current user study were limited to a span of 25 mins with participants
+recruited from Mechanical Turk, we expect that the teaching applications we have developed could
+be adapted to real-life educational scenarios for conducting long-term studies.
+6
+Related Work
+Spaced repetition and memory models
+Numerous studies in neurobiology and psychology have
+emphasized the importance of the spacing effects in human learning. The spacing effect is the
+observation that spaced repetition (i.e., introducing appropriate time gaps when learning a concept)
+produces greater improvements in learning compared to massed repetition (i.e., “cramming”) [37].
+These ﬁndings have inspired many computational models of human memory, including the Adaptive
+Character of Thought–Rational model (ACT-R) [24], the Multiscale Context model (MCM) [22], and
+the Half-life Regression model (HLR) [28]. In particular, HLR is a trainable spaced repetition model,
+which can be viewed as a generalization of the popular Leitner [16] and Pimsleur [25] systems. In this
+paper, we adopt a variant of HLR to model the learner. One of the key characteristics of these memory
+models is the function used to model the forgetting curve. Power-law and exponential functions are
+two popular ways of modeling the forgetting curve (for detailed discussion, see [27, 41, 24, 40]).
+Optimal scheduling with spaced repetition models
+[13] and [17] studied the ACT-R model and
+the MCM model respectively for the optimal review scheduling problem where the goal is to maximize
+a learner’s retention through an intelligent review scheduler. One of the key differences between their
+setting and ours is that, they consider a ﬁxed curriculum of new concepts to teach, and the scheduler
+additionally chooses which previous concept(s) to review at each step; whereas our goal is to design
+a complete teaching curriculum. Even though the problem settings are somewhat different, we would
+like to note that our theoretical framework can be adapted to their setting.
+Recently, [26] presented a queuing model for ﬂashcard learning based on the Leitner system and
+consider a “mean-recall approximation" heuristic to tractably optimize the review schedule. One
+limitation is that their approach does not adapt to the learner’s performance over time. Furthermore,
+the authors leave the problem of obtaining guarantees for the original review scheduling problem as
+a question for future work. [35] considered optimizing learning schedules in continuous time for a
+single concept, and use control theory to derive optimal scheduling to minimize a penalized recall
+probability area-under-the-curve loss function. In addition to being discrete time, the key difference
+of our setting is that we aim to teach multiple concepts.
+Sequence optimization
+Our theoretical framework is inspired by recent results on sequence sub-
+modular function maximization [43, 36] and adaptive submodular optimization [10]. In particular,
+[43] introduced the notion of string submodular functions, which, analogous to the classical notion of
+submodular set functions [15], enjoy similar performance guarantees for maximization of determinis-
+tic sequence functions. Our setting has two key differences in that we focus on the stochastic setting
+with potentially non-submodular objective functions. In fact, our theoretical framework (in particular
+Corollary 3) generalizes string submodular function maximization to the adaptive setting.
+Forgetful learners in machine learning
+Here, we highlight the differences with some recent work
+in the machine learning literature involving forgetful learners. In particular, [44] aimed to teach
+the learner a binary classiﬁer by sequentially providing training examples, where the learner has an
+exponential decaying memory of the training examples. In contrast, we study a different problem,
+where we focus on teaching multiple concepts, and assume that the learner’s memory of each concept
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+decays over time. [14] explored the problem of how to construct a neural network for learning
+multiple concepts. Instead of designing the optimal training schedule, their goal is to design a good
+learner that suffers less from the forgetting behavior.
+Machine teaching
+Our work is also closely related to machine/algorithmic teaching literature
+(e.g., [46, 45, 32, 9]). Most of these works in machine teaching consider a non-adaptive setting
+where the teacher provides a batch of teaching examples at once without any adaptation. In this
+paper, we focus primarily on designing interactive teaching algorithms that adaptively select teaching
+examples for a learner based on their responses. The problem of adaptive teaching has been studied
+recently (e.g., [12, 42, 11, 5, 18, 31]). However, these works in machine teaching have not considered
+the phenomena of forgetting. [23, 21] have studied the problem of concept learning and machine
+teaching when learner has “limited-capacity" in terms of retrieving exemplars in memory during
+the decision-making process. They model the learner via the Generalized Context Model [20] and
+investigated the problem of choosing the optimal exemplars for teaching a classiﬁcation task. In our
+setting, the exemplars for each class are already given (in other words, we have only one exemplar
+per class), and we aim at optimally teaching the learner to memorize the (label of) exemplars.
+7
+Conclusions
+We presented an algorithmic framework for teaching multiple concepts to a forgetful learner. We
+proposed a novel discrete formulation of teaching based on stochastic sequence function optimization,
+and provided a general theoretical framework for deriving performance bounds. We have implemented
+teaching apps for two real-world applications. We believe our results have made an important
+step towards bringing the theoretical understanding of algorithmic teaching closer to real-world
+applications where the forgetting phenomenon is an intrinsic factor.
+Acknowledgements
+This work was done when Yuxin Chen and Oisin Mac Aodha were at Caltech. This work was
+supported in part by NSF Award #1645832, Northrop Grumman, Bloomberg, AWS Research Credits,
+Google as part of the Visipedia project, and a Swiss NSF Early Mobility Postdoctoral Fellowship.
+References
+[1] App-Biodiversity. Website for teaching animal species. https://www.teaching-biodiversity.cc, 2018.
+[2] App-German. Website for teaching German vocabulary. https://www.teaching-german.cc, 2018.
+[3] David A Balota, Janet M Duchek, and Jessica M Logan. Is expanded retrieval practice a
+superior form of spaced retrieval? A critical review of the extant literature. Psychology Press
+New York, NY, 2007.
+[4] Kristine C Bloom and Thomas J Shuell. Effects of massed and distributed practice on the
+learning and retention of second-language vocabulary. The Journal of Educational Research,
+74(4):245–248, 1981.
+[5] Yuxin Chen, Adish Singla, Oisin Mac Aodha, Pietro Perona, and Yisong Yue. Understanding
+the role of adaptivity in machine teaching: The case of version space learners. In NeurIPS,
+2018.
+[6] William G Cochran. The χ2 test of goodness of ﬁt. The Annals of Mathematical Statistics,
+pages 315–345, 1952.
+[7] Hermann Ebbinghaus. Über das gedächtnis: untersuchungen zur experimentellen psychologie.
+Duncker & Humblot, 1885.
+[8] germanwordoftheday. German Word of the Day: Website for learning German vocabulary.
+https://germanwordoftheday.de, 2018.
+[9] Sally A Goldman and Michael J Kearns. On the complexity of teaching. Journal of Computer
+and System Sciences, 50(1):20–31, 1995.
+[10] Daniel Golovin and Andreas Krause. Adaptive submodularity: Theory and applications in active
+learning and stochastic optimization. Journal of Artiﬁcial Intelligence Research, 42:427–486,
+2011.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+[11] Luis Haug, Sebastian Tschiatschek, and Adish Singla. Teaching inverse reinforcement learners
+via features and demonstrations. In NeurIPS, 2018.
+[12] Parameswaran Kamalaruban, Rati Devidze, Volkan Cevher, and Adish Singla. Interactive
+teaching algorithms for inverse reinforcement learning. In IJCAI, pages 2692–2700, 2019.
+[13] Mohammad M Khajah, Robert V Lindsey, and Michael C Mozer. Maximizing students’
+retention via spaced review: Practical guidance from computational models of memory. Topics
+in cognitive science, 2014.
+[14] James Kirkpatrick, Razvan Pascanu, Neil Rabinowitz, et al. Overcoming catastrophic forgetting
+in neural networks. PNAS, 114(13):3521–3526, 2017.
+[15] Andreas Krause and Daniel Golovin. Submodular function maximization. In Tractability:
+Practical Approaches to Hard Problems. Cambridge University Press, February 2014.
+[16] S. Leitner and R. Totter. So lernt man lernen. Angewandte Lernpsychologie ein Weg zum
+Erfolg. Herder, 1972.
+[17] Robert V Lindsey, Jeffery D Shroyer, Harold Pashler, and Michael C Mozer. Improving
+students’ long-term knowledge retention through personalized review. Psychological science,
+25(3):639–647, 2014.
+[18] Weiyang Liu, Bo Dai, Ahmad Humayun, Charlene Tay, Chen Yu, Linda B. Smith, James M.
+Rehg, and Le Song. Iterative machine teaching. In ICML, pages 2149–2158, 2017.
+[19] Michael McCloskey and Neal J Cohen. Catastrophic interference in connectionist networks:
+The sequential learning problem. In Psychology of learning and motivation. 1989.
+[20] Robert M Nosofsky. Attention, similarity, and the identiﬁcation–categorization relationship.
+Journal of experimental psychology: General, 115(1):39, 1986.
+[21] Robert M Nosofsky, Craig A Sanders, Xiaojin Zhu, and Mark A McDaniel. Model-guided search
+for optimal natural-science-category training exemplars: A work in progress. Psychonomic
+bulletin & review, 26(1):48–76, 2019.
+[22] Harold Pashler, Nicholas Cepeda, Robert V Lindsey, Ed Vul, and Michael C Mozer. Predicting
+the optimal spacing of study: A multiscale context model of memory. In NIPS, pages 1321–1329,
+2009.
+[23] Kaustubh R Patil, Jerry Zhu, Łukasz Kope´c, and Bradley C Love. Optimal teaching for
+limited-capacity human learners. In NIPS, pages 2465–2473, 2014.
+[24] Philip I Pavlik Jr and John R Anderson. Practice and forgetting effects on vocabulary memory:
+An activation-based model of the spacing effect. Cognitive Science, 29(4):559–586, 2005.
+[25] Paul Pimsleur. A memory schedule. The Modern Language Journal, 51(2):73–75, 1967.
+[26] Siddharth Reddy, Igor Labutov, Siddhartha Banerjee, and Thorsten Joachims. Unbounded
+human learning: Optimal scheduling for spaced repetition. In KDD, pages 1815–1824, 2016.
+[27] David C Rubin and Amy E Wenzel. One hundred years of forgetting: A quantitative description
+of retention. Psychological review, 1996.
+[28] Burr Settles and Brendan Meeder. A trainable spaced repetition model for language learning.
+In ACL, volume 1, pages 1848–1858, 2016.
+[29] Wayne L Shebilske, Barry P Goettl, Kip Corrington, and Eric Anthony Day. Interlesson
+spacing and task-related processing during complex skill acquisition. Journal of Experimental
+Psychology: Applied, 5(4):413, 1999.
+[30] Amy L Simmons. Distributed practice and procedural memory consolidation in musicians’ skill
+learning. Journal of Research in Music Education, 59(4):357–368, 2012.
+[31] Adish Singla, Ilija Bogunovic, G Bartók, A Karbasi, and A Krause. On actively teaching the
+crowd to classify. In NIPS Workshop on Data Driven Education, 2013.
+[32] Adish Singla, Ilija Bogunovic, Gábor Bartók, Amin Karbasi, and Andreas Krause. Near-
+optimally teaching the crowd to classify. In ICML, pages 154–162, 2014.
+[33] Edward N Spruit, Guido PH Band, and Jaap F Hamming. Increasing efﬁciency of surgical
+training: effects of spacing practice on skill acquisition and retention in laparoscopy training.
+Surgical endoscopy, 29(8):2235–2243, 2015.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+[34] Brian L Sullivan, Christopher L Wood, Marshall J Iliff, Rick E Bonney, Daniel Fink, and Steve
+Kelling. ebird: A citizen-based bird observation network in the biological sciences. Biological
+Conservation, 142(10):2282–2292, 2009.
+[35] Behzad Tabibian, Utkarsh Upadhyay, Abir De, Ali Zarezade, Bernhard Schölkopf, and Manuel
+Gomez-Rodriguez. Enhancing human learning via spaced repetition optimization. PNAS,
+116(10):3988–3993, 2019.
+[36] Sebastian Tschiatschek, Adish Singla, and Andreas Krause. Selecting sequences of items via
+submodular maximization. In AAAI, 2017.
+[37] Ovid J Tzeng. Stimulus meaningfulness, encoding variability, and the spacing effect. Journal
+of Experimental Psychology, 99(2):162–166, 1973.
+[38] Grant Van Horn, Oisin Mac Aodha, Yang Song, et al. The inaturalist species classiﬁcation and
+detection dataset. In CVPR, 2018.
+[39] EGG Verdaasdonk, LPS Stassen, RPJ Van Wijk, and J Dankelman. The inﬂuence of different
+training schedules on the learning of psychomotor skills for endoscopic surgery. Surgical
+endoscopy, 21(2):214–219, 2007.
+[40] Matthew M Walsh, Kevin A Gluck, Glenn Gunzelmann, Tiffany Jastrzembski, Michael Krus-
+mark, Jay I Myung, Mark A Pitt, and Ran Zhou. Mechanisms underlying the spacing effect in
+learning: A comparison of three computational models. Journal of Experimental Psychology:
+General, 147(9):1325, 2018.
+[41] Thomas D Wickens. Measuring the time course of retention. 1999.
+[42] Teresa Yeo, Parameswaran Kamalaruban, Adish Singla, Arpit Merchant, Thibault Asselborn,
+Louis Faucon, Pierre Dillenbourg, and Volkan Cevher. Iterative classroom teaching. In AAAI,
+pages 5684–5692, 2019.
+[43] Zhenliang Zhang, Edwin KP Chong, Ali Pezeshki, and William Moran. String submodular
+functions with curvature constraints. IEEE Transactions on Automatic Control, 61(3):601–616,
+2016.
+[44] Yao Zhou, Arun Reddy Nelakurthi, and Jingrui He. Unlearn what you have learned: Adaptive
+crowd teaching with exponentially decayed memory learners. In KDD, pages 2817–2826, 2018.
+[45] Xiaojin Zhu. Machine teaching: An inverse problem to machine learning and an approach
+toward optimal education. In AAAI, pages 4083–4087, 2015.
+[46] Xiaojin Zhu, Adish Singla, Sandra Zilles, and Anna N. Rafferty. An overview of machine
+teaching. CoRR, abs/1801.05927, 2018.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+A
+List of Appendices
+In this section we provide a brief description of the content provided in the appendices of the paper.
+• Appendix B provides details of the sensitivity analysis of our model.
+• Appendix C provides details of the user study.
+• Appendix D provides further performance analysis for the greedy algorithm when teaching
+an HLR learner.
+• Appendix E provides proofs of the theoretical results.
+B
+Robustness and Sensitivity Analysis
+We conducted a sensitivity study on simulated learners before choosing the HLR parameters for our
+user study. These detailed results are demonstrated in Fig. 3.
+0
+6
+13
+20 26
+33
+40 46
+Percentage of easy concepts
+0.4
+0.5
+0.6
+Objective
+easy
+hard
+true
+robust
+0
+6
+13
+20 26
+33
+40 46
+Percentage of easy concepts
+0.6
+0.8
+Recall at T + s
+easy
+hard
+true
+robust
+Figure 3: Sensitivity analysis of our teaching algorithm
+In this experiment, we consider two groups of concepts: “easy/common” concepts with θ = (10, 5, 0),
+and “hard/rare”concepts with θ = (3, 1.5, 0). Other conﬁgurations are kept the same as our user
+study, with T = 40, n = 15 and s = 10.
+We vary the number of “easy” concepts from {0, 1, . . . , 8} (i.e., up to 50% of the concepts being
+easy), and consider four types of teachers: (i) “easy”: θ = (10, 5, 0) for all concepts; (ii) “hard”:
+θ = (3, 1.5, 0) for all concepts; (iii) “true”: using the true parameters for each concept; (iv) “robust”:
+θ = (6, 2, 0) for all concepts. We plot the performances of these different teachers measured by the
+two metrics considered in simulations (i.e., the objective value and future recall). As shown in the
+ﬁgures, the “robust” teacher performs well on both metrics, and hence is used for our user study on
+the German dataset.
+C
+User Study
+C.1
+Online teaching interface
+We set up a simple and adaptive interface to keep the learners engaged in our user study (see Fig. 4).
+To establish a setup that accurately reﬂects our modeling assumptions, we integrate the following
+design ideas.
+An important component of the user evaluation is to understand the learner’s bias (or prior knowledge),
+which we cannot easily assess purely based on the learner’s inputs during the learning phase. To
+resolve this issue, we introduce a prequiz phase (before the learning phase starts) where we test the
+learner’s knowledge of concepts in the session by asking them to provide answers for all n concepts.
+After the learning phase, the learner will enter a postquiz (i.e., testing) phase. By recording the
+change in the learner’s performance from prequiz to postquiz phase, we can estimate the gain of the
+teaching session.
+In order to align the online teaching session with our discrete-time problem formulation, we impose a
+minimum and maximum time window for each ﬂashcard presentation during the learning phase. In
+particular, a participant has a maximum time of 20 seconds to provide input, and has 10 seconds to
+review the correct answer provided by the teacher.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+Figure 4: The teaching interface of our online apps (German and Biodiversity).
+Another important aspect is the short-term memory effect. In general, it is non-trivial to carry out large
+scale user studies that span over weeks/months (even though it better ﬁts the HLR model of the learner).
+Given the physical constraints of our real-world experiments, we consider shorter teaching sessions
+of 25 mins in duration, involving the teaching of n = 15 concepts for a total number of T = 40 time
+steps. To mitigate the short-term memory effect present in our experiments, we impose an additional
+constraint for the user study3, such that the algorithms do not pick the same concept for two consec-
+utive time steps (otherwise, a learner will simply “copy” the answer she sees on the previous screen).
+C.2
+User study results
+Fig. 5a and Fig. 5b illustrates the distribution of learners’ performances. Even though some learners
+failed to achieve good performance, GR managed to teach a larger fraction of learners to achieve
+better performance compared to the baselines—this suggests that our algorithm is an effective strategy
+for teaching vocabulary.
+0
+1
+Gain
+GR
+LR
+RD
+RR
+(a) German
+0
+1
+Gain
+GR
+LR
+RD
+RR
+(b) Biodiversity
+Figure 5: User study results
+3An alternative way to mitigate the short-term memory effect is to introduce a small break between two
+teaching iterations.
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+C.3
+Datasets
+In this subsection, we show a few samples from both the German dataset (for the German vocabulary
+teaching app) in Fig. 6, and the Biodiversity dataset (for the biodiversity teaching app) in Fig. 7.
+German dataset
+Figure 6: Samples from the German dataset
+Biodiversity dataset
+(a) Common: Owl, Cat, Horse, Elephant, Lion, Tiger, Bear
+(b) Rare: Angwantibo, Olinguito, Axolotl, Ptarmigan, Patrijshond, Coelacanth, Pyrrhuloxia
+Figure 7: Samples from the Biodiversity dataset
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+D
+Teaching Algorithm and Analysis
+D.1
+Analysis for HLR memory model
+0
+5
+10
+15
+t
+0.0
+0.5
+1.0
+Probability
+(a) Greedy
+0
+5
+10
+15
+t
+0.0
+0.5
+1.0
+Probability
+(b) Optimal
+0
+5
+10
+15
+t
+0.0
+0.5
+1.0
+Probability
+(c) Round Robin
+0
+5
+10
+t
+0.2
+0.4
+0.6
+Objective
+Greedy
+Round Robin
+Optimal
+(d) Objective
+0
+5
+10
+t
+0.0
+0.1
+0.2
+Gain 
+(e) Marginal gain
+0
+5
+10
+t
+0.0
+0.5
+1.0
+g
+t
+approx
+(=exact)
+(f) γg
+t
+0
+5
+10
+t
+0.0
+0.5
+1.0
+1.5
+g
+t
+approx
+exact
+(g) ωg
+t
+5
+10
+15
+T
+0.0
+0.5
+1.0
+approx. ratio
+Thm 1
+Cor 2
+True
+(h) Empirical bounds
+Figure 8: Performance analysis for the greedy algorithm when teaching an HLR learner with T = 15 and n = 3.
+Each colored marker from Fig. 8a–8c represents a different concept, with θ1 = (2.50, 2.50, 1.26) for blue,
+(θ2 = 1.00, 1.00, −1.00) for orange, and θ3 = (0.08, 0.08, −0.88) for the green concept. Intuitively, concepts
+with higher θi values are easier to teach.
+In Fig. 8, we demonstrate the behavior of three teaching algorithms on a toy problem with T =
+15, n = 3. Fig. 8a-8c show the learner’s forgetting curve (i.e., recall probabilities) and the sequences
+selected by three algorithms: Greedy (Algorithm 1), Optimal (the optimal solution for Problem (3)),
+and Round Robin (a ﬁxed round robin teaching schedule for all concepts). Observe that Greedy starts
+with easy concepts (i.e., concepts with higher memory retention rates), moves on to teaching new
+concepts when the learner has “enough” retention for the current concept, and repeats previously
+shown concepts towards the end of the teaching session. This behavior is similar to the optimal
+teaching sequence, and achieves higher utility in comparison to the ﬁxed round robin scheduling
+(Fig. 8d).
+In Fig. 8e, we see that the marginal gain of the orange item is increasing in the early stages (as opposed
+to many classical discrete optimization problems that exhibit the diminishing returns property), which
+makes the analysis of the greedy algorithm non-trivial. In Fig. 8f and Fig. 8g, we show the empirical
+bounds on γg
+t , ωg
+t, as well as the exact values of γg
+t , ωg
+t when running the greedy algorithm. Note that
+our procedure for computing γg
+t actually outputs the exact value of γg
+t (a näive approach to computing
+γg
+t is via extensive enumeration of all possible teaching sequences).
+In Fig. 8h, we plug in the empirical bounds on γg
+t and ωg
+t to Theorem 2 and Corollary 3, and plot
+the empirical approximation bounds on F (πg) /F (π∗) as a function of the teaching horizon T. For
+problem instances with a large teaching horizon T, it is infeasible to compute the true approximation
+bound. However, one can still efﬁciently compute the empirical approximation bound as a useful
+indicator of the performance of our algorithm.
+E
+Proofs
+E.1
+Proof of Theorem 1
+In this section, we provide the proof of Theorem 1. We ﬁrst show that any non-negative string
+submodular function can be represented as a constant factor of the objective function f as deﬁned in
+Eq. (4). We then prove the NP-hardness of the optimization problem (Problem (3)) by the NP-hardness
+result of string submodular optimization [43].
+Proof. Recall from Eq. (4) that
+f(σ1:t, y1:t) =
+1
+nT
+n
+X
+i=1
+T
+X
+τ=1
+gi
+ τ + 1,
+ σ1:min(τ,t), y1:min(τ,t)
+
+.
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+In the following, we show how one can represent an arbitraty non-negative string submodular function
+in the form of the RHS of the above equation (i.e., Eq. (4)). Let µ : Σ →R≥0 be a (non-negative)
+string submodular function, where Σ denote the set of possible sequences deﬁned over n items (i.e.,
+concepts). For a ﬁxed budget T, the string submodular optimization problem can be stated as follows
+[43]:
+σ∗= arg max
+σ∈Σ,|σ|=T
+µ(σ).
+(10)
+For any sequence σ ∈Σ, deﬁne ti(σ) to be the (time) index of item i in the sequence4. That is,
+ti(σ) =
+the index of item i in σ
+if i ∈σ
+0
+o.w.
+For simplicity, we drop the dependency of σ in ti(σ) when it is clear from the context. Deﬁne
+gi
+ τ + 1,
+ σ1:min(τ,t), ·
+
+=
+
+
+
+
+
+n
+c · µ(i)
+if ti = 1
+nT
+c·(T −ti+1) · µ(i | σ1:ti−1)
+if 1 < ti ≤min(τ, t)
+0
+if ti > min(τ, t) or ti = 0
+(11)
+Here, µ(i | σ1:ti−1) = µ(σ1:ti−1 ⊕i) −µ(σ1:ti−1) denotes the marginal gain of item i. Since
+µi(·) is (string) submodular, we set c = nT · maxi µ(i) as a normalizing constant so that
+gi
+ τ + 1,
+ σ1:min(τ,t), ·
+
+≤1.
+Substituting gi on the RHS of Eq.(4) by Eq.(11), we get
+f(σ1:t, ·) =
+1
+nT
+n
+X
+i=1
+T
+X
+τ=1
+gi
+ τ + 1,
+ σ1:min(τ,t), ·
+
+(a)=
+1
+nT
+X
+i∈σ1:t
+T
+X
+τ=1
+gi
+ τ + 1,
+ σ1:min(τ,t), ·
+
+(b)
+=
+1
+nT
+X
+i∈σ1:t
+(T −ti + 1) ·
+nT
+c · (T −ti + 1) · µ(i | σ1:ti−1)
+=
+X
+i∈σ1:t
+1
+c · µ(i | σ1:ti−1)
+= 1
+c · µ(σ1:t)
+Here, step (a) and (b) are by the deﬁnition of gi in Eq. (11). Therefore, for any sequence σ ∈Σ, one
+can represent µ(σ) in terms of cf(σ, ·). By the NP-hardness result of string submodular optimization
+[43], we conclude that the general optimization problem (Problem (3)) is NP-hard.
+E.2
+Proof of Theorem 2 and Corollary 3
+E.2.1
+Notations and deﬁnitions
+For simplicity, we ﬁrst introduce the notation which will be used in the proof.
+Let us use function φ(i, t) to represent a learner’s recall of item i at t, where φ(i, t) = 1 indicates
+that the learner recalls item i correctly at time t, and φ(i, t) = 0 otherwise. We call the function
+φ a realization, and use Φ to denote a random realization. A realization φ is consistent with the
+observation history (σ1:t, y1:t), if φ(στ, τ) = yτ for all τ ∈{1, . . . , t}. We denote such a case by
+φ ∼(σ1:t, y1:t).
+We further use (σπ(φ), yπ(φ)) to denote the sequence of items and observations obtained by running
+policy π under realization φ. Here, σπ(φ) denotes the sequence of items selected by π if the learner
+is responding according to φ.
+4We consider that an item cannot appear twice in a sequence σ ∈Σ
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+Similarly with the conditional marginal gain of an item (Eq. (5)), we deﬁne the conditional marginal
+gain of a sequence of items as follows.
+Deﬁnition 3 (Conditional marginal gain of a sequence). Given observation history (σ1:t, y1:t), the
+conditional marginal gain of a sequence of items σ is deﬁned as
+∆(σ | σ1:t, y1:t) = E[f(σ1:t ⊕σ, y1:t ⊕y) −f(σ1:t, y1:t) | (σ1:t, y1:t)] .
+(12)
+We also deﬁne the conditional marginal gain of a policy.
+Deﬁnition 4 (Conditional marginal gain of a policy). Given observation history (σ1:t, y1:t), the
+conditional marginal gain of a policy π is deﬁned as
+∆(π | σ1:t, y1:t) = E[f(σ1:t ⊕σπ(Φ), y1:t ⊕yπ(Φ)) −f(σ1:t, y1:t) | Φ ∼(σ1:t, y1:t)] .
+(13)
+By σ1:t ⊕σπ(Φ), we mean concatenating the sequence chosen by π under realization Φ (i.e., σπ(Φ))
+with some existing history σ1:t (note that the ﬁrst t elements of σπ(Φ) could be completely different
+from σ1:t).
+E.2.2
+Proof of Theorem 2
+To prove Theorem 2, we ﬁrst establish a lower bound on the one-step gain of the greedy algorithm.
+The following lemma provides a lower bound of the one-step conditional marginal gain of the greedy
+policy πg against the conditional marginal gain of any policy (of length T).
+Lemma 6. Suppose we have selected sequence σ1:t and observed y1:t. Then, for any policy π of
+length T,
+max
+i
+∆(i | σ1:t, y1:t) ≥γπ
+t
+T ∆(π | σ1:t, y1:t)
+(14)
+Proof. By Deﬁnition 4 we know that for all π it holds that
+∆(π | σ1:t, y1:t) = E[f(σ1:t ⊕σπ
+1:T (Φ), y1:t ⊕yπ
+1:T (Φ)) −f(σ1:t, y1:t) | Φ ∼(σ1:t, y1:t)]
+(a)
+= E
+" T
+X
+τ=1
+(f(σ1:t ⊕σπ
+1:τ(Φ), y1:t ⊕yπ
+1:τ(Φ))−
+f(σ1:t ⊕σπ
+1:τ−1(Φ), y1:t ⊕yπ
+1:τ−1(Φ))
+
+| Φ ∼(σ1:t, y1:t)
+
+=
+T
+X
+τ=1
+E [f(σ1:t ⊕σπ
+1:τ(Φ), y1:t ⊕yπ
+1:τ(Φ))−
+f(σ1:t ⊕σπ
+1:τ−1(Φ), y1:t ⊕yπ
+1:τ−1(Φ)) | Φ ∼(σ1:t, y1:t)
+
+(b)
+=
+T
+X
+τ=1
+E [E [f(σ1:t ⊕σπ
+1:τ(Φ′), y1:t ⊕yπ
+1:τ(Φ′))−
+f(σ1:t ⊕σπ
+1:τ−1(Φ′), y1:t ⊕yπ
+1:τ−1(Φ′))
+ Φ′ ∼(σ1:t ⊕σπ
+1:τ−1(Φ), y1:t ⊕yπ
+1:τ−1(Φ))
+  Φ ∼(σ1:t, y1:t)
+
+Eq. (5)
+=
+T
+X
+τ=1
+E
+
+∆
+ σπ
+τ (Φ′) | Φ′ ∼σ1:t ⊕σπ
+1:τ−1(Φ), y1:t ⊕yπ
+1:τ−1(Φ)
+
+ Φ ∼(σ1:t, y1:t)
+
+(15)
+Here, step (a) is a telescoping sum, and step (b) is by the law of total expectation.
+Further, by the deﬁnition of γt (Deﬁnition 1) we know that for all π and φ it holds that
+max
+i
+∆(i | σ1:t, y1:t) ≥γπ
+t ∆
+ σπ
+τ (Φ′) | Φ′ ∼σ1:t ⊕σπ
+1:τ−1(φ), y1:t ⊕yπ
+1:τ−1(φ)
+
+(16)
+Combining Eq. (15) with Eq. (16) to get
+∆(π | σ1:t, y1:t)
+Eq. (15)
+=
+T
+X
+τ=1
+E
+
+∆
+ σπ
+τ (Φ′) | Φ′ ∼σ1:t ⊕σπ
+1:τ−1(Φ), y1:t ⊕yπ
+1:τ−1(Φ)
+
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+ Φ ∼(σ1:t, y1:t)
+
+Eq. (16)
+≤
+T
+X
+τ=1
+E
+ 1
+γπ
+t
+max
+i
+∆(i | σ1:t, y1:t)
+ Φ ∼(σ1:t, y1:t)
+
+= T
+γπ
+t
+max
+i
+∆(i | σ1:t, y1:t)
+which completes the proof.
+In the following we provide the proof of Theorem 2.
+Proof of Theorem 2. By the deﬁnition of ωt (Deﬁnition 2,Eq. (7)) we know that for all π it holds that
+ωt ≥1 −E[f(σ1:t ⊕σπ(Φ), y1:t ⊕yπ(Φ)) −f(σπ(Φ), yπ(Φ)) | Φ ∼(σ1:t, y1:t)]
+f(σ1:t, y1:t)
+Therefore, we get
+∆(π | σ1:t, y1:t) = E[f(σ1:t ⊕σπ(Φ), y1:t ⊕yπ(Φ)) −f(σ1:t, y1:t) | Φ ∼(σ1:t, y1:t)]
+≥E[f(σπ(Φ), yπ(Φ)) −ωtf(σ1:t, y1:t) | Φ ∼(σ1:t, y1:t)]
+(17)
+Now suppose that we have run greedy policy πg up to time step t and have observed sequence
+(σg
+1:t, yg
+1:t). Combining Lemma 6 (Eq. (14)) with Eq. (17), we get
+max
+i
+∆
+ i | σg
+1:t, yg
+1:t
+
+= E
+
+f(σg
+1:t+1(Φ), yg
+1:t+1(Φ)) −f(σg
+1:t, yg
+1:t) | Φ ∼(σg
+1:t, yg
+1:t)
+
+≥γt
+T · E
+
+f(σπ(Φ), yπ(Φ)) −ωtf(σg
+1:t, yg
+1:t) | Φ ∼(σg
+1:t, yg
+1:t)
+
+which implies
+E
+
+f(σg
+1:t+1(Φ), yg
+1:t+1(Φ)) | Φ ∼(σg
+1:t, yg
+1:t)
+
+≥γt
+T · E
+
+f(σπ(Φ), yπ(Φ)) | Φ ∼(σg
+1:t, yg
+1:t)
+
++
+
+1 −γtωt
+T
+
+f(σg
+1:t, yg
+1:t)
+(18)
+Therefore, we get
+F (πg) = E
+
+f(σg
+1:T (Φ), yg
+1:T (Φ))
+
+(a)
+= E
+
+E
+
+f(σg
+1:T (Φ), yg
+1:T (Φ)) | Φ ∼(σg
+1:T −1(Φ′), yg
+1:T −1(Φ′))
+
+Eq. (18)
+≥
+E
+hγT −1
+T
+· E
+
+f(σπ(Φ), yπ(Φ)) | Φ ∼(σg
+1:T −1(Φ′), yg
+1:T −1(Φ′))
+i
++
+E
+h
+1 −γT −1ωT −1
+T
+
+f(σg
+1:T −1(Φ′), yg
+1:T −1(Φ′))
+i
+(b)
+= γT −1
+T
+· E[f(σπ(Φ), yπ(Φ))] +
+
+1 −γT −1ωT −1
+T
+
+· E
+
+f(σg
+1:T −1(Φ′), yg
+1:T −1(Φ′))
+
+= γT −1
+T
+· F (π) +
+
+1 −γT −1ωT −1
+T
+
+· E
+
+f(σg
+1:T −1(Φ), yg
+1:T −1(Φ))
+
+(19)
+where step (a) and step (b) are by the law of total expectation. Recursively applying Eq. (19) gives us
+F (πg) ≥γT −1
+T
+· F (π) +
+
+1 −γT −1ωT −1
+T
+
+· E
+
+f(σg
+1:T −1(Φ), yg
+1:T −1(Φ))
+
+≥
+γT −1
+T
++
+
+1 −γT −1ωT −1
+T
+ γT −2
+T
+
+F (π) +
+
+1 −γT −1ωT −1
+T
+ 
+1 −γT −2ωT −2
+T
+
+E
+
+f(σg
+1:T −2(Φ), yg
+1:T −2(Φ))
+
+≥. . .
+≥F (π)
+T −1
+X
+t=1
+γT −t
+T
+t−1
+Y
+τ=1
+
+1 −γτωτ
+T
+
+which completes the proof.
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+E.2.3
+Proof of Corollary 3
+Proof of Corollary 3. Since γg = mint γt and ωg = maxt ωt, by Theorem 2 we obtain
+F (πg) ≥F (π)
+T
+X
+t=1
+γT −t
+T
+t−1
+Y
+τ=0
+
+1 −γτωτ
+T
+
+≥F (π) γg
+T
+T
+X
+t=1
+
+1 −γgωg
+T
+t
+= F (π) 1
+ωg
+ 
+1 −
+
+1 −γgωg
+T
+T !
+which completes the proof.
+E.3
+Proof of Theorem 4
+In this section, we provide the proof for Theorem 4. In particular, we divide the proof into two parts.
+In §E.3.1, we propose a polynomial time algorithm which outputs a lower bound on γg
+t ; in §E.3.2,
+we provide an upper bound on ωg
+t which can be computed in linear time.
+E.3.1
+Empirical lower bound on γt for the case a = b
+Let us use count (σ, i) to denote the function that returns the number of times item i appears in
+sequence σ. We ﬁrst show the following lemma.
+Lemma 7. Fix s ≤t. For any σ′ ∈{σ : |σ| = t, count (σ, i) = s}, we have
+∆
+ i | σi
+t,1:s, ·
+
+≥∆(i | σ′, ·)
+where σi
+t,1:s := i ⊕i ⊕· · · ⊕i
+|
+{z
+}
+s times
+⊕_ ⊕_ ⊕· · · ⊕_
+|
+{z
+}
+t −s times
+denotes the sequence of items of length t, where
+the ﬁrst s items are item i and the remaining t −s items are empty.
+Proof. By deﬁnition of the marginal gain (Eq. (5))
+∆(i | σ, y) = E[f(σ1:t ⊕i, y1:t ⊕Φ(i, t + 1)) −f(σ1:t, y1:t) | Φ ∼(σ1:t, y1:t)]
+For the case a = b, the objective function f is independent of the observed outcomes of the learner’s
+recall. That is,
+∆(i | σ1:t, ·) = f(σ1:t ⊕i, ·) −f(σ1:t, ·)
+=
+1
+nT
+n
+X
+i=1
+T
+X
+τ=1
+{gi (τ + 1, σ1:t ⊕i, ·) −gi (τ + 1, σ1:t, ·)}
+=
+1
+nT
+n
+X
+i=1
+T
+X
+τ=t+1
+{gi (τ + 1, σ1:t ⊕i, ·) −gi (τ + 1, σ1:t, ·)}
+Denote Σi
+t,s = {σ : |σ| = t, count (σ, i) = s}. For any σ, σ′ ∈Σi
+t,s, we know that
+T
+X
+τ=t+1
+gi (τ + 1, σ1:t ⊕i, ·) =
+T
+X
+τ=t+1
+gi (τ + 1, σ′
+1:t ⊕i, ·)
+Therefore,
+max
+σ1:t∈Σi
+t,s
+∆(i | σ1:t, ·) =
+1
+nT
+n
+X
+i=1
+T
+X
+τ=t+1
+(
+gi (τ + 1, σ1:t ⊕i, ·) −
+min
+σ1:t∈Σi
+t,s
+gi (τ + 1, σ1:t, ·)
+)
+(a)
+=
+1
+nT
+n
+X
+i=1
+T
+X
+τ=t+1
+
+gi (τ + 1, σ1:t ⊕i, ·) −gi
+ τ + 1, σi
+t,1:s, ·
+	
+Here, step (a) is due to the fact that the learner’s recall of an item is monotonously decreasing
+(therefore showing item i earlier leads to lower recall in the future). Therefore, it completes the
+proof.
+19
+
+================================================================================
+PAGE 20
+================================================================================
+
+Algorithm 2 Computing the empirical lower bound on the greedy online stepwise submodular
+coefﬁcient
+Require: σ1:t; y1:t
+for i = {1, . . . , n} do
+CurrentGaini ←∆(i | σ1:t, y1:t)
+for τ = {1, . . . , T −t} do
+for s ∈{1, . . . , τ} do
+σ′ ←i ⊕i ⊕· · · ⊕i
+|
+{z
+}
+s times
+⊕_ ⊕_ ⊕· · · ⊕_
+|
+{z
+}
+τ −s times
+▷Only consider insertions in the front
+vτ,s ←∆(i | σ1:t ⊕σ′, ·)
+▷Gain of item i at t + τ, with s insertions
+FutureGaini ←maxτ,s vτ,s
+▷Maximal gain of item i at future time steps
+γt ←mini CurrentGaini
+FutureGaini
+▷Choosing the minimal ratio among all items
+return γt
+An approximation algorithm for γt is provided in Algorithm 2.
+E.3.2
+Empirical upper bound on ωt for the case a = b
+In this section, we derive an upper bound on ωt which can be computed in polynomial time.
+By deﬁnition of the online greedy stepwise backward curvature ωt, we know
+ωt := ω(σg
+1:t, yg
+1:t) = max
+σπ,yπ
+
+1 −f(σg
+1:t ⊕σπ, yg
+1:t ⊕yπ) −f(σπ, yπ)
+f(σg
+1:t, yg
+1:t)
+
+For the case a = b, the objective function f is independent of the observed outcomes of the learner’s
+recall (i.e., f is a deterministic function of the input teaching sequence). Therefore,
+ωt = max
+π
+
+1 −f(σg
+1:t ⊕σπ, ·) −f(σπ, ·)
+f(σg
+1:t, ·)
+
+= 1 + max
+π
+f(σπ, ·) −f(σg
+1:t ⊕σπ, ·)
+f(σg
+1:t, ·)
+
+For simplicity let us use σg+π := σg
+1:t ⊕σπ to denote the concatenated sequence, and w.l.o.g, assume
+that π represent the one which maximizes the RHS of the above equation (i.e., π is the optimal policy).
+Substituting the objective function f in the above equation with its deﬁnition (Eq. (4)), we get
+ωt = 1 + 1
+nT
+1
+f(σg
+1:t, ·)
+n
+X
+i=1
+T
+X
+τ=1
+n
+gi (τ + 1, σπ
+1:τ, ·) −gi
+
+τ + 1, σg+π
+1:τ , ·
+o
+= 1 + 1
+nT
+1
+f(σg
+1:t, ·)
+n
+X
+i=1
+(T −t
+X
+τ=1
+gi (τ + 1, σπ
+1:τ, ·) +
+T
+X
+τ=T −t+1
+gi (τ + 1, σπ
+1:τ, ·)
+−
+T
+X
+τ=t+1
+gi
+
+τ + 1, σg+π
+1:τ , ·
+
+−
+t
+X
+τ=1
+gi
+
+τ + 1, σg+π
+1:τ , ·
+)
+= 1 + 1
+nT
+1
+f(σg
+1:t, ·)
+n
+X
+i=1
+(
+T
+X
+τ=T −t+1
+gi (τ + 1, σπ
+1:τ, ·) −
+t
+X
+τ=1
+gi
+
+τ + 1, σg+π
+1:τ , ·
+
++
+T −t
+X
+τ=1
+gi (τ + 1, σπ
+1:τ, ·) −
+T
+X
+τ=t+1
+gi
+
+τ + 1, σg+π
+1:τ , ·
+)
+|
+{z
+}
+≤0
+≤1 + 1
+nT
+1
+f(σg
+1:t, ·)
+n
+X
+i=1
+(
+T
+X
+τ=T −t+1
+gi (τ + 1, σπ
+1:τ, ·) −
+t
+X
+τ=1
+gi
+
+τ + 1, σg+π
+1:τ , ·
+)
+(20)
+20
+
+================================================================================
+PAGE 21
+================================================================================
+
+Let σi
+1:t := i ⊕i ⊕· · · ⊕i
+|
+{z
+}
+t times
+denote the sequence of items of length t that consists of all i’s. Then,
+clearly
+T
+X
+τ=T −t+1
+gi (τ + 1, σπ
+1:τ, ·) ≤
+T
+X
+τ=T −t+1
+gi
+ τ + 1, σi
+1:τ, ·
+
+(21)
+Combining Eq. (20) with Eq. (21) we get
+ωt ≤1 + 1
+nT
+1
+f(σg
+1:t, ·)
+n
+X
+i=1
+(
+T
+X
+τ=T −t+1
+gi (τ + 1, σπ
+1:τ, ·) −
+t
+X
+τ=1
+gi
+
+τ + 1, σg+π
+1:τ , ·
+)
+≤1 + 1
+nT
+1
+f(σg
+1:t, ·)
+n
+X
+i=1
+(
+T
+X
+τ=T −t+1
+gi
+ τ + 1, σi
+1:τ, ·
+
+−
+t
+X
+τ=1
+gi
+
+τ + 1, σg+π
+1:τ , ·
+)
+= 1 + 1
+nT
+1
+f(σg
+1:t, ·)
+n
+X
+i=1
+(
+T
+X
+τ=T −t+1
+gi
+ τ + 1, σi
+1:τ, ·
+
+−
+t
+X
+τ=1
+gi
+ τ + 1, σg
+1:τ, ·
+
+)
+(22)
+Proof of Theorem 4. Clearly, both the empirical bounds on γg
+t (Algorithm 2) and ωg
+t (RHS of Eq. (22))
+can be computed in polynomial time. Plugging the values into Theorem 2 and Corollary 2 we get a
+polynomial time approximation of the empirical bound.
+E.4
+Proof of Theorem 5
+In this section, we provide the proof of Theorem 5.
+Suppose there are n items, and T is a multiple of n. Fix a, and assume that ai = bi = a and ci = 0
+for all i ∈{1, . . . , n}. We ﬁrst show a sufﬁcient condition on a under which the greedy policy
+reduces to the round robin policy.
+Recall from Eq. (9) that the recall probability of an item is
+gi (τ, ·) = 2
+τ−ℓ
+hi
+(23)
+where hi = 2ani denotes the half life of item i, and ni denotes the number of times item i is presented
+so far.
+Now assume that the greedy algorithm picks item i at t = 1. Then, in order for the greedy algorithm
+not to pick the same item at t = 2, we need to make sure that at t = 2, the gain of item i is smaller
+than the gain of the best item. To achieve that, there must exist some other item j, such that
+∆(j | σ1 = i) > ∆(i | σ1 = i)
+That is,
+T
+X
+t=2
+(gj (t, σ1 = i, σ2 = j) −gj (t, σ1 = i)) >
+T
+X
+t=2
+(gi (t, σ1 = i, σ2 = i) −gi (t, σ1 = i))
+A sufﬁcient condition for the above inequality to hold is
+gj (T, σ1 = i, σ2 = j) −gj (T, σ1 = i) = gj (T, σ1 = i, σ2 = j)
+> gi (T, σ1 = i, σ2 = i) −gi (T, σ1 = i)
+Plugging in the deﬁnition of gi, gj, we get
+2−T −1
+2a
+> 2−T −1
+22a −2−T
+2a
+(24)
+It is easy to verify numerically that a sufﬁcient condition for Eq. (24) to hold is
+a ≥log T
+(25)
+21
+
+================================================================================
+PAGE 22
+================================================================================
+
+Next, we provide a lower bound on the cost of the round robin algorithm. Let σ1:T be the round
+robin teaching sequence. W.l.o.g., assume that the order of items shown in each round is 1, 2, . . . , n.
+Therefore,
+f(σ1:T ) =
+1
+nT
+n
+X
+i=1
+T
+X
+τ=1
+gi (τ + 1, σ1:τ)
+=
+1
+nT
+n
+X
+i=1
+T/n
+X
+r=1
+n
+X
+τ=1
+gi
+ (r −1)n + τ + 1, σ1:(r−1)n+τ
+
+≥
+1
+nT
+n
+X
+i=1
+T/n
+X
+r=1
+ngi
+ rn + 1, σ1:(r−1)n+τ
+
+= 1
+T
+n
+X
+i=1
+T/n
+X
+r=1
+gi
+ rn + i, σ1:(r−1)n+τ
+
+For simplicity, deﬁne pi,r = gi
+ rn + i, σ1:(r−1)n+τ
+
+. We thus have
+f(σ1:T ) = 1
+T
+n
+X
+i=1
+T/n
+X
+r=1
+pi,r
+(26)
+Observe that for r ∈{1, . . . , T/n}, it holds that
+1 −pi,r+1
+1 −pi,r
+≥1 −pi,r+2
+1 −pi,r+1
+, and 1 −pi,r ≥1 −pi,r+1
+(27)
+From the above inequalities we get
+1 −pi,r+1 = (1 −pi,r) 1 −pi,r+1
+1 −pi,r
+≤(1 −pi,r) 1 −pi,r
+1 −pi,r−1
+≤(1 −pi,r−1) 1 −pi,r−1
+1 −pi,r−2
+·
+1 −pi,r
+1 −pi,r−1
+≤(1 −pi,r−1)
+1 −pi,r−1
+1 −pi,r−2
+2
+≤(1 −pi,1)
+1 −pi,2
+1 −pi,1
+r
+Therefore, we have
+T/n
+X
+r=1
+(1 −pi,r) ≤(1 −pi,1) + (1 −pi,1)1 −pi,2
+1 −pi,1
++ · · · + (1 −pi,1)
+1 −pi,2
+1 −pi,1
+T/n−1
+=
+T/n
+X
+r=1
+(1 −pi,1)
+1 −pi,2
+1 −pi,1
+r−1
+=
+(1 −pi,1)
+
+1 −
+
+1−pi,2
+1−pi,1
+T/n
+1 −
+
+1−pi,2
+1−pi,1
+
+≤(1 −pi,1)2
+pi,2 −pi,1
+(28)
+Combining Eq. (26) with Eq. (28) we get
+f(σ1:T ) = 1
+T
+n
+X
+i=1
+T/n
+X
+r=1
+pi,r
+22
+
+================================================================================
+PAGE 23
+================================================================================
+
+= 1 −1
+T
+n
+X
+i=1
+T/n
+X
+r=1
+(1 −pi,r)
+≥1 −1
+T
+n
+X
+i=1
+(1 −pi,1)2
+pi,2 −pi,1
+(a)
+= 1 −n
+T
+(1 −pi,1)2
+pi,2 −pi,1
+where step (a) is due to the fact that pi,1 = 2−n/2a, and pi,2 = 2−n/22a for all i.
+Now suppose that we would like to lower bound the utility f(σ1:T ) by 1 −ϵ. Therefore,
+n
+T
+(1 −pi,1)2
+pi,2 −pi,1
+≤ϵ
+(29)
+While it is challenging to solve Eq. (29) in an analytical form, we consider a stronger condition to
+simplify the calculation. Consider a conﬁguration of a which also satisﬁes the following inequality
+1 −pi,2 ≤1 −pi,1
+2
+(30)
+Therefore, a sufﬁcient condition for Inequality (29) to hold is
+(1 −pi,1)2
+pi,2 −pi,1
+=
+(1 −pi,1)2
+(1 −pi,1) −(1 −pi,2)
+Eq. (30)
+≤
+(1 −pi,1)2
+(1 −pi,1) −1−pi,1
+2
+= 2(1 −pi,1) ≤ϵT
+n
+Plugging in pi,1 = 2−n/2a into the above inequality, we get
+2−n/2a ≥1 −ϵT
+2n
+(31)
+Now, let us consider the following two cases:
+C1 1 −ϵT
+2n > 0 (that is, ϵ < 2n/T). In this case, we get
+a ≥log
+
+
+n
+log
+
+1
+1−ϵT/(2n)
+
+
+
+= log n −log log
+
+1
+1 −ϵT/(2n)
+
+(a)
+≥log n −log
+
+1
+1 −ϵT/(2n)
+
+−1
+
+= log
+2n2
+ϵT
+
+−n
+
+where step (a) is by the inequality log(x) ≤x −1 for x > 0. A feasible conﬁguration of a
+satisfying the above inequality is
+a ≥log
+2n2
+ϵT
+
+(32)
+It is easy to verify that Condition Eq. (32) also satisﬁes our additional constraint Eq. (30).
+C2 A second case is ϵ ≥2n/T. In this case, Eq. (31) holds for all a, and we only need to ﬁnd a
+feasible conﬁguration of a that satisﬁes Eq. (30). A suitable choice of such a constraint is
+a ≥log (3n)
+(33)
+Combining Eq. (25) Eq. (32) and Eq. (33) we obtain
+a ≥max
+
+log T, log (3n) , log
+2n2
+ϵT
+
+which ﬁnishes the proof.
+23

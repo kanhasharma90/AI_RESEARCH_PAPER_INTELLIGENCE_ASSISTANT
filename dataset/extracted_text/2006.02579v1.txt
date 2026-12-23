@@ -1,0 +1,1292 @@
+PAPER ID: 2006.02579v1
+NUMBER OF PAGES: 22
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Causality and Batch Reinforcement Learning:
+Complementary Approaches To Planning In Unknown Domains
+James Bannon∗
+jjb509@nyu.edu
+Wenbo Song∗
+ws1542@nyu.edu
+Brad Windsor∗
+bw1879@nyu.edu
+Courant Institute of Mathematical Sciences,
+New York University, New York, NY, 10012
+Tao Li∗
+tl2636@nyu.edu
+Department of Electrical and Computer Engineering,
+New York University, New York, NY, 11201
+Abstract
+Reinforcement learning algorithms have had tremendous successes in online learning settings.
+However, these successes have relied on low-stakes interactions between the algorithmic agent and its
+environment. In many settings where RL could be of use, such as health care and autonomous driving,
+the mistakes made by most online RL algorithms during early training come with unacceptable
+costs. These settings require developing reinforcement learning algorithms that can operate in the
+so-called batch setting, where the algorithms must learn from set of data that is ﬁxed, ﬁnite, and
+generated from some (possibly unknown) policy. Evaluating policies diﬀerent from the one that
+collected the data is called oﬀ-policy evaluation, and naturally poses counter-factual questions. In
+this project we show how oﬀ-policy evaluation and the estimation of treatment eﬀects in causal
+inference are two approaches to the same problem, and compare recent progress in these two areas.
+1. Introduction
+The Limits of Limitless Data
+Reinforcement learning (RL) distinguishes itself from supervised
+and unsupervised learning by being interactive (Sutton and Barto, 2018). In the typical RL setting,
+an agent interacts with its environment in an ongoing way with the goal of learning a policy that
+is optimal in some sense. Theoretical analyses of these algorithms tend to fall into two categories.
+The ﬁrst estimates long-term optimality by bounding the expected regret of the algorithm, that is
+the diﬀerence between the algorithms’ actual choices and those that would have been optimal. The
+second looks to demonstrate on either the long-run convergence to a truly optimal policy or estimate
+the expected return of a policy and subsequently show it is optimal.
+Powered by advances in deep learning and computing power, we have seen many great successes
+in reinforcement learning, a very general learning paradigm that can model a wide range of problems,
+such as games (Mnih et al., 2015b; Silver et al., 2016; Tesauro, 1995; Jaderberg et al., 2019; Vinyals
+et al., 2019), robotics (Kober et al., 2013), autonomous driving (Sallab et al., 2017), healthcare
+(Komorowski et al., 2018), and many others. As pointed out in (Li, 2019), the quality of a policy is
+often measured by the average reward received if the policy is followed by the agent to select actions.
+That is, many successful reinforcement learning applications rely on on-policy data collected through
+online learning. High proﬁle success of RL, most of which are in the ﬁeld of super-human level
+game playing, have been done in this setting where the only cost of algorithmic error is additional
+computation. Put diﬀerently, early mistakes made by the algorithm before (asymptotic) convergence
+only require that the agent be restarted and have no consequences in the physical world. Many of
+∗. Equal contribution
+1
+arXiv:2006.02579v1  [cs.LG]  3 Jun 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+the aforementioned successes leverage this low-stakes setting by running for several million iterations
+before convergence.
+This dependence on the ability to acquire an arbitrarily large amount of data proves to be a strong
+limitation when attempting to apply these algorithms to certain real-world scenarios. In domains
+like healthcare, autonomous driving, or automated plant control, the costs of making mistakes are
+unacceptably high, and collecting millions of data points is infeasible. Instead, reinforcement learning
+algorithms must proceed from a ﬁxed set of data which may be gathered by a collection of (possibly
+unknown) policies. The challenges to batch RL algorithms come primarily from the fact that they
+must do oﬀ-policy evaluation, that is they need to measure the performance of some policy that may
+diﬀer arbitrarily from the policies used to collect the data. In doing this an implicitly counterfactual
+question is asked: “what would the value of the total reward have been if the algorithm had performed
+a′ instead of a?”
+In this paper, we argue that causal inference and oﬀ-policy RL are two diﬀerent approaches to
+similar (and sometimes identical) questions, and that the ﬁelds can beneﬁt from mutual dialogue. In
+section 2 we describe the ﬁeld of causality, and formalize two settings in which causal inference is
+often done: the potential outcomes framework and structural causal models. Then in section 3 we
+give connections between these causal frameworks and sequential decision making by focusing on
+causality in contextual bandit problems, which paves the way for our discussion about causality in
+batch RL and oﬀ-policy evaluation. In section 4, we provide an overview of batch RL and oﬀ-policy
+evaluation and point out failures of these algorithms to generalize well to unseen data. In section 5,
+we demonstrate that causal approaches address weaknesses of these algorithms, leading to estimators
+with better generalization in oﬀ-policy evaluation. Section 6 links two ﬁnal subdomains of these
+ﬁelds. Lastly in section 7 we summarise our work and suggest avenues for study.
+2. Causality
+Causality is best understood as the science of predicting outcomes from interventions. This sets it
+apart from typical supervised machine learning (ML) problems where the chief concern is making
+predictions based on observations. Most ML algorithms are designed to use a labeled data set
+{(Xi, Yi)}n
+i=1 to learn a function f : X →Y which can then be used to make predictions ˆY = f(Xnew)
+on new data items Xnew. Causality, on the other hand, cares about designing algorithms for predicting
+Y when X is actively manipulated.
+The distinction arises from the fact that observing X does not include the latent inﬂuences that
+lead to that observation. Consider the following example: suppose data {(Xi, Yi)} is collected on
+a population where Xi ∈{0, 1} represents a person taking a speciﬁc multi-vitamin and Yi ∈R≥0
+is their average daily cortisol levels (a measure of stress). For the i’th person, predicting Yi from
+observing Xi ignores the processes that lead to observing that Xi occurred. If, for example, people
+with a certain mindfulness meditation app are more likely to take the multi-vitamin (perhaps the
+app advertises it) and the app itself is what lowers stress levels. In this case any positive association
+between the multi-vitamin and lower stress will be confounded with the presence of the app being
+an unobserved confounder. This scenario is depicted in Figure 1a and described in more detail in
+section 2.2 below.
+Thus we may be able to predict the cortisol levels given that someone takes the multi-vitamin,
+but we won’t be picking up on a true mechanistic cause. If the data set is collected from a population
+that mostly has the mobile app then it will appear that there is a positive association between taking
+the vitamin and lowered cortisol level. If new samples are drawn from that same population it is
+possible to predict cortisol levels with a high degree of accuracy (low loss) given just the fact that
+they take a multi-vitamin, but this won’t provide any information about how this inﬂuence occurs.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+uA
+M
+A
+Y
+(a) The full SCM.
+uA
+1
+A
+Y
+(b) Interventional SCM for do(M = 1)
+Figure 1: Depiction of intervention in a SCM. Empty nodes are random variables in the set U
+where solid nodes are observed/measured variables in the set V . Dashed lines are from unobserved
+variables to observed ones. Solid lines are between observed variables. A represents the app, M the
+multi-vitamin, and Y the cortisol levels.
+Put diﬀerently, just because we can predict the cortisol levels from the fact that someone takes the
+multi-vitamin, doesn’t mean we can tell what will happen to someone’s cortisol if we force them to
+take the multi-vitamin.
+Underpinning this issue is that Xi and Yi are not independent. Ideally they would be uncon-
+founded, which happens if we can measure a set of variables such that Xi and Yi are conditionally
+independent given those variables. This reasoning underpins the randomization behind clinical trials
+in pharmaceutical development. If the treatment (in our example the multi-vitamin) is randomized,
+then any confound between the treatment and the outcome is eliminated. Obviously, clinical trials
+and randomization are a luxury and most causal questions must be asked of observational data,
+which is where most of the challenge in causal inference arises.
+In the causality literature there are two distinct but symbiotic kinds of causal questions. The
+ﬁrst kind of question is causal discovery. Causal discovery algorithms are given a collection
+of observations of variables X1, . . . , Xk and try to learn causal relationships between them. The
+diﬃculty of this problem depends strongly on what is meant by a causal relationship. For example,
+if causality is just conditional dependence then the task is equivalent to learning Bayesian network
+structure, which is known to be NP-hard (Chickering et al., 2004). Other views, such as those in
+(Kleinberg and Mishra, 2012), can be learned in polynomial time.
+The second kind of question is causal inference. In causal inference, hypothesized causal
+relationships between covariates are assumed and the subsequent task is to infer the degree to which
+one has a causal eﬀect on another. This is another distinction between the causal inference and
+supervised machine learning. In the latter setting we care about predictive performance, in the
+former the properties of our estimators are what is important. For the rest of this project, we
+abandon the question of causal discovery and focus on causal inference as it is applied to batch
+reinforcement learning.
+In the two subsections below we review two causality frameworks for carrying out causal inference.
+The ﬁrst, the potential outcomes framework, has a long history in statistics. The second, structural
+causal models, is a more general framework that is a recent outgrowth of the computer science,
+economics, and graphical models ﬁelds. In both cases we discuss how causal eﬀects can be estimated.
+2.1 The Potential Outcomes Framework
+The potential outcomes framework (sometimes called the Rubins Causal Model (RCM)) (Sekhon,
+2008; Rubin, 2005; Splawa-Neyman et al., 1990) has its roots in the statistics literature. The setting
+involves an observational data set of the form {(Yi, ti, xi)} where for the i’th person Yi is an outcome
+of interest (such as cortisol levels), ti ∈{0, 1} is a variable indicating treatment (e.g. taking the
+multi-vitamin), and xi is a vector of covariates. The RCM postulates the existence of a joint
+distribution of potential outcomes (Y1, Y0) corresponding, respectively, to the case where a person
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+is or is not treated. We use the notation Yj(xi), j ∈{0, 1} to denote the potential outcome for a
+speciﬁc set of covariates with and without treatment.
+A common assumption in this framework is that of strong ignorability, which can be written
+symbolically as
+(Y1, Y0) ⊥⊥t|x
+0 < Pr(t = 1|x) < 1.
+(1)
+This is equivalent to assuming a lack of confounding between the covariates and the treatment.
+However the so called “fundamental problem of causal inference" is that for each observation we only
+see one of Y1(xi) and Y0(xi). The one that is not observed is called the counterfactual outcome
+or what would have happened if we had chosen to treat (or not treat) a speciﬁc individual.
+Since we are interested in the causal impact of the treatment, two quantities are of interest:
+the average treatment eﬀect (ATE) ∆= E(Y1) −E(Y0) and the conditioanl average treatmentt
+aﬀect (CATE)1 ∆(x) = E(Y1|x) −E(Y0|x). A classic parametric way to estimate ATE is the doubly
+robust estimator (Kang et al., 2007; Funk et al., 2011; Lunceford and Davidian, 2004). The doubly
+robust estimator can be motivated as follows. Under strong ignorability, we have for any observation
+(yi, ti, xi)
+Pr(xi, ti, yi) = Pr(xi)
+Pr(ti|xi)
+|
+{z
+}
+treatment model
+Pr(yi|xi)
+|
+{z
+}
+outcome model
+which suggests ﬁtting separate models for the treatment probabilities πi = π(xi) = Pr(ti = 1|xi)
+and f1 and f0 for the outcomes of treated and untreated patients. The values of πi are called the
+propensity scores. They are used to do inverse propensity weighting where the observed population is
+scaled by 1/πi if the person was treated and by 1/(1 −πi) otherwise. The typical assumption is that
+πi, f1, f0 come from parametric families and so can be written πi(xi, β), f0(xi, α0) and f1(xi, α1).
+These parameters can in turn be estimated giving approximations πi(xi, ˆβ), f0(xi, ˆα0) and f1(xi, ˆα1).
+The doubly robust estimator uses these to construct two estimators ∆j
+DR of E[Yj] for j ∈{0, 1} and
+estimates the ATE by their diﬀerence ∆DR = ∆1
+DR −∆0
+DR. It can be shown that
+E(∆1
+DR) = E(Y1) + E
+
+
+t −π(xi, β)
+π(xi, β)
+
+|
+{z
+}
+propensity model error
+(Y1 −f1(x, α1))
+|
+{z
+}
+outcome model error
+
+,
+and similarly for ∆0
+DR. Thus if the propensity model or the regression model is correct or very nearly
+correct then ∆DR is an unbiased estimate of the ATE ∆.
+The advantage of using ∆DR is that it allows for accuracy in one model to mitigate the impact
+of errors in the other. However, the obvious drawback is that both models must be speciﬁed. If
+well-founded parametric families are unavailable then the advantages of double robustness disappear.
+Modern approaches in causal inference address this problem by using machine learning techniques
+to estimate ∆and ∆(x). In (Athey and Imbens, 2015; Athey and Wager, 2019) a novel tree-based
+method, called Causal Trees (CT), was proposed. This is based on an extension to typical cross-
+validation methods used to ﬁt classiﬁcation trees. For a subset of a partition of the covariate space
+given by the decision tree, the treatment eﬀect in that subset is given by an inverse propensity
+weighted estimate similar to ∆DR for just the covariates in that set. Speciﬁcally for all Xi in that
+partition the causal eﬀect is calculated:
+ˆ∆=
+P
+i Yi ∗
+ti
+ˆπ(xi)
+P
+i
+ti
+ˆπ(xi)
+−
+P
+i Yi ∗
+(1−ti)
+(1−ˆπ(xi))
+P
+i
+(1−ti)
+(1−ˆπ(xi))
+,
+1. Also called the individual average treatment eﬀect in some instances.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+where ˆπ(xi) is an estimated propensity score.
+Due to their power as function approximators, neural networks have been a popular recent
+approach to estimating causal eﬀects. In (Johansson et al., 2016) the same motivation behind inverse
+propensity weighting — reweighting the population such that confounders are equally distributed
+between the treated and untreated — is transferred to the representation learning setting. They
+train a neural network to learn a representation Φ(xi, ti) and a hypothesis (analogous to the outcome
+model above) such that it minimizes a compound loss
+L(Φ, h) = 1
+n
+n
+X
+i=1
+|h(Φ(xi), ti) −Yi| + αdiscH( ˆP F
+Φ , ˆP CF
+Φ
+) + γ
+n
+n
+X
+i=1
+|h(Φ(xi), 1 −ti) −Yi|,
+where discH is the discrepancy (Mansour et al., 2009) over a hypothesis class H, ˆP F
+Φ , ˆP CF
+Φ
+are
+empirically estimated distributions ﬁt over the populations {(Φ(xi), ti)} and {(Φ(xi), 1 −ti)}, and
+α, γ are positive hyperparameters. Building on this work Shalit et al. (2017) uses a similar loss
+function where those related to the hypothesis class are collapsed into a single term with a slightly
+diﬀerent weighting and the discrepancy is replaced by an integral probability metric (Müller, 1997).
+Because there is no explicit closed form for the estimators learned by these models, these neural
+approaches are evaluated using the precision in estimation of heterogeneous eﬀect (PEHE), deﬁned
+as ϵPEHE = 1
+n
+Pn
+i=1(y1
+i −y0
+i −τ(xi))2. This notion of error is diﬀerent from the doubly robust
+estimators in that it seeks to understand the cumulative error from all observations. Finally Shi
+et al. (2019) use a neural network with three output channels. Two, written Q(xi, 1, θ), Q(xi, 0, θ)
+are attempts to estimate E[Y |X = 1] and E[Y |X = 0], respectively. The third channel g(xi, θ) is
+meant to model propensities. In all cases θ represents the neural network parameters. The ﬁrst loss
+function is
+R(θ) = 1
+n
+n
+X
+i=1
+(Q(ti, xi, θ) −yi)2 + αCrossEntropy(g(xi, θ), ti),
+where α > 0 is again a hyperparameter. The second loss function uses targeted regularization, a
+technique motivated by connections between causal inference and semiparametric statistics (Kennedy,
+2016). Speciﬁcally they create an adjusted prediction ˜Q(ti, xi, θ, ϵ) = Q(ti, xi, θ) + ϵ[
+ti
+g(xi) −
+1−ti
+1−g(xi)],
+compute residuals γ(ti, xi, θ, ϵ, yi) = ( ˜Q(ti, xi, θ, ϵ) −yi)2 and then minimize over θ and ϵ the
+compound loss R(θ) + β
+n
+P
+i γ(xi, ti, yi, θ, ϵ). Again β > 0, ϵ ≥0 are hyperparameters. They evaluate
+the method by mean absolute error in both in-sample and out-of-sample instances.
+The work above is all in a similar spirit. The propensity and outcome models are decoupled,
+re-weighted or regularized by propensity, and these transformations are applied to the data in order
+to approximate the counterfactual distributions. Working in the RCM framework is limited by the
+fact that the treatment is assumed binary, when many real world questions have multiple treatment
+options or even a continuum of doses. Further, the assumption of ignorability often does not hold in
+practice. Structural causal models generalize RCMs and address these issues, but also introduce
+some novel challenges.
+2.2 Structural Causal Models
+A line of research in computer science that grew out of approaches in economics (Duncan, 2014;
+Goldberger, 1973) and graphical models (Neapolitan et al., 2004) culminated in the formalization of
+structural causal models (SCM) (Pearl et al., 2009). SCMs presume a set of causal relations derived
+from expert advice, past experiments, or some other source. SCMs encode these relations as a tuple
+M = (V, U, F, Pa(·), P(U)) where, V is a set of observed variables, U is a set of unobserved random
+variables, Pa : S ⊂V ∪U →(V ∪U)−S is the parent function, P(U) is a probability distribution
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+over the exogenous variables, and F is a family of functions fV mapping fV : Pa(V ) →range(V ).
+Intuitively, the SCM puts all the stochasticity into the U variables and then makes the observed
+variables V deterministic functions of their parents.
+In SCMs the concept corresponding to treatment is intervention. Intervening on a particular
+variable X by setting it to a particular value ˆx is written do(X = ˆx) and corresponds to replacing
+fX with the constant ˆx and leaving the rest unchanged.
+To be concrete: one SCM for the example given in the introduction is as follows. Let V = {M, A}
+be the observed variables for a person taking the Multi-vitamin and the App on their phone. We
+stipulate that Ui be Bernoulli with parameter pi for i ∈{M, A}, and that Y is normally distributed
+with mean −A and unit variance. Intervening by forcing someone to take the multi-vitamin would
+be written as do(M = 1) and correspond to the modiﬁcation in Equation (2) below. This has an
+obvious graphical representation which is given in Figure 1b.
+base model M
+intervention model M1
+A = Ua
+A = Ua
+M = max{A, Um}
+do(M=1)
+=⇒
+M = 1
+(2)
+Y = N(−A, 1)
+Y = N(−A, 1)
+Clearly the change to M1 from M, and generally from M to Mx under do(X = x), changes the
+distribution over the observed variables. Thus if we care about the distribution of Y in Mx then
+we are asking about Pr(Y |do(X = x)) which is not necessarily the same as Pr(Y (|X = x). The
+counterfactual quantities of the RCM can be derived from the interventional expressions. ∆is now
+equal to the diﬀerence in expectations of Y in Mt=1 and Mt=0 and the more general conditional
+average treatment eﬀect is given by the diﬀerence in expectation in Y in the corresponding to the
+interventions do(X = xi, t = 1) and do(X = xi, t = 0).
+To craft estimators of these quantities (and others) in the SCM framework one must use the
+do-calculus (Pearl, 1995), which is a means of rewriting causal queries of the form Pr(Y |do(X = x))
+such that they only contain values derived from the observational distribution Pr(V ).2 The do-
+calculus also contains a speciﬁc set of graphical criteria for knowing which variables need to be
+measured to ensure conditional independence/unconfoundedness (Pearl et al., 2009).
+Thus constructing estimators for causal eﬀects in the SCM framework is relatively simple. Given
+a SCM M, a data set of the observed variables V , and a causal query, one ﬁrst estimates the joint
+distribution P(V ), then rewrites the causal query using the do calculus, and then uses the estimated
+joint to approximate the quantities derived from the do-calculus.
+The advantages of the SCM approach are clear: counterfactuals are a derived rather than assumed
+quantity, treatments can be arbitrary, and ignorability can be explicitly checked. However, the
+drawbacks are that the estimators are dependent on having preconstructed causal model that may
+be incorrect and which cannot be explictly checked for correctness against a ground truth. For cases
+where the SCM is well-founded or simple (such as MDPs), however, the SCM framework provides a
+powerful inference engine.
+Having reviewed two causal frameworks we give some examples of their application to sequential
+decision making problems.
+2. We are glossing over technical issues about when the do-calculus can be guaranteed to be successful
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+3. Causality in Decision Making: A Bandit Warmup
+We choose multi-armed bandit problems(Lattimore and Szepesvári, 2018) as a natural bridge MDP-
+based reinforcement learning. Multi-armed bandit problem proceed in rounds. At each round the
+agent chooses an action at in a ﬁnite set A and receives a reward for that action rt. In this case a
+policy reduces to picking the arm with the largest expected reward. A generalization is the contextual
+bandit problem were at round t a context xt in a context set X and a |A|-dimensional reward vector
+rt are drawn from a distribution D. The agent chooses an action according to a policy π(xt) and
+receives the component of rt corresponding to the action π(xt).
+We explore causal connections only brieﬂy as full treatments are beyond the scope of this project.
+However, they provide a stepping stone to causality in the full RL setting and make clear the
+correspondence between causal inference and oﬀ-policy evaluation in batch RL, on which we shall
+elaborate in section 5.
+RCMs in Contextual Bandits
+Connections between RCMs and contextual bandits arise in the
+setting of oﬀ-policy evaluation or learning from logged bandit feedback (Swaminathan and Joachims,
+2015a). In this case a ﬁxed data set S of actions, contexts, and rewards drawn from D and some
+logging policy is given to the agent where the actions were chosen by one or more unknown policies.
+There are two related but distinct goals in this setting: policy evaluation which tries to use S to
+estimate the value of some policy µ and policy optimization which aims to learn an optimal policy
+from S. The seminal contributions in this ﬁeld address both of these questions (Dudík et al., 2011;
+Dudík et al., 2014). In (Dudík et al., 2011) the value of a policy is estimated using a doubly robust
+estimator similar to those discussed in Section 2. Here the estimate is unbiased if the policy or the
+reward distribution are accurately approximated.
+Another approach uses the counterfactual risk minimization principle (Swaminathan and Joachims,
+2015a) to devise oﬀ-policy estimators in a principled way that also uses propensity weightings. Follow-
+on work addressed the potential for overﬁtting in the propensities (Swaminathan and Joachims,
+2015b).
+SCMs in Bandit Problems
+Combining SCMs and (contextual) bandit problems usually takes
+the form of imposing an SCM structure on the problem. Lattimore et al. (2016) designate a binary
+reward variable Y , assume an SCM structure over Y and the context variables, and deﬁne the action
+space to be interventions of the form at = do(Xt = x). The agent picks an intervention, then for the
+remaining excluding Xt (written XC) they observe P(XC|do(X = x). Regret bounds are given for
+speciﬁc graph topologies as well as general graphs.
+In (Bareinboim et al., 2015), the authors provide an SCM for the typical bandit decision making
+problem (Figure 2 in the referenced paper) and show that if that SCM has unobserved confounders
+then typical bandit algorithms are suboptimal and present a variant on Thompson Sampling for this
+scenario. In (Lee and Bareinboim, 2018, 2019) they give a variant called an SCM-MAB with the
+goal of trying to estimate a possibly empty set of interventions to alter the behavior the underlying
+system and extend to the case where some interventions are not allowed.
+4. Batch Reinforcement Learning and Oﬀ-Policy Evaluation
+Diﬀerent from contextual bandit problems, where contexts do not depend on past actions, RL studies
+sequential decision-making in unknown environments, where states are related to past actions. As we
+shall see more clearly in section 5, RL is closely related to bandit problems and can be “decomposed”
+into contextual bandits. Generally, in a RL problem, the task of the agent is to ﬁnd an optimal policy
+maximizing the expected long term return, based on the rewards received at each time step. The
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+challenge here is that the agent does not have complete information about the dynamic environment
+and tries to identify high-reward behavior patterns by interacting with the unknown environment. If
+interactions are not allowed and only historical experiences are available, then the agent has to learn
+a best possible policy from the ﬁxed dataset, which is referred to as oﬄine or batch reinforcement
+learning.
+In this section, we ﬁrst give a quick review on Markov Decision Process (MDP) (Bellman, 1957),
+which is the mathematical formulation of reinforcement learning. Then, we give an overview of
+batch reinforcement learning algorithms and we argue that the core of batch reinforcement learning
+is actually policy evaluation problem. At the end of this section, we provide the formulation of
+oﬀ-policy evaluation problem and brieﬂy introduce non-causality based evaluation techniques, with
+which we shall compare those causal approaches.
+4.1 Markov Decision Process
+A Markov Decision Process (Sutton and Barto, 2018) is denoted by a tuple (S, A, P, R, R, d0, γ),
+where S is the state space, A is the action space and R is the set of rewards. At a given time
+step t ∈N≥0, the agent takes an action at ∈A in the state st ∈S and receives a reward rt
+that is determined by the reward function R : S × R × S →R, i.e., rt := R(st, at, st+1), where
+st+1 denotes the next state following the distribution in accordance to the transition dynamics
+P : S × A × S 7−→[0, 1], P(st, at, st+1) := Pr(st+1 | st, at). Finally, d0 is the initial distribution of
+states deﬁned as d0 : S 7−→[0, 1] and γ is the discount factor deﬁned as γ ∈[0, 1).
+As we mentioned above, the goal of the agent is to ﬁnd a policy π : S × A 7−→[0, 1] deﬁned
+as a probability distribution over S × A, such that by following this policy, the agent maximize
+the expected return.
+For the sake of simplicity, we here consider ﬁnite horizon MDP, where
+trajectories τ = (s0, a0, . . . , sH) are sequences of states and actions of ﬁnite length up to sH, the
+terminal state. We note that if a trajectory τ is generated by following a policy µ, then pµ, the
+distribution of τ, can be explicitly computed as follows, given the transition probability P(s, a, s′):
+pµ = d0 (s0) QH−1
+t=0 [P(st, at, st+1)µ (st, at)], where d0 is the initial state distribution. Therefore,
+the ultimate goal for the agent is to ﬁnd a policy π such that the expected return of this policy
+Eτ∼pπ{PH−1
+i=0 rt} is maximized.
+Generally we treat the expected return as the quality of the
+policy and as we shall see later, the estimation of the policy quality is of vital importance in
+RL. Besides this expected return, another way to evaluate a policy is to look at the conditional
+expected return that is conditional on the initial state s0, which is referred to as the value function
+V π(s) := Epπ{PH−1
+i=0 rt|s0 = s}. Similarly, the Q-function Qπ(s, a) := Epπ{PH−1
+i=0 rt|s0 = s, a0 = a},
+the expected return conditional on both the initial state s0 and the initial action a0, also measures
+the performance of the given policy π.
+4.2 Batch Reinforcement Learning
+In principle, standard oﬀ-policy reinforcement learning algorithms such as deep Q-learning (DQN)(Mnih
+et al., 2015a) and deep deterministic policy gradient (Lillicrap et al., 2015) are applicable in the
+batch setting, since they also aims at learning the optimal policy based on the samples generated by
+a diﬀerent behavioral policy. However, as observed in a prior work on oﬀ-policy learning (Fujimoto
+et al., 2019b), some oﬀ-policy deep reinforcement learning algorithms fail in the batch setting because
+evaluating state-action pairs (more generally, policies) that are not contained in the provided batch
+of data is very challenging and estimators learned from the ﬁxed dataset generalize poorly in this
+setting and is unable to provide high-quality estimates due to extrapolation error. In other words,
+policy evaluation based on oﬀ-policy data is the crux of batch reinforcement learning.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+In order to better evaluate state-action pairs or polices in batch reinforcement learning, many
+algorithms have been proposed, which fall mainly in two categories. The ﬁrst relies on policy
+constraints, which constrains the learned policy to a subset of policies which can be adequately
+evaluated, rather than the process of evaluation itself (Fujimoto et al., 2019b; Laroche et al., 2019;
+Kumar et al., 2019). More intuitively, these algorithms require that the learned policy cannot deviate
+too much from the behavioral policy so that the estimators based on prior experiences can return
+fairly good estimates. For more details, we refer reader to the survey by Fujimoto et al. (2019a).
+Here we mainly address the other category that aims at improving the estimators such as Q
+functions with various techniques for reducing extrapolation error. Quantile Regression DQN (QR-
+DQN) proposed by Dabney et al. (2018) leverages a distributional reinforcement learning method
+(Morimura et al., 2010) for a better Q function. Simply put, QR-DQN tries to reduce the error by
+ﬁrst computing quantiles of the return distribution and then taking the average of these quantiles
+as the estimation. Similarly, Random Ensemble Mixture (REM) DQN (Agarwal et al., 2019) also
+maintains the estimates of multiple Q functions which are all trained with diﬀerent target networks
+and ﬁnally a convex combination of these estimates gives an improved Q value estimation.
+Evidently, estimator construction or more essentially policy evaluation using oﬀ-policy data
+lies at the heart of batch reinforcement learning and current evaluation techniques or estimators
+often suﬀer from poor generalization (extrapolation error). Recent advances in oﬀ-policy evaluation
+indicate that causal inference is very helpful when constructing estimators that generalize well to
+those actions not contained in prior experiences, as we shall see in the following section. Before
+moving to causality-based policy evaluation, we ﬁrst give the problem formulation for oﬀ-policy
+evaluation and an overview of existing methodologies that are not causality-based, which will be
+compared with causal approaches, showing the advantages of incorporating causality.
+4.3 Oﬀ-Policy Evaluation
+Policy evaluation is about measuring the quality of a given policy, and this measurement rests
+on the sample trajectories either generated by the policy to be evaluated (on-policy) or by some
+diﬀerent policy or policies (oﬀ-policy). Generally, oﬀ-policy policy evaluation is more challenging
+than on-policy one, since there is a distributional mismatch between the policy we are interested
+in and the policy that is actually implemented in the MDP model for generating those sample
+trajectories. In the sequel, we refer to the interested policy as the target policy, denoted by π and the
+data-generating policy as the behavioral policy µ. To see this mismatch, we only need to realize that
+sample trajectories are in fact a series of state-action pairs sampled from the trajectory distribution
+related to the behavioral policy, i.e., pµ and for the target policy π̸ = µ, we have the mismatch
+pµ̸ = pπ, meaning that this sample trajectory τ cannot be directly applied to estimating the expected
+return Eτ∼pπ{PH
+i=0 r(st, at)}. In order to address this distributional mismatch, many approaches
+have been proposed, we categorize these methods into three groups: model-based, model-free,
+and hybrid ones. Here, we merely give a bird’s eye view of existing oﬀ-policy evaluation techniques
+and detailed discussions are included in the next section, where we look into the diﬀerence between
+them and those causality-based oﬀ-policy policy evaluation (OPPE) approaches.
+4.4 Model-based Oﬀ-Policy Evaluation
+These methods ﬁrst learn an MDP model from the observations (sample trajectories) and then
+use the learned model to evaluate the target policy. Speciﬁcally, model-based methods focus on
+constructing an approximation of the reward function r(s, a) and/or the transition kernel P(s, a, s′).
+For example, approximate models in prior works (Jiang and Li, 2016; Thomas and Brunskill, 2016)
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+rely on a reward function estimate of the underlying MDP model. For model estimation, the simplest
+method is probably the count-based estimation for discrete MDPs, where the reward function and
+the transition kernel are approximated based on observed state-action-reward tuples, leading to
+consistent maximum-likelihood estimators of the model. However, this method has no or limited
+generalization (Paduraru, 2013). If no samples are available for some state-action pair, then the
+associated estimation is not deﬁned.
+Equipped with generalization ability, another common approach is regression estimator (Paduraru,
+2013; Mannor et al., 2007) for continuous cases, which is essentially a representation learning for the
+MDP and its performance heavily depends on the selection of representation class and the design of
+loss functions. However, as pointed out by Farajtabar et al. (2018), there are two major problems
+with these model-based approaches: (1) Its bias cannot be easily quantiﬁed, since in general it is
+diﬃcult to quantify the approximation error of a function class, and (2) It is not clear how to choose
+the loss function for model learning. The ﬁrst problem is more about a choice of representations
+and falls within the realm of function approximation problem in RL(Li, 2017; Li and Zhu, 2019;
+Geramifard et al., 2013). For the second one, causal inference can bring a more reasonable loss
+function for model learning and we shall compare model-based estimators with causality-based model
+learning at the end of the next section, where we show the advantage of counterfactual thinking
+during the model learning process.
+4.5 Model-free Oﬀ-Policy Evaluation
+Model-free approaches do not rely on the underlying MDP model.
+Most model-free methods
+(Guo et al., 2017; Precup et al., 2000; Thomas et al., 2015) aim directly at the distributional
+mismatch by importance sampling (Kahn and Marshall, 1953). A technique from computational
+statistics, Importance Sampling (IS) computes an expected value under some distribution of interest
+by weighting the samples generated from some other distribution, which exactly ﬁts the OPPE
+formulation. As noted above, a sample trajectory τ = (s0, a0, . . . , sH) with a distribution pµ, the
+empirical return PH−1
+t=0 rt gives an unbiased estimate of the expected return Eτ∼pµ{PH
+i=0 r(st, at)}.
+If we deﬁne the per-step importance ratio as ρt := π(st, at)/µ(st, at) and the cumulative importance
+ratio as ρ0:t := Qt
+k=0 ρk, then the basic (trajectory-wise) IS estimator, and an improved step-wise
+version are given as follows: VIS := ρ1:H ·
+PH
+t=1 γt−1rt
+
+, Vstep−IS := PH
+t=1 γt−1ρ1:trt, which is based
+on the fact that pπ = d0 (s0) QH−1
+t=0 [P(st, at, st+1)µ (st, at) ρt]. For more details and variants such
+as weighted importance sampling, see Precup et al. (2000); Thomas et al. (2015). The advantage
+of model-free methods over model-based ones is obvious. Model-free methods provide a consistent
+estimator with low bias, whereas model-based ones often suﬀer from higher bias, if the estimated
+model is a poor approximation.
+An IS-based approach has two major issues. First, this approach tends to have high variance,
+especially when the target policy is deterministic. Second, it requires absolute continuity assumption
+regarding the polices. That is, for all state-action pairs (s, a) ∈S × A, if µ(s, a) = 0 then π(s, a) = 0.
+This assumption requires that all state-action pairs (s, a) produced by the target policy must have
+been observed in the sample trajectories, otherwise the importance ration ρt cannot be deﬁned. To
+sum up, there is no generalization in an IS approach, meaning that we are unable to deal with the
+data we haven’t seen before. In the following we shall see how causality-based model-free methods
+tackle these issues with counterfactual inference, enabling generalization in oﬀ-policy evaluation
+when facing unobserved data.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+4.6 Hybrid Oﬀ-Policy Evaluation
+There has been a growing interest in combining the two approaches for constructing unbiased
+estimators with low variances. Building oﬀthe named doubly robust (DR) estimator (Dudík et al.,
+2011) discussed in section 3, (Jiang and Li, 2016) developed this technique for oﬀ-policy evaluation
+in reinforcement learning. By decomposing the whole trajectory into state-action-reward tuples,
+oﬀ-policy evaluation in reinforcement learning can be viewed as estimation in multiple contextual
+bandits problems, where st is the state, at is the action, and the observed return is deﬁned recursively
+for adding the temporal relations in MDP to the rewards in the contextual bandit setting. Built upon
+this DR estimator, many variants have been proposed recently. For example, Farajtabar et al. (2018)
+propose a loss function (a weighted mean square error) in model learning for reducing the variance,
+yielding a better model estimation, which minimize the variance of the DR estimator. On the other
+hand, a novel approach for blending model-based and model-free parts is considered by Thomas
+and Brunskill (2016). In this paper, model-based and model-free estimators are not applied to the
+sample trajectory at the same time, instead, they ﬁrst partition the whole trajectory into to parts,
+where the ﬁrst half is handled by importance sampling and the rest by a model-based estimator.
+Naturally, diﬀerent partitions lead to diﬀerent estimates, blending model-free and model-based
+estimates together diﬀerently and the new estimator in this paper returns a weighted average of
+these blending estimates so as to minimize the mean square error.
+To sum up, we ﬁnd that current approaches often suﬀer from poor generalization, leading to poor
+estimates in oﬀ-policy evaluation. However, if we take a new angle that is diﬀerent from the statistical
+or MDP-based ones, we can see that generalization is actually equivalent to the measurement of
+counterfactual outcomes, state-action pairs that have never happened before. From this perspective,
+causal inference is of great help when dealing with oﬀ-policy data, since it reveals the causality
+behind data that can be used for producing better generalization, as we shall present in the next
+section.
+5. Oﬀ-Policy Policy Evaluation: Causal Approaches
+The idea behind causality-based oﬀ-policy policy evaluation is that the target policy is treated as a
+kind of intervention, comprising counterfactual actions that are diﬀerent from the those in behavioral
+policy. Therefore, in order to evaluate the target policy based on observational data generated by
+the behavioral policy, we have to focus on the diﬀerence between the two policies or more speciﬁcally,
+the counterfactual outcomes. That is, what would have happened, had we applied those actions
+from the target policy. In other words, with this counterfactual thinking, OPPE problem reduces to
+counterfactual inference problem and in this subsection, we shall present two approaches of leveraging
+causal inference in solving OPPE problem.
+5.1 Model-free Approach: Counterfactually-guided Policy Evaluation
+The ﬁrst approach does not rely on the underlying MDP models, and on the contrary, it casts
+MDPs into structrual causal models (SCM) for counterfactual inference, where actions in the target
+policy are viewed as interventions. We ﬁrst introduce the generic approach of counterfactual inference
+then we move to its applications in OPPE, as studied by Buesing et al. (2018); Oberst and Sontag
+(2019).
+As we have demonstrated in section 2, counterfactual outcomes can be measured by counterfactual
+inference technqiues, which estimate the answer to the counterfactual question what would have
+happened, had we applied an intervention.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+CFI
+OPPE
+observations
+oﬀ-policy episodes
+interventions
+target policy
+query variable
+expected return
+Table 1: Correspondence between Counterfactual Inference (CFI) and Oﬀ-Policy Policy Evaluation
+(OPPE)
+On the other hand, as we discussed before, OPPE is also about answering a counterfactual
+question what would have happened, had we applied those actions from the target policy. Hence,
+if we can represent any given MDP models or more broadly POMDP models by an SCM over
+trajectories (Buesing et al., 2018), and we treat those trajectories generated by the behavioral policy
+as observations, actions from the target policy as interventions, then we are also able to identify the
+expected return under the target policy using counterfactual inference, where the value function
+becomes the query variable. This one-to-one correspondence between counterfactual inference and
+OPPE, as shown in Table1, is built upon structural models that capture the underlying cause-eﬀect
+relationship between variables, which has been the foundation for some research works on causality-
+based decision-making, such as multi-armed bandits problem (Bareinboim et al., 2015; Zhang and
+Bareinboim, 2017) and reinforcement learning (Buesing et al., 2018; Oberst and Sontag, 2019). In
+the sequel, we detail the SCM for addressing OPPE and explicitly express evaluation of the target
+policy as an intervention.
+In MDP (POMDP) or bandits problems, the casual relationships among variables are straight-
+forward and we only need to care about those unobserved confounders when constructing SCMs.
+For example, in POMDP, the agent makes a decision based on the history he has observed, which
+consists of the observation at each time step and the observation is determined by the state the
+agent is currently in. Meanwhile, the decision taken at this time step will lead the agent to the
+next state, which in turn inﬂuence future’s observations. The DAG for this POMDP example is
+provided in Fig2, where the unobserved confounders in POMDP are also included. According to the
+DAG, in the SCM, we can express the transition kernel P(St, At, St+1) as deterministic functions
+with independent noise variables U, such as St+1 = fst(St, At, Ust), which is always possible using
+auto-regressive uniformization (Buesing et al., 2018). Accordingly, we express a given policy π as a
+causal mechanism: At = fπ(Ht, Uat), therefore, running the target policy π instead of the behavioral
+policy µ in the environment can be viewed as an intervention I(µ →π) consisting of replacing
+At = fµ(Ht, Uat) by At = fπ(Ht, Uat). We summarize the model-free approach in Algorithm 1.
+Figure 2: DAG for the POMDP example, taken from (Buesing et al., 2018): St denotes the state
+at time t. Ht := (O1, A1, O2, A2, · · · , At−1, Ot) is the set of historical observations up to time t.
+Uot, Ust denote the unobserved confounders for the observation Ot and St respectively.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+Algorithm 1 Counterfactual Policy Evaluation
+1: procedure CFI(observations ˆx0, SCM M, intervention I, query variable Xq)
+▷This procedure performs counterfactual inference based on the SCM and observations
+2:
+p(u|ˆx0) ←(M, ˆx0)
+▷compute the posterior based on the observations and the SCM
+3:
+ˆu ∼p(u|ˆx0)
+▷sample noise from the posterior
+4:
+p(u) ←δ(u −ˆu)
+▷use the sample distribution as the noise distribution in SCM
+5:
+f ←f I
+▷perform the intervention and change the causal mechanisms accordingly
+6:
+return xq ∼pdo(I) (xq|ˆu)
+7: procedure CFI-OPPE(SCM M, target policy π, historical dataset D, number of samples N)
+▷This procedure performs OPPE based on CFI
+8:
+for i ∈{1, 2, · · · , N} do
+9:
+ˆhi
+T ∼D
+▷sample from the dataset
+10:
+gi = CFI
+ hi
+T , M, I(µ →π), G
+
+▷Counterfactual Inference
+11:
+return
+1
+N
+PN
+i=1 gi
+5.2 Model-based: Counterfactually-guided Model Learning
+Diﬀerent from model-free methods that completely bypass MDP models, model-based ones still rely
+on the underlying MDP model learned from the observational data generated from the behavioral
+policy for evaluating the target policy. One of the key challenges in model leaning is the choice of the
+loss function for model learning without the knowledge of the evaluation policy (or the distribution
+of the evaluation policies). Without this knowledge, we may select a loss function that focuses on
+learning the areas that are irrelevant for the evaluation policy. Diﬀerent from previous model-based
+methods which only take into account data generated by behavioral policy, a new loss function is
+proposed involving counterfactual thinking when learning the representation using neural networks
+(Liu et al., 2018), which includes target policy evaluation in the representation learning process. This
+makes the learned model more suitable for OPPE, compared with models only involving behavioral
+data.
+To be more speciﬁc, for an unknown MDP model M = ⟨r(s, a), P(s, a, s′)⟩, we can learn a model
+c
+M =
+D
+br(s, a), bP (s, a, s′)
+E
+= ⟨hr(φ(s), a), hP (φ(s) , a, φ(s′)⟩, which is based on the representation
+function φ, e.g., a neural network. The procedure of model-based approach comprises two steps: we
+ﬁrst learn the representation φ based on the historical data and a carefully selected loss function,
+derived from counterfactual thinking. Then, we evaluate the target policy using the learned model
+c
+M, which is the same as the classical model-based methods. In this subsection, we mainly focus on
+the ﬁrst step, presenting how counterfactual thinking leads to a suitable representation for evaluating
+the target policy in model learning. Before we move to the details, we ﬁrst introduce the following
+notation. For τ = (s0, a0, . . . , sH), a trajectory from model M, generated by the policy µ, we deﬁne
+the joint distribution of τ as pM,µ = d0 (s0) QH−1
+t=0 [P(st, at, st+1)µ (st, at)]. Accordingly, we can
+deﬁne the associated marginal and conditional distributions as pM,µ (s0) , pM,µ (s0, a0). With these
+distributions, we can deﬁne the t−step value function of policy µ as V µ
+M,t(s) = Eτ∼pM,µ(s0){Pt
+i=0 ri}.
+Similarly, for the estimated model c
+M and the target policy π, we can deﬁne distributions and value
+functions in the same way.
+Now we are in a position for illustrating the combination of counterfactual thinking and mode-
+based OPPE that leads to a more data-eﬃcient framework for evaluating the target policy, which is
+ﬁrst introduced by Liu et al. (2018). Speciﬁcally, the key of this framework is that this combination
+provides a loss function that takes target policy into consideration by counterfactual inference, result-
+ing in a learned model that is suitable for evaluating the tagret policy. Theoretically, for the behavioral
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+policy µ and the target policy π, the actual diﬀerence is measured by Es0∼d0
+ V π
+M (s0) −V µ
+M (s0)
+2.
+However, we do not know the underlying MDP model M and can only estimate it based on history
+data, which we shall detail in the sequel. For now, we assume a learned model c
+M is available, then
+OPPE relies on the estimated diﬀerence(V π
+c
+M (s0) −V µ
+c
+M (s0)). One natural question is how diﬀerent
+are the actual diﬀerence
+ V π
+M (s0) −V µ
+M (s0)
+
+and the estimated one (V π
+c
+M (s0) −V µ
+c
+M (s0))? To answer
+this question, we ﬁrst look at the following upper-bound, which is straightforward by using Cauchy-
+Schwartz inequality. 1
+2Es0∼d0
+h
+(V π
+c
+M(s0) −V µ
+c
+M (s0)) −(V π
+M(s0) −V µ
+M(s0))
+i2
+≤MSEπ + MSEµ, where
+MSEπ := Es0∼d0
+
+V π
+c
+M (s0) −V π
+M (s0)
+2
+and MSEµ := Es0∼d0
+
+V µ
+c
+M (s0) −V µ
+M (s0)
+2
+are the mean-
+squared error for two policy value estimates. The above inequality tells that the diﬀerence is
+upper-bounded by the sum of two MSEs, and once we can ﬁnd a representation φ such that this
+upper-bound MSEπ + MSEµ is minimized with respect to the representation, then the estimated
+diﬀerence serves as a fairly good evaluation of the target policy. Therefore, the problem reduces to
+expressing the upper-bound as a functional of φ, since c
+M is merely a notation and it is the reward
+function ˆr(s, a) = hr(φ(s), a)and the transition kernel ˆP = hP (φ(s) , a, φ(s′) that explicitly depend
+on the φ. This is where counterfactual inference plays a part, as we shall see in the following.
+For MSEµ, we know the behavioral policy and have the sampled trajectories, hence for this
+on-policy case, we can apply the Simulation Lemma (Kearns and Singh, 2002), showing that this
+on-policy mean square error can be upper bounded by a function of the reward and transition
+prediction losses. However, the diﬃculty here is that we do not have on-policy data for the target
+policy MSEπ and this is why we need counterfactual thinking for constructing an upper bound for
+MSEπ. Speciﬁcally, the value function error can be decomposed (Liu et al., 2018) into a one-step
+reward loss, a transition loss and a next step value loss, with respect to the on-policy distribution.
+Then, this becomes a contextual bandit problem, and estimation of the MSE is equivalent to the
+estimation of treatment eﬀect, where the intervention is replacing the behavioral policy µ with the
+target policy π. This approach is built upon the work of Shalit et al. (2017) about binary action
+bandits, where the distribution mismatch is bounded by a representation distance penalty term.
+Here we merely provide the high-level analysis for estimating MSEπ using causal inference, for more
+details, we refer readers to research works by (Liu et al., 2018; Shalit et al., 2017; Johansson et al.,
+2016). We consider the following H −t step value error, which decompose the MSE stage-wise,
+ϵV (c
+M, H −t) :=
+R
+S
+
+V π
+c
+M,H−t(s) −V π
+M,H−t(s)
+2
+pM,µ (st|a0:t−1 = π) dst. From this deﬁnition, it is
+easy to see that ϵV (c
+M, H) = MSEπ and more importantly, the diﬀerence between ϵV (c
+M, H −t) and
+ϵV (c
+M, H −t −1) is related to a treatment eﬀect estimation in a contextual bandit problem, where
+the state-action-reward tuple is generated from the sample trajectory in reinforcement learning. In
+this special contextual bandit, the treatment eﬀect estimation measures the counterfactual outcomes
+of running the target policy. Finally, as we estimate MSEπ = ϵV (c
+M, H) using the treatment eﬀect
+estimation recursively, we combine the upper-bounds for MSEµ and MSEπ and make the combination
+the loss function for model learning, which leads to a MDP model that is suitable for oﬀ-policy
+evaluation.
+5.3 Analysis of Causality-based Oﬀ-Policy Evaluation
+If we dive deeper into these causal approaches, we can ﬁnd that it is the generalization brought up by
+causal inference that helps solve OPPE problems. Intrinsically, dealing with oﬀ-policy evaluation is
+nothing else more than making a prediction about the decision-making system under counterfactual
+interventions. From this perspective, we argue that causality enhance the generalization of previous
+oﬀ-policy evaluation methods by transferring the cause-eﬀect relationship we infer from observations
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+to the target policy evaluation process. Speciﬁcally, in this subsection, we compare causality-based
+approaches with existing oﬀ-policy evaluation techniques as we brieﬂy introduced in section 4,
+showing that how causality equips these novel approaches with better generalization.
+Traditional model-free methods, as we have brieﬂy reviewed above, are rather restrictive in
+the sense that they often need absolute continuity assumption for computing the importance ratio
+ρt = π(st, at)/µ(st, at) and besides this, as we can see from the deﬁnition of ρt, this ratio requires
+the explicit knowledge of the behavioral policy, i.e., the distribution regarding µ. However, in
+practice, it so happens that we either do not know the behavioral policy µ or the sample trajectories
+are in fact generated by multiple behavioral policies. Moreover, absolute continuity is usually not
+satisﬁed in real-world applications, which is a major limit of its wider applications, since there is no
+generalization within this model-free framework. Even though, as mentioned in prior works (Jiang
+and Li, 2016; Farajtabar et al., 2018), when the importance ratio is not deﬁned or the behavioral
+policy is unknown, they can be estimated from the data using some parametric function classes, we
+think that these remedies do not address the poor generalization of importance sampling directly,
+which heavily depends on the quality of observations, since they merely try to create the missing
+pieces of importance sampling.
+Causality makes it possible that estimators that do not rest on MDP models are still able to
+generalize well by incorporating SCMs. Though one may argue that this is not model-free anymore,
+as this approach involves SCMs, we believe that requiring causal models is the price we have to
+pay for bypassing the MDP models while acquiring generalization ability, which we shall illustrate
+later. We ﬁrst clarify that the term “model-free” indicates that this causal approach circumvents
+complicated MDP models involving both reward and transition kernel estimation and turns to causal
+models, which are much easier to deal with, since causal relationships are straightforward in MDP
+setting. Now we are in a position to elaborate on the advantages of this causality-based model-free
+approach, as shown below.
+Generalization
+As we have introduced above, this causal approach does not address the dis-
+tribution mismatch by importance sampling, instead it ﬁrst provides a SCM, based on which a
+counterfactual inference is conducted to evaluating the target policy. In other words, as long as
+the historical observations produce a good estimate of the unobserved confounders and causal
+mechanisms, we do not care whether absolute continuity is satisﬁed or not, since it is no longer
+the key of the estimation. This generalization from observed actions in sample trajectories to
+counterfactual actions from the target policy is essentially based on the estimated SCM .
+Unbiased Estimation
+Another advantage of this causal approach is it gives unbiased estimates,
+if the trajectory distribution of the behavioral policy entailed by the SCM coincides with the actual
+one distribution entailed by the MDP. This shows that causality-based approach returns a consistent
+evaluation of the target policy, which is diﬀerent from MDP model-based estimation.
+On the other hand, diﬀerent from traditional model-free methods, most current model-based
+methods comprising model learning/estimation process inherently possess generalization to some
+extent, since the learned model parameters can be directly leveraged when dealing with a new policy
+without any alterations. However, without causality, we are unable to acquire some prior knowledge
+about the target policy and generalize from observations, since the common way for designing the
+loss function is to look at the empirical risk of evaluating the behavioral policy using the model
+estimation, which reduces the problem to the on-policy model learning. As argued by Liu et al.
+(2018), this kind of model learning yields a model that is suitable for evaluating the behavioral policy
+instead of the target policy, since the representations are chosen in such a way that the estimation
+error of the behavioral policy is minimized. Therefore, in order to learn a MDP model that is suitable
+for oﬀ-policy evaluation, the target policy must be taken into account when designing the model
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+learning, e.g., the loss function. To be more speciﬁc, this causality-based approach measures the
+mean square error of the target policy by investigating the treatment eﬀect as introduced in the
+second section. In other words, the diﬀerence between one treatment, i.e, the target policy and
+another treatment, i.e., the behavioral policy is measured by causal inference and is further leveraged
+to design the loss function, as the treatment eﬀect upper bounds the mean square error. To wrap
+up, causality enhances the generalization of model-based approaches in the sense that it helps the
+model generalize in a desired direction, producing a more accurate oﬀ-policy evaluation.
+6. Other comparisons
+We close by oﬀering two ﬁnal areas of evidence that reinforcement learning and causality tackle the
+same problems with similar approaches.
+6.1 Exploring data
+Causality and reinforcement learning have similar approaches in discovering new information about
+the problem. In both domains, continuing to sample variables increases knowledge of the domain
+space and decreases expected error in the result.
+6.1.1 Exploring the domain space in RL
+The idea of better exploring a problem domain is made explicit by Hanna et al. (2017), who introduce
+the notion of a behavior policy, a policy for exploring the RL problem domain which will minimize
+the oﬄine estimates for batch reinforcement learning. They deﬁne an equation
+∂
+∂θMSE[IS(H, θ)] = E[−IS(H, θ)2
+L
+X
+t=0
+∂
+∂θlogπθ(At|St)],
+where IS(H, θ) is the weighted importance sampling return of a trajectory, H, sampled from a
+behavior policy, πθ with parameters θ, minimizing the mean squared error in the reward estimate.
+The authors propose an update algorithm based on the above gradient to continually reﬁne the
+behavior policy so as to reduce the error estimate. The prescription for what to sample next, πθ, is
+thus updated after every sampling.
+6.1.2 Exploring the domain space in in Causality
+Under the view of causality, exploration be seen as an eﬀort to discover the right causal graph so as
+to minimize the error in a proposed treatment eﬀect. The most basic algorithm is the IC (Inductive
+Causation) which to uncovers a causal graph given a ﬁxed distribution P, largely by adding single
+edges to unconnected variables in the causal structure and testing for consistency with observed
+data. Although IC doesn’t include a way to update the experiments producing the distribution
+P, several other algorithms do. Algorithms for discovering causality are broadly based into two
+categories (Mooij et al., 2016):
+• Conditional independence studies, which are based on the idea that the factorization of
+pC,E(c, e) for cause C and eﬀect E into pc(c)pE|C(e|c) is lower
+• Interventions indicated by the do-calculus (do X = x) described previously
+The former often begins with a dump of observational data. While it is diﬃcult to ﬁnd papers
+explicitly suggesting how to gather additional observational data after partly constructing a model,
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+we expect, for instance, that in the case of an additive noise model (Hoyer et al., 2008), data relating
+to the relation with the lowest strength would be most helpful.
+Within the latter, there are notions of "active" or "adaptive" causal learning, where again the
+experimenter’s next actions in the problem domain are informed by information discovered so far.
+(Hauser and Bühlmann, 2014) in particular show how to select interventions from optimal coloring
+of chordal sub-graphs among the variables. The decision of what experiment to perform next is
+informed by data from previous experiments and constructed model, a mode of operation very similar
+to the behavior policy in reinforcement learning.
+6.2 Theoretical limits on the lower bound
+Lastly, we would expect that similar ﬁelds solving similar problems would arrive at the same lower
+bounds of variable error. One way in which that manifests itself is in the Cramer-Rao lower bound.
+The Cramer-Rao lower bound is a bound in the variance of unbiased estimators. The variance of
+the parameter is going to be as high as its inverse Fisher Information, var(θ) ≥
+1
+I(θ), where I(θ) is a
+function of the likelyhood function for each of the model parameters.
+In reinforcement learning, (Jiang and Li, 2015) show that the variance in predictions of doubly
+robust estimators approach this bound. In causality, backdoor and frontdoor adjustments of treatment
+eﬀects are methods to use an existing causal model to make predictions. (Gupta et al., 2020) show
+that in an over-identiﬁed scenario, an optimal estimator approaches the Cramer-Rao lower bound
+for an information matrix made up of model parameters.
+7. Conclusion
+In this paper, we point out that both causal inference and batch RL deal with counterfactual outcomes
+in a quantitative way, where past experiences are leveraged to make predictions under interventions.
+With RCM and SCM, causal inference quantitatively measures the eﬀect of a treatment or an
+intervention, which is of vital importance for planning in unknown domain. As we have discussed
+in oﬀ-policy problems, the diﬃculty of decision making in unknown environments without online
+interaction is that poor estimation or limited knowledge of the environment can not be further
+improved by trial and error. Causality revealed by causal inference shed a new light on this issue,
+which equips the autonomous agent with better generalization ability, enabling the agent to estimate
+the counterfactual outcomes and behave accordingly. Furthermore, built on the similarity and close
+connection between causality and reinforcement learning, the further comparisons between casual
+approach and RL are made on the subject of data exploration, error estimation and lower-bound
+limits.
+These investigations in causal inference and batch RL not only are an in-depth study on the
+interplay between two methodologies for tackling the same problem, but also reveal the advantages
+of combining these two diﬀerent approaches for a better and safer RL. A potential future direction
+we propose would be to incorporate causal inference into a broader range of RL, such as transfer
+learning and multi-task RL for improving the generalization of RL algorithms, where causality
+behind data can be transferred among agents in diﬀerent domains, making reinforcement learning
+more suitable for real-world applications.
+References
+Rishabh Agarwal, Dale Schuurmans, and Mohammad Norouzi. Striving for simplicity in oﬀ-policy
+deep reinforcement learning. arXiv preprint arXiv:1907.04543, 2019.
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+Susan Athey and Guido W Imbens. Machine learning methods for estimating heterogeneous causal
+eﬀects. stat, 1050(5):1–26, 2015.
+Susan Athey and Stefan Wager. Estimating treatment eﬀects with causal forests: An application.
+arXiv preprint arXiv:1902.07409, 2019.
+Elias
+Bareinboim,
+Andrew
+Forney,
+and
+Judea
+Pearl.
+Bandits
+with
+unobserved
+con-
+founders:
+A causal approach.
+In C. Cortes, N. D. Lawrence, D. D. Lee, M. Sugiyama,
+and
+R.
+Garnett,
+editors,
+Advances
+in
+Neural
+Information
+Processing
+Systems
+28,
+pages 1342–1350. Curran Associates, Inc., 2015.
+URL http://papers.nips.cc/paper/
+5692-bandits-with-unobserved-confounders-a-causal-approach.pdf.
+Richard Bellman. A markovian decision process. Indiana Univ. Math. J., 6:679–684, 1957. ISSN
+0022-2518.
+Lars Buesing, Theophane Weber, Yori Zwols, Sebastien Racaniere, Arthur Guez, Jean-Baptiste
+Lespiau, and Nicolas Heess. Woulda, coulda, shoulda: Counterfactually-guided policy search.
+arXiv preprint arXiv:1811.06272, 2018.
+David Maxwell Chickering, David Heckerman, and Christopher Meek. Large-sample learning of
+bayesian networks is np-hard. Journal of Machine Learning Research, 5(Oct):1287–1330, 2004.
+Will Dabney, Mark Rowland, Marc G Bellemare, and Rémi Munos. Distributional reinforcement
+learning with quantile regression. In Thirty-Second AAAI Conference on Artiﬁcial Intelligence,
+2018.
+Miroslav Dudík, John Langford, and Lihong Li. Doubly robust policy evaluation and learning.
+In Proceedings of the 28th International Conference on International Conference on Machine
+Learning, ICML’11, page 1097–1104, Madison, WI, USA, 2011. Omnipress. ISBN 9781450306195.
+Miroslav Dudík, Dumitru Erhan, John Langford, Lihong Li, et al. Doubly robust policy evaluation
+and optimization. Statistical Science, 29(4):485–511, 2014.
+Otis Dudley Duncan. Introduction to structural equation models. Elsevier, 2014.
+Mehrdad Farajtabar, Yinlam Chow, and Mohammad Ghavamzadeh. More robust doubly robust
+oﬀ-policy evaluation.
+In Jennifer Dy and Andreas Krause, editors, Proceedings of the 35th
+International Conference on Machine Learning, volume 80 of Proceedings of Machine Learning
+Research, pages 1447–1456, Stockholmsmässan, Stockholm Sweden, 10–15 Jul 2018. PMLR. URL
+http://proceedings.mlr.press/v80/farajtabar18a.html.
+Scott Fujimoto, Edoardo Conti, Mohammad Ghavamzadeh, and Joelle Pineau. Benchmarking batch
+deep reinforcement learning algorithms. arXiv preprint arXiv:1910.01708, 2019a.
+Scott Fujimoto, David Meger, and Doina Precup. Oﬀ-policy deep reinforcement learning without
+exploration. In International Conference on Machine Learning, pages 2052–2062, 2019b.
+Michele Jonsson Funk, Daniel Westreich, Chris Wiesen, Til Stürmer, M Alan Brookhart, and Marie
+Davidian. Doubly robust estimation of causal eﬀects. American journal of epidemiology, 173(7):
+761–767, 2011.
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+Alborz Geramifard, Thomas J. Walsh, Stefanie Tellex, Girish Chowdhary, Nicholas Roy, and
+Jonathan P. How. A Tutorial on Linear Function Approximators for Dynamic Programming and
+Reinforcement Learning. Foundations and Trends R⃝in Machine Learning, 6(4):375–451, 2013.
+ISSN 1935-8237. doi: 10.1561/2200000042.
+Arthur S Goldberger. Structural equation models: An overview. Structural equation models in the
+social sciences, pages 1–18, 1973.
+Zhaohan Guo, Philip S Thomas, and Emma Brunskill. Using options and covariance testing for long
+horizon oﬀ-policy policy evaluation. In Advances in Neural Information Processing Systems, pages
+2492–2501, 2017.
+Shantanu Gupta, Zachary C Lipton, and David Childers. Estimating treatment eﬀects with observed
+confounders and mediators. arXiv preprint arXiv:2003.11991, 2020.
+Josiah P Hanna, Philip S Thomas, Peter Stone, and Scott Niekum. Data-eﬃcient policy evaluation
+through behavior policy search. In Proceedings of the 34th International Conference on Machine
+Learning-Volume 70, pages 1394–1403. JMLR. org, 2017.
+Alain Hauser and Peter Bühlmann. Two optimal strategies for active learning of causal models from
+interventional data. International Journal of Approximate Reasoning, 55(4):926–939, 2014.
+Patrik O Hoyer, Shohei Shimizu, Antti J Kerminen, and Markus Palviainen. Estimation of causal
+eﬀects using linear non-gaussian causal models with hidden variables. International Journal of
+Approximate Reasoning, 49(2):362–378, 2008.
+Max Jaderberg, Wojciech M Czarnecki, Iain Dunning, Luke Marris, Guy Lever, Antonio Garcia
+Castaneda, Charles Beattie, Neil C Rabinowitz, Ari S Morcos, Avraham Ruderman, et al. Human-
+level performance in 3d multiplayer games with population-based reinforcement learning. Science,
+364(6443):859–865, 2019.
+Nan Jiang and Lihong Li. Doubly robust oﬀ-policy value evaluation for reinforcement learning.
+arXiv preprint arXiv:1511.03722, 2015.
+Nan Jiang and Lihong Li. Doubly robust oﬀ-policy value evaluation for reinforcement learning. In
+Maria Florina Balcan and Kilian Q. Weinberger, editors, Proceedings of The 33rd International
+Conference on Machine Learning, volume 48 of Proceedings of Machine Learning Research, pages
+652–661, New York, New York, USA, 20–22 Jun 2016. PMLR. URL http://proceedings.mlr.
+press/v48/jiang16.html.
+Fredrik Johansson, Uri Shalit, and David Sontag. Learning representations for counterfactual
+inference. In Maria Florina Balcan and Kilian Q. Weinberger, editors, Proceedings of The 33rd
+International Conference on Machine Learning, volume 48 of Proceedings of Machine Learning
+Research, pages 3020–3029, New York, New York, USA, 20–22 Jun 2016. PMLR. URL http:
+//proceedings.mlr.press/v48/johansson16.html.
+Herman Kahn and Andy W Marshall. Methods of reducing sample size in monte carlo computations.
+Journal of the Operations Research Society of America, 1(5):263–278, 1953.
+Joseph DY Kang, Joseph L Schafer, et al. Demystifying double robustness: A comparison of
+alternative strategies for estimating a population mean from incomplete data. Statistical science,
+22(4):523–539, 2007.
+19
+
+================================================================================
+PAGE 20
+================================================================================
+
+Michael Kearns and Satinder Singh.
+Near-optimal reinforcement learning in polynomial time.
+Machine learning, 49(2-3):209–232, 2002.
+Edward H Kennedy. Semiparametric theory and empirical processes in causal inference. In Statistical
+causal inferences and their applications in public health research, pages 141–167. Springer, 2016.
+Samantha Kleinberg and Bud Mishra. The temporal logic of causal structures. arXiv preprint
+arXiv:1205.2634, 2012.
+Jens Kober, J Andrew Bagnell, and Jan Peters. Reinforcement learning in robotics: A survey. The
+International Journal of Robotics Research, 32(11):1238–1274, 2013.
+Matthieu Komorowski, Leo A Celi, Omar Badawi, Anthony C Gordon, and A Aldo Faisal. The
+artiﬁcial intelligence clinician learns optimal treatment strategies for sepsis in intensive care. Nature
+medicine, 24(11):1716–1720, 2018.
+Aviral Kumar, Justin Fu, Matthew Soh, George Tucker, and Sergey Levine. Stabilizing oﬀ-policy
+q-learning via bootstrapping error reduction. In Advances in Neural Information Processing
+Systems, pages 11761–11771, 2019.
+Romain Laroche, Paul Trichelair, and Remi Tachet Des Combes. Safe policy improvement with
+baseline bootstrapping. In International Conference on Machine Learning, pages 3652–3661, 2019.
+Finnian Lattimore, Tor Lattimore, and Mark D Reid. Causal bandits: Learning good interventions
+via causal inference. In Advances in Neural Information Processing Systems, pages 1181–1189,
+2016.
+Tor Lattimore and Csaba Szepesvári. Bandit algorithms. preprint, page 28, 2018.
+Sanghack Lee and Elias Bareinboim. Structural causal bandits: where to intervene? In Advances in
+Neural Information Processing Systems, pages 2568–2578, 2018.
+Sanghack Lee and Elias Bareinboim. Structural causal bandits with non-manipulable variables. In
+Proceedings of the AAAI Conference on Artiﬁcial Intelligence, volume 33, pages 4164–4172, 2019.
+Lihong Li. A perspective on oﬀ-policy evaluation in reinforcement learning. Frontiers of Computer
+Science, 13(5):911–912, 2019.
+Tao Li and Quanyan Zhu. On convergence rate of adaptive multiscale value function approximation
+for reinforcement learning. In 2019 IEEE 29th International Workshop on Machine Learning for
+Signal Processing (MLSP), pages 1–6. IEEE, 2019.
+Yuxi Li. Deep reinforcement learning: An overview. arXiv preprint arXiv:1701.07274, 2017.
+Timothy P Lillicrap, Jonathan J Hunt, Alexander Pritzel, Nicolas Heess, Tom Erez, Yuval Tassa,
+David Silver, and Daan Wierstra. Continuous control with deep reinforcement learning. arXiv
+preprint arXiv:1509.02971, 2015.
+Yao Liu, Omer Gottesman, Aniruddh Raghu, Matthieu Komorowski, Aldo A Faisal, Finale Doshi-
+Velez, and Emma Brunskill. Representation balancing mdps for oﬀ-policy policy evaluation. In
+Advances in Neural Information Processing Systems, pages 2644–2653, 2018.
+20
+
+================================================================================
+PAGE 21
+================================================================================
+
+Jared K Lunceford and Marie Davidian. Stratiﬁcation and weighting via the propensity score
+in estimation of causal treatment eﬀects: a comparative study. Statistics in medicine, 23(19):
+2937–2960, 2004.
+Shie Mannor, Duncan Simester, Peng Sun, and John N Tsitsiklis. Bias and variance approximation
+in value function estimates. Management Science, 53(2):308–322, 2007.
+Yishay Mansour, Mehryar Mohri, and Afshin Rostamizadeh. Domain adaptation: Learning bounds
+and algorithms. arXiv preprint arXiv:0902.3430, 2009.
+Volodymyr Mnih, Koray Kavukcuoglu, David Silver, Andrei A Rusu, Joel Veness, Marc G Bellemare,
+Alex Graves, Martin Riedmiller, Andreas K Fidjeland, Georg Ostrovski, Stig Petersen, Charles
+Beattie, Amir Sadik, Ioannis Antonoglou, Helen King, Dharshan Kumaran, Daan Wierstra, Shane
+Legg, and Demis Hassabis. Human-level control through deep reinforcement learning. Nature, 518
+(7540):529–533, 2015a. ISSN 0028-0836. doi: 10.1038/nature14236.
+Volodymyr Mnih, Koray Kavukcuoglu, David Silver, Andrei A Rusu, Joel Veness, Marc G Bellemare,
+Alex Graves, Martin Riedmiller, Andreas K Fidjeland, Georg Ostrovski, et al. Human-level control
+through deep reinforcement learning. Nature, 518(7540):529–533, 2015b.
+Joris M Mooij, Jonas Peters, Dominik Janzing, Jakob Zscheischler, and Bernhard Schölkopf. Distin-
+guishing cause from eﬀect using observational data: methods and benchmarks. The Journal of
+Machine Learning Research, 17(1):1103–1204, 2016.
+Tetsuro Morimura, Masashi Sugiyama, Hisashi Kashima, Hirotaka Hachiya, and Toshiyuki Tanaka.
+Nonparametric return distribution approximation for reinforcement learning. In Proceedings of the
+27th International Conference on International Conference on Machine Learning, pages 799–806,
+2010.
+Alfred Müller. Integral probability metrics and their generating classes of functions. Advances in
+Applied Probability, 29(2):429–443, 1997.
+Richard E Neapolitan et al. Learning bayesian networks, volume 38. Pearson Prentice Hall Upper
+Saddle River, NJ, 2004.
+Michael Oberst and David Sontag. Counterfactual oﬀ-policy evaluation with gumbel-max structural
+causal models. In International Conference on Machine Learning, pages 4881–4890, 2019.
+Cosmin Paduraru. Oﬀ-policy evaluation in Markov decision processes. PhD thesis, 2013.
+Judea Pearl. Causal diagrams for empirical research. Biometrika, 82(4):669–688, 1995.
+Judea Pearl et al. Causal inference in statistics: An overview. Statistics surveys, 3:96–146, 2009.
+Doina Precup, Richard S Sutton, and Satinder Singh. Eligibility traces for oﬀ-policy policy evaluation.
+In ICML’00 Proceedings of the Seventeenth International Conference on Machine Learning, 2000.
+Donald B Rubin. Causal inference using potential outcomes: Design, modeling, decisions. Journal
+of the American Statistical Association, 100(469):322–331, 2005.
+Ahmad EL Sallab, Mohammed Abdou, Etienne Perot, and Senthil Yogamani. Deep reinforcement
+learning framework for autonomous driving. Electronic Imaging, 2017(19):70–76, 2017.
+21
+
+================================================================================
+PAGE 22
+================================================================================
+
+Jasjeet S Sekhon. The neyman-rubin model of causal inference and estimation via matching methods.
+The Oxford handbook of political methodology, 2:1–32, 2008.
+Uri Shalit, Fredrik D Johansson, and David Sontag. Estimating individual treatment eﬀect: general-
+ization bounds and algorithms. In Proceedings of the 34th International Conference on Machine
+Learning-Volume 70, pages 3076–3085. JMLR. org, 2017.
+Claudia Shi, David Blei, and Victor Veitch. Adapting neural networks for the estimation of treatment
+eﬀects. In Advances in Neural Information Processing Systems, pages 2503–2513, 2019.
+David Silver, Aja Huang, Chris J Maddison, Arthur Guez, Laurent Sifre, George Van Den Driessche,
+Julian Schrittwieser, Ioannis Antonoglou, Veda Panneershelvam, Marc Lanctot, et al. Mastering
+the game of go with deep neural networks and tree search. nature, 529(7587):484, 2016.
+Jerzy Splawa-Neyman, Dorota M Dabrowska, and TP Speed. On the application of probability
+theory to agricultural experiments. essay on principles. section 9. Statistical Science, pages 465–472,
+1990.
+Richard S Sutton and Andrew G Barto. Reinforcement learning: An introduction. MIT press, 2018.
+Adith Swaminathan and Thorsten Joachims. Counterfactual risk minimization: Learning from
+logged bandit feedback. In International Conference on Machine Learning, pages 814–823, 2015a.
+Adith Swaminathan and Thorsten Joachims. The self-normalized estimator for counterfactual
+learning. In advances in neural information processing systems, pages 3231–3239, 2015b.
+Gerald Tesauro. Temporal diﬀerence learning and td-gammon. Communications of the ACM, 38(3):
+58–68, 1995.
+Philip Thomas and Emma Brunskill. Data-eﬃcient oﬀ-policy policy evaluation for reinforcement
+learning. In Maria Florina Balcan and Kilian Q. Weinberger, editors, Proceedings of The 33rd
+International Conference on Machine Learning, volume 48 of Proceedings of Machine Learning
+Research, pages 2139–2148, New York, New York, USA, 20–22 Jun 2016. PMLR. URL http:
+//proceedings.mlr.press/v48/thomasa16.html.
+Philip S Thomas, Georgios Theocharous, and Mohammad Ghavamzadeh. High-conﬁdence oﬀ-policy
+evaluation. In Twenty-Ninth AAAI Conference on Artiﬁcial Intelligence, 2015.
+Oriol Vinyals, Igor Babuschkin, Wojciech M Czarnecki, Michaël Mathieu, Andrew Dudzik, Junyoung
+Chung, David H Choi, Richard Powell, Timo Ewalds, Petko Georgiev, et al. Grandmaster level in
+starcraft ii using multi-agent reinforcement learning. Nature, 575(7782):350–354, 2019.
+Junzhe Zhang and Elias Bareinboim. Transfer learning in multi-armed bandit: a causal approach.
+In Proceedings of the 16th Conference on Autonomous Agents and MultiAgent Systems, pages
+1778–1780, 2017.
+22

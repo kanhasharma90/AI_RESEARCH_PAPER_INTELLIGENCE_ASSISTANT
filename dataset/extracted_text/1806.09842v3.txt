@@ -1,0 +1,3182 @@
+PAPER ID: 1806.09842v3
+NUMBER OF PAGES: 27
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+arXiv:1806.09842v3  [cs.LG]  11 Oct 2018
+Quadratic Decomposable Submodular Function
+Minimization
+Pan Li
+UIUC
+panli2@illinois.edu
+Niao He
+UIUC
+niaohe@illinois.edu
+Olgica Milenkovic
+UIUC
+milenkov@illinois.edu
+Abstract
+We introduce a new convex optimization problem, termed quadratic decompos-
+able submodular function minimization. The problem is closely related to de-
+composable submodular function minimization and arises in many learning on
+graphs and hypergraphs settings, such as graph-based semi-supervised learning
+and PageRank. We approach the problem via a new dual strategy and describe
+an objective that may be optimized via random coordinate descent (RCD) meth-
+ods and projections onto cones. We also establish the linear convergence rate
+of the RCD algorithm and develop efﬁcient projection algorithms with provable
+performance guarantees. Numerical experiments in semi-supervised learning on
+hypergraphs conﬁrm the efﬁciency of the proposed algorithm and demonstrate the
+signiﬁcant improvements in prediction accuracy with respect to state-of-the-art
+methods.1
+1
+Introduction
+Given [N] = {1, 2, ..., N}, a submodular function F : 2[N] →R is a set function that for any
+S1, S2 ⊆[N] satisﬁes F(S1) + F(S2) ≥F(S1 ∪S2) + F(S1 ∩S2). Submodular functions are
+ubiquitous in machine learning as they capture rich combinatorial properties of set functions and
+provide useful regularization functions for supervised and unsupervised learning [1]. Submodular
+functions also have continuous Lovász extensions [2], which establish solid connections between
+combinatorial and continuous optimization problems.
+Due to their versatility, submodular functions and their Lovász extensions are frequently used in
+applications such as learning on directed/undirected graphs and hypergraphs [3, 4], image denoising
+via total variation regularization [5, 6] and MAP inference in high-order Markov random ﬁelds [7].
+In many optimization settings involving submodular functions, one encounters the convex program
+min
+x
+X
+i∈[N]
+(xi −ai)2 +
+X
+r∈[R]
+[fr(x)]p ,
+where a ∈RN, p ∈{1, 2}, and where for all r in some index set [R], fr stands for the Lovász
+extension of a submodular function Fr that describes a combinatorial structure over the set [N]. For
+example, in image denoising, each parameter ai may correspond to the observed value of a pixel i,
+while the functions [fr(x)]p may be used to impose smoothness constraints on pixel neighborhoods.
+One of the main difﬁculties in solving this optimization problem comes from the nondifferentiability
+of the second term: a direct application of subgradient methods leads to convergence rates as slow
+as 1/
+√
+k, where k denotes the number of iterations [8].
+In recent years, the above described optimization problem with p = 1 has received signiﬁcant
+interest in the context of decomposable submodular function minimization (DSFM) [9]. The moti-
+vation for studying this particular setup is two-fold: ﬁrst, solving the convex optimization problem
+1The code for QDSFM is available at https://github.com/lipan00123/QDSDM.
+A part of the work will be presented in NIPS2018.
+
+================================================================================
+PAGE 2
+================================================================================
+
+directly recovers the combinatorial solution to the submodular min-cut problem minS⊆[N] F(S),
+where F(S) = P
+r∈[R] Fr(S)−2 P
+i∈S ai [10]; second, minimizing a submodular function decom-
+posed into a sum of simpler components Fr, r ∈[R], is much easier than minimizing an unrestricted
+submodular function F over a large set [N]. There are several milestone results for the DSFM prob-
+lem: Jegelka et al. [11] ﬁrst tackled the problem by considering its dual and proposed a solver
+based on Douglas-Rachford splitting. Nishihara et al. [12] established the linear convergence rate of
+alternating projection methods for solving the dual problem. Ene et al. [13, 14] presented linear con-
+vergence rates of coordinate descent methods and subsequently tightened the results via submodular
+ﬂows. Pan et al. [15] improved those methods by leveraging incidence relations of the arguments of
+submodular function components.
+Here, we focus on the other important case when p = 2; we refer to the underlying optimization
+problem as quadratic DSFM (QDSFM). QDSFM appears naturally in a wide spectrum of applica-
+tions, including learning on graphs and hypergraphs, and in particular, semi-supervised learning and
+PageRank. It has also been demonstrated both theoretically [16] and empirically [4, 17] that employ-
+ing regularization with quadratic terms offers signiﬁcantly improved predictive performance when
+compared to the case when p = 1. Despite the importance of the QDSFM problem, its theoretical
+and algorithmic developments have not reached the same level of maturity as those for the DSFM
+problem. To the best of our knowledge, only a few reported works [17, 18] have provided solutions
+for speciﬁc instances of QDSFMs with sublinear convergence guarantees.
+This work takes a substantial step towards solving the QDSFM problem in its most general form by
+developing a family of algorithms with linear convergence rate and small iteration cost, including
+the randomized coordinate descent (RCD) and alternative projection (AP) algorithms. Our contri-
+butions are as follows. First, we derive a new dual formulation for the QDSFM problem since an
+analogue of the dual transformation for the DSFM problem is not applicable. Interestingly, the dual
+QDSFM problem requires one to ﬁnd the best approximation of a hyperplane via a product cone
+as opposed to a product polytope, encountered in the dual DSFM problem. Second, we develop a
+linearly convergent RCD (and AP) algorithm for solving the dual QDSFM. Because of the special
+underlying conic structure, new analytic approaches are needed to prove the weak strong convexity
+of the dual QDSFM, which essentially guarantees linear convergence. Third, we develop generalized
+Frank-Wolfe and min-norm-point methods for efﬁciently computing the conic projection required
+in each step of RCD (and AP) and provide a 1/k-rate convergence analysis. Finally, we evaluate
+our methods on semi-supervised learning over hypergraphs using synthetic and real datasets, and
+demonstrate superior performance both in convergence rate and prediction accuracy compared to
+existing methods.
+2
+Notation and Problem Formulation
+For a submodular function F deﬁned over the ground set [N], the Lovász extension is a convex
+function f : RN →R, deﬁned for all x ∈RN according to
+f(x) =
+N−1
+X
+k=1
+F({i1, ..., ik})(xik −xik+1) + F([N])xiN ,
+(1)
+where xi1 ≥xi2 ≥· · · ≥xiN . For a vector x ∈RN and a set S ⊆[N], let x(S) = P
+i∈[S] xi
+where xi is the component of x in ith dimention. Then, the base polytope of F, denoted by B, is
+deﬁned as
+B = {y ∈RN|y(S) ≤F(S), ∀S ⊂[N], y([N]) = F([N])}.
+(2)
+Using the base polytope, the Lovász extension can also be written as f(x) = maxy∈B⟨y, x⟩.
+We say that an element i ∈[N] is incident to F if there exists a S ⊂[N] such that F(S)̸ = F(S ∪
+{i}). Furthermore, we use (x)+ to denote the function max{x, 0}. Given a positive diagonal matrix
+W ∈RN×N and a vector x ∈RN, we deﬁne the W-norm according to ∥x∥W =
+qPN
+i=1 Wiix2
+i ,
+and simply use ∥· ∥when W = I, the identity matrix. For an index set [R], we denote the R-
+product of N-dimensional Euclidean spaces by ⊗r∈[R]RN. A vector y ∈⊗r∈[R]RN is written
+as (y1, y2, ..., yR), where yr ∈RN for all r ∈[R]. The W-norm induced on ⊗r∈[R]RN equals
+∥y∥I(W) =
+qPR
+r=1 ∥yr∥2
+W . We reserve the symbol ρ for maxyr∈Br,∀r
+qP
+r∈[R] ∥yr∥2
+1.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+Next, we formally state the QDSFM problem.
+Consider a collection of submodular functions
+{Fr}r∈[R] deﬁned over the ground set [N], and denote their Lovász extensions and base polytopes
+by {fr}r∈[R] and {Br}r∈[R], respectively. We use Sr ⊆[N] to denote the set of variables incident
+to Fr and make the further assumption that the functions Fr are normalized and nonnegative, i.e.,
+that Fr(∅) = 0 and Fr ≥0. These two mild constraints are satisﬁed by almost all submodular
+functions that arise in practical applications. We consider the following minimization problem:
+QDSFM:
+min
+x∈RN ∥x −a∥2
+W +
+X
+r∈[R]
+[fr(x)]2 ,
+(3)
+where a ∈RN is a given vector and W ∈RN×N is a positive diagonal matrix. As an immediate
+observation, the problem has a unique solution, denoted by x∗, due to the strong convexity of (3).
+3
+Applications
+We start by reviewing some important machine learning problems that give rise to QDSFM.
+Semi-supervised Learning (SSL) is a learning paradigm that allows one to utilize the underlying
+structure or distribution of unlabeled samples, whenever the information provided by labeled sam-
+ples does not sufﬁce for learning an inductive predictor [19, 20]. A standard setting for a K-class
+transductive learner is as follows: given N data points {zi}i∈[N], and labels for the ﬁrst l (≪N)
+samples {yi|yi ∈[K] }i∈[l], the learner is asked to infer the labels for all the remaining data points
+i ∈[N]/[l]. The widely-used SSL problem with least squared loss requires one to solve K regular-
+ization problems: for each class k ∈[K], set the scores of data points within the class to
+ˆx(k) = arg min
+x(k) β∥x(k) −a(k)∥2 + Ω(x(k)),
+where a(k) represents the information provided by the known labels, i.e., a(k)
+i
+= 1 if yi = k, and
+0 otherwise, β denotes a hyperparameter and Ωstands for a smoothness regularizer. The labels of
+the data points are inferred according to ˆyi = arg maxk{ˆx(k)
+i
+}. For typical graph and hypergraph
+learning problems, Ωis often chosen to be a Laplacian regularizer constructed using {zi}i∈[N] (see
+Table 1). In Laplacian regularization, each edge/hyperedgecorresponds to one functional component
+in the QDSFM problem. Note that the variables may also be normalized with respect to their degrees,
+in which case the normalized Laplacian is used instead. For example, in graph learning, one of the
+terms in Ωassumes the form wij(xi/√di −xj/
+p
+dj)2, where di and dj correspond to the degrees
+of the vertex variables i and j, respectively. It can be shown using some simple algebra that the
+normalization term reduces to the matrix W used in the deﬁnition of the QDSFM problem (3).
+One component in Ω(x)
+Description of the combinatorial structure
+The submodular function
+wr(xi −xj)2, Sr = {i, j}
+Graphs: Nearest neighbors [4]/Gaussian similarity [21]
+Fr(S) = √wij if |S ∩{i, j}| = 1
+wr maxi,j∈Sr (xi −xj)2
+Hypergraphs: Categorical features [17]
+Fr(S) = √wr if |S ∩Sr| ∈[1, |Sr| −1]
+wr
+max
+(i,j)∈Hr ×Tr
+(xi −xj)2
++
+Directed hypergraphs: citation networks [18]
+Fr(S) = √wr if |S ∩Hr| ≥1,
+|([N]/S) ∩Tr| ≥1
+General [fr(x)]2
+Submodular Hypergraphs: Mutual Information [22, 23]
+A symmetric submodular function
+Table 1: Laplacian regularization in semi-supervised learning. In the third column, whenever the stated condi-
+tions are not satisﬁed, it is assumed that Fr = 0. For directed hypergraphs, Hr and Tr are subsets of Sr termed
+the head and the tail set. When Hr = Tr = Sr, one recovers the setting for undirected hypergraphs.
+PageRank (PR) is a well-known method used for ranking Web pages [24]. Web pages are linked and
+they naturally give rise to a graph G = (V, E), where, without loss of generality, one may assume
+that V = [N]. Let A and D be the adjacency matrix and diagonal degree matrix of G, respectively.
+PR essentially ﬁnds a ﬁxed point p ∈RN via the iterative procedure p(t+1) = (1−α)s+αAD−1p(t),
+where s ∈RN is a ﬁxed vector and α ∈(0, 1]. It is easy to verify that p is a solution of the problem
+min
+p
+(1 −α)
+α
+∥p −s∥2
+D−1 + (D−1p)T (D −A)(D−1p) = ∥x −a∥2
+W +
+X
+ij∈E
+(xi −xj)2,
+(4)
+where x = D−1p, a = D−1s and W = (1−α)
+α
+D. Obviously, (4) may be viewed as a special instance
+of the QDSFM problem. Note that the PR iterations on graphs take the form D−1
+2 (p(t+1) −p(t)) =
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+(1 −α)D−1
+2 (s −p(t)) −αL(D−1
+2 p(t)), where L = I −D−1
+2 AD−1
+2 is the normalized Laplacian of
+the graph. The PR problem for hypergraphs is signiﬁcantly more involved, and may be formulated
+using diffusion processes (DP) based on a normalized hypergraph Laplacian operator L [25]. The
+underlying PR procedure reads as dx
+dt = (1 −α)(a −x) −αL(x), where x(t) ∈RN is the potential
+vector at time t. Tracking this DP precisely for every time point t is a difﬁcult task which requires
+solving a densest subset problem [25]. However, the stationary point of this problem, i.e., a point x
+that satisﬁes (1 −α)(a −x) −αL(x) = 0 may be easily found by solving the optimization problem
+min
+x (1 −α)∥x −a∥2 + α⟨x, L(x)⟩.
+The term ⟨x, L(x)⟩matches the normalized regularization term for hypergraphs listed in Table 1,
+i.e., P
+r maxi,j∈Sr(xi/√di −xj/
+p
+dj)2. Clearly, once again this leads to the QDSFM problem.
+The PR equation for directed or submodular hypergraphs can be stated similarly using the Laplacian
+operators described in [26, 23, 27]. The PR algorithm deﬁned in this manner has many advantages
+over the multilinear PR method based on higher-order Markov chains [28], since it allows for ar-
+bitrarily large orders and is guaranteed to converge for any α ∈(0, 1]. In a companion paper, we
+provide a more detailed analysis of the above described PR method.
+4
+Algorithms for Solving the QDSFM Problem
+We describe next the ﬁrst known linearly convergent algorithms for solving the QDSFM problem.
+To start with, observe that the QDSFM problem is convex since the Lovász extensions fr are convex
+and nonnegative. But the objective is in general nondifferentiable. To address this issue, we consider
+the dual of the QDSFM problem. A natural idea is to try to mimic the approach used for DSFM by
+invoking the characterization of the Lovász extension, fr(x) = maxyr∈Br⟨yr, x⟩, ∀r. However, this
+leads to a semideﬁnite programing problem for the dual variables {yr}r∈[R], which is complex to
+solve for large problems. Instead, we establish a new dual formulation that overcomes this obstacle.
+The dual formulation hinges upon on the following key observation:
+[fr(x)]2 = max
+φr≥0 φrfr(x) −φ2
+r
+4 = max
+φr≥0
+max
+yr∈φrBr ⟨yr, x⟩−φ2
+r
+4 .
+(5)
+Let y = (y1, y2, ..., yR) and φ = (φ1, φ2, ..., φR). Using equation (5), we arrive at
+Lemma 4.1. The following optimization problem is dual to (3):
+min
+y,φ g(y, φ) := ∥
+X
+r∈[R]
+yr −2Wa∥2
+W −1 +
+X
+r∈[R]
+φ2
+r,
+s.t. y ∈⊗r∈[R]φrBr, φ ∈⊗r∈[R]R≥0. (6)
+By introducing Λ = (λr) ∈⊗r∈[R]RN, the previous optimization problem can be rewritten as
+min
+y,φ,Λ
+X
+r∈[R]
+
+∥yr −λr
+√
+R
+∥2
+W −1 + φ2
+r
+
+, s.t. y ∈⊗r∈[R]φrBr, φ ∈⊗r∈[R]R≥0,
+X
+r∈[R]
+λr = 2Wa. (7)
+The primal variables in both cases are recovered via x = a −1
+2W −1 P
+r∈[R] yr.
+Counterparts of the above results for the DSFM problem were discussed in Lemma 2 of [11]. How-
+ever, there is a signiﬁcant difference between [11] and the QDSFM problem, since in the latter
+setting we use a conic set constructed from base polytopes of submodular functions. More precisely,
+for each r, we deﬁne a convex cone Cr = {(yr, φr)|φr ≥0, yr ∈φrBr} which gives the fea-
+sible set of the dual variables (yr, φr). The optimization problem (7) essentially asks one to ﬁnd
+the best approximation of an afﬁne space in terms of a product cone ⊗r∈[R]Cr, as opposed to a
+product polytope encountered in DSFM. Several algorithms have been developed for solving the
+DSFM problem, including the Douglas-Rachford splitting method (DR) [11], the alternative pro-
+jection method (AP) [12] and the random coordinate descent method (RCD) [13]. Similarly, for
+QDSFM, we propose to solve the dual problem (6) using the RCD method exploiting the separable
+structure of the feasible set, and to solve (7) using the AP method. Although these similar methods
+for DSFM may be used for QDSFM, a novel scheme of analysis handling this conic structure is
+required, which takes all the effort in the rest of this section and the next section. The analysis of
+the AP method is deferred to the Supplement (Section C). It is worth mentioning that results of this
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+work can be easily extended for the DR method, as well as accelerated and parallel variants of the
+RCD method [13, 15].
+RCD Algorithm. Deﬁne the projection Π onto a convex cone Cr as follows: for a given point b in
+RN, let ΠCr(b) = arg min(yr,φr)∈Cr ∥yr −b∥2
+W −1 + φ2
+r. For each coordinate r, optimizing over
+the dual variables (yr, φr) is equivalent to computing a projection onto the cone Cr. This gives rise
+to the RCD method summarized in Algorithm 1.
+Algorithm 1: RCD Solver for (6)
+0: For all r, initialize y(0)
+r
+←0, φ(0)
+r
+and k ←0
+1: In iteration k:
+2:
+Uniformly at random pick an r ∈[R].
+3:
+(y(k+1)
+r
+, φ(k+1)
+r
+) ←ΠCr(2Wa −P
+r′̸=r yr′)
+4:
+Set y(k+1)
+r′
+←y(k)
+r′ for r′̸ = r
+In Section 5, we describe efﬁcient methods to compute the projections. But throughoutthe remainder
+of this section, we treat the projections as provided by an oracle. Note that each iteration of the RCD
+method only requires the computation of one projection onto a single cone. In contrast, methods
+such as DR, AP and the primal-dual hybrid gradient descent (PDHG) proposed in [29] used for SSL
+on hypergraphs [17], require performing a complete gradient descent and computing a total of R
+projections at each iteration. Thus, from the perspective of iteration cost, RCD is signiﬁcantly more
+efﬁcient, especially when R is large and computing Π(·) is costly.
+The objective g(y, φ) described in (6) is not strongly convex in general. Inspired by the work for
+DSFM [13], in what follows, we show that this objective indeed satisﬁes a weak strong convexity
+condition, which guarantees linear convergence of the RCD algorithm. Note that due to the addi-
+tional term φ that characterizes the conic structures, extra analytic effort is required than that for the
+DSFM case. We start by providing a general result that characterizes relevant geometric properties
+of the cone ⊗r∈[R]Cr.
+Lemma 4.2. Consider a feasible solution (y, φ) ∈⊗r∈[R]Cr and a nonnegative vector φ′ = (φ′
+r) ∈
+⊗r∈[R]R≥0. Let s be an arbitrary point in the base polytope of P
+r∈[R] φ′
+rFr, and let W (1), W (2) be
+two positive diagonal matrices. Then, there exists a y′ ∈⊗r∈[R]φ′
+rBr such that P
+r∈[R] y′
+r = s and
+∥y −y′∥2
+I(W (1)) + ∥φ −φ′∥2 ≤µ(W (1), W (2))
+
+∥
+X
+r∈[R]
+yr −s∥2
+W (2) + ∥φ −φ′∥2
+
+,
+where
+µ(W (1), W (2)) = max
+
+
+
+X
+i∈[N]
+W (1)
+ii
+X
+j∈[N]
+1/W (2)
+jj , 9
+4ρ2 X
+i∈[N]
+W (1)
+ii
++ 1
+
+
+.
+(8)
+As a corollary of Lemma 4.2, the next result establishes the weak strong convexity of g(y, φ). To
+proceed, we introduce some additional notation. Denote the set of solutions of problem (6) by
+Ξ = {(y, φ)|
+X
+r∈[R]
+yr = 2W(a −x∗), φr =
+inf
+yr∈θBr θ, ∀r}.
+Note that this representation arises from the relationship between the optimal primal and dual solu-
+tion as stated in Lemma 4.1. We denote the optimal value of the objective over (y, φ) ∈Ξ by g∗=
+g(y, φ), and deﬁne a distance function d((y, φ), Ξ) =
+r
+min
+(y′,φ′)∈Ξ ∥y −y′∥2
+I(W −1) + ∥φ −φ′∥2.
+Lemma 4.3. Suppose that (y, φ) ∈⊗r∈[R]Cr and that (y∗, φ∗) ∈Ξ minimizes ∥y −y∗∥2
+I(W −1) +
+∥φ −φ∗∥2. Then
+∥
+X
+r∈[R]
+(yr −y∗
+r)∥2
+W −1 + ∥φ −φ∗∥2 ≥
+d2((y, φ), Ξ)
+µ(W −1, W −1).
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+Based on Lemma 4.3, we can establish the linear convergence rate of the RCD algorithm.
+Theorem 4.4. After k iterations of Algorithm 1, we obtain a pair (y(k), φ(k)) that satisﬁes
+E
+h
+g(y(k), φ(k)) −g∗+ d2((y(k), φ(k)), Ξ)
+i
+≤
+
+1 −
+2
+R[1 + µ(W −1, W −1)]
+k h
+g(y(0), φ(0)) −g∗+ d2((y(0), r(0)), Ξ)
+i
+.
+Theorem 4.4 implies that O(Rµ(W −1, W −1) log 1
+ǫ) iterations are required to obtain an ǫ-optimal
+solution. Below we give the explicit characterization of the complexity for the SSL and PR problems
+with normalized Laplacian regularization as discussed in Section 3.
+Corollary 4.5. Suppose that W = βD, where β is a hyper-parameter, and D is a diagonal degree
+matrix such that Dii = P
+r:∈[R],i∈Sr maxS⊆V [Fr(S)]2. Algorithm 1 requires an expected number
+of O(N 2R max{1, 9β−1} maxi,j∈[N]
+Dii
+Djj log 1
+ǫ) iterations to return an ǫ-optimal solution.
+The term N 2R also appears in the expression for the complexity of the RCD method for solving the
+DSFM problem [14]. The term max{1, 9β−1} implies that whenever β is small, the convergence
+rate is slow. This makes sense: for example, in the PR problem (4), a small β corresponds to a
+large α, which typically implies longer mixing times of the underlying Markov process. The term
+maxi,j∈[N]
+Dii
+Djj arises due to the degree-based normalization.
+5
+Computing the Projections ΠCr(·)
+In this section, we provide efﬁcient routines for computing the projection onto the conic set ΠCr(·).
+As the procedure works for all values of r ∈[R], we drop the subscript r for simplicity of notation.
+First, recall that
+ΠC(a) = arg min
+(y,φ) h(y, φ) ≜∥y −a∥2
+˜
+W + φ2
+s.t. y ∈φB, φ ≥0,
+(9)
+where ˜W = W −1, and where B denotes the base polytope of the submodular function F. Let
+h∗and (y∗, φ∗) be the optimal value of the objective function and the argument that optimizes it,
+respectively. When performing projections, one only needs to consider the variables incident to F,
+and set all other variables to zero. For ease of exposition, we assume that all variables in [N] are
+incident to F.
+Unlike QDSFM, the DSFM involves the computation of projections onto the base polytopes of
+submodular functions. Two algorithms, the Frank-Wolfe (FW) method [30] and the Fujishige-Wolfe
+minimum norm algorithm (MNP) [31], are used for this purpose. Both methods assume cheap linear
+minimization oracles on polytopes and attain a 1/k-convergence rate. The MNP algorithm is more
+sophisticated and empirically more efﬁcient. Nonetheless, neither of these methods can be applied
+directly to cones. To this end, we modify these two methods by adjusting them to the conic structure
+in (9) and show that a 1/k−convergence rate still holds. We refer to the procedures as the conic
+MNP method and the conic FW method, respectively. Here we focus mainly on the conic MNP
+method described in Algorithm 2, as it is more sophisticated. A detailed discussion of the conic FW
+method and its convergence guarantees can be found in the Supplement (see Section E).
+The conic MNP algorithm keeps track of an active set S = {q1, q2, ...} and searches for the best
+solution in its conic hull. Let us denote the cone of an active set S as cone(S) = {P
+qi∈S αiqi|αi ≥
+0} and its linear set as lin(S) = {P
+qi∈S αiqi|αi ∈R}. Similar to the original MNP algorithm,
+Algorithm 2 also contains two level-loops: MAJOR and MINOR. In the MAJOR loop, we greedily
+add a new active point q(k) to the set S obtained from the linear minimization oracle w.r.t. the
+base polytope (Step 2), and by the end of the MAJOR loop, we obtain a y(k+1) that minimizes
+h(y, φ) over cone(S) (Step 3-8). The MINOR loop is activated when lin(S) contains some point z
+that guarantees a smaller value of the objective function than that of the optimal point in cone(S),
+provided that some active points from S may be removed. Compared to the original MNP method,
+Steps 2 and 5 as well as the termination Step 3 are specialized for the conic structure.
+The following convergence result implies that the conic MNP algorithm also has a convergence rate
+of order 1/k; the proof is essentially independent on the submodularity assumption and represents a
+careful modiﬁcation of the arguments in [32] for conic structures.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+Algorithm 2: The Conic MNP Method for Solving (9)
+Input: ˜W, a, B and a small positive constant δ. Maintain φ(k) = P
+qi∈S(k) λ(k)
+i
+Choose an arbitrary q1 ∈B. Set S(0) ←{q1}, λ(0)
+1
+←
+⟨a,q1⟩˜
+W
+1+∥q1∥2
+˜
+W , y(0) ←λ1q1, k ←0
+1. Iteratively execute (MAJOR LOOP):
+2.
+q(k) ←arg minq∈B⟨∇yh(y(k), φ(k)), q⟩˜
+W
+3.
+If ⟨y(k) −a, q(k)⟩˜
+W + φ(k) ≥−δ, then break; Else S(k) ←S(k) ∪{q(k)}.
+4.
+Iteratively execute (MINOR LOOP):
+5.
+α ←arg minα ∥P
+q(k)
+i
+∈S(k) αiq(k)
+i
+−a∥2
+˜
+W + (P
+q(k)
+i
+∈S αi)2, z(k) ←P
+q(k)
+i
+∈S αiq(k)
+i
+6.
+If αi ≥0 for all i then break
+7.
+Else θ = mini:αi<0 λi/(λi −αi), λ(k+1)
+i
+←θαi + (1 −θ)λ(k)
+i
+,
+8.
+y(k+1) ←θz(k) + (1 −θ)y(k), S(k+1) ←{i : λ(k+1) > 0}, k ←k + 1
+9. y(k+1) ←z(k), λ(k+1) ←α, S(k+1) ←{i : λ(k+1) > 0}, k ←k + 1
+Theorem 5.1. Let B be an arbitrary polytope in RN and let C = {(y, φ)|y ∈φB, φ ≥0} be the
+cone induced by the polytope. For some positive diagonal matrix ˜W, deﬁne Q = maxq∈B ∥q∥˜
+W. Al-
+gorithm 2 yields a sequence of (y(k), φ(k))k=1,2,... such that h(y(k), φ(k)) decreases monotonically.
+Algorithm 2 terminates when k = O(N∥a∥˜
+W max{Q2, 1}/δ), with h(y(k), φ(k)) ≤h∗+ δ∥a∥˜
+W.
+Both the (conic) FW and MNP are approximate algorithms for computing the projections for generic
+polytopes B and their induced cones. We also devised an algorithm of complexity O(N log N) that
+exactly computes the projection for polytopes B arising in learning on (un)directed hypergraphs. A
+detailed description of the algorithm for exact projections is described in Section G of the Supple-
+ment.
+6
+Extension to mix-DSFM
+With the tools to solve both QDSFM and DSFM problems, it is simple to derive an efﬁcient solver
+for the following mix-DSFM problem: Suppose {Fr}r∈[R1+R2] are a collection of submodular func-
+tions where Fr ≥0 for r ∈[R1]. Let fr be the corresponding Lovász extension of Fr, r ∈[R1+R2].
+We are to solve
+mix-DSFM:
+min
+x∈RN ∥x −a∥2
+W +
+R1
+X
+r=1
+[fr(x)]2 +
+R1+R2
+X
+r=R1+1
+fr(x)
+(10)
+By using the same trick in (5) for the quadratic term, one may show the dual problem of mix-DSFM
+is essentially to ﬁnd the best approximation of an afﬁne space in terms of a mixture product of cones
+and base polytopes. Furthermore, all other related results, including the weak-strong duality of the
+dual, the linear convergence of RCD/AP and the 1/k-rate convergence of the MNP/FW methods can
+be generalized to the mix-DSFM case via the same technique developed in this work.
+7
+Experiments
+Our dataset experiments focus on SSL learning for hypergraphs on both real and synthetic datasets.
+For the particular problem at hand, the QDSFM problem can be formulated as follows
+min
+x∈RN β∥x −a∥2 +
+X
+r∈[R]
+max
+i,j∈Sr(
+xi
+√Wii
+−
+xj
+p
+Wjj
+)2,
+(11)
+where ai ∈{−1, 0, 1} indicates if the corresponding variable i has a negative, missing, or positive
+label, respectively, β is a parameter that balances out the inﬂuence of observations and the regu-
+larization term, {Wii}i∈[N] deﬁnes a positive measure over the variables and may be chosen to be
+the degree matrix D with Dii = |{r ∈[R] : i ∈Sr}|. Each part in the decomposition corre-
+sponds to one hyperedge. We compare eight different solvers falling into three categories: (a) our
+proposed general QDSFM solvers, QRCD-SPE, QRCD-MNP, QRCD-FW and QAP-SPE; (b) alter-
+native solvers for the speciﬁc problem (11), including PDHG [17] and SGD [18]; (c) SSL solvers
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+that do not use QDSFM as the objective, including DRCD [13] and InvLap [33]. The ﬁrst three
+methods all have outer-loops that execute RCD, but with different inner-loop projections computed
+via the exact projection algorithm for undirected hyperedges (see Section G in the Supplement), or
+the generic MNP and FW. The QAP-SPE method uses AP in the outer-loop and exact inner-loop
+projections. PDHG and SGD are the only known solvers for the speciﬁc objective (11). DRCD is a
+state-of-the-art solver for DSFM and also uses a combination of outer-loop RCD and inner-loop pro-
+jections. InvLap ﬁrst transforms hyperedges into cliques and then solves a Laplacian-based linear
+problem. All the aforementioned methods, except InvLap, are implemented via C++ in a nonparallel
+fashion. InvLap is executed via matrix inversion operations in Matlab which may be parallelized.
+The CPU times of all methods are recorded on a 3.2GHz Intel Core i5. The results are summarized
+for 100 independent tests. When reporting the results, we use the primal gap (“gap”) to characterize
+the convergence properties of different solvers. Additional descriptions of the settings and experi-
+mental results for the QRCD-MNP and QRCD-FW methods for general submodular functions may
+be found in the Supplement.
+Synthetic data. We generated a hypergraph with N = 1000 vertices that belong to two equal-
+sized clusters. We uniformly at random generated 500 hyperedges within each cluster and 1000
+hyperedges across the two clusters. Note that in higher-order clustering, we do not need to have
+many hyperedges within each cluster to obtain good clustering results. Each hyperedge includes
+20 vertices. We also uniformly at random picked l = 1, 2, 3, 4 vertices from each cluster to rep-
+resent labeled datapoints. With the vector x obtained by solving (11), we classiﬁed the variables
+based on the Cheeger cut rule [17]: suppose that
+xi1
+√
+Wi1i1 ≥
+xi2
+√
+Wi2i2 ≥· · · ≥
+xiN
+√
+WiN iN , and deﬁne
+Sj = {i1, i2, ..., ij}. We partition [N] into two sets (Sj∗, ¯Sj∗), where
+j∗= arg min
+j∈[N] c(Sj) ≜
+|Sr ∩Sj̸ = ∅, Sr ∩¯Sj̸ = ∅}|
+max{P
+r∈[R] |Sr ∩Sj|, P
+r∈[R] |Sr ∩¯Sj|}.
+The classiﬁcation error is deﬁned as (# of incorrectly classiﬁed vertices)/N. In the experiment, we
+used Wii = Dii, ∀i, and tuned β to be nearly optimal for different objectives with respect to the
+classiﬁcation error rates.
+The top-left ﬁgure in Figure 1 shows that QRCD-SPE converges much faster than all other methods
+when solving the problem (11) according to the gap metric (we only plotted the curve for l = 3
+as all other values of l produce similar patterns). To avoid clutter, we postpone the results for
+QRCD-MNP and QRCD-FW to the Supplement (see Section H.3), as these methods are typically
+100 to 1000 times slower than QRCD-SPE. In the table that follows, we describe the performance
+of different methods with similar CPU-times. Note that when QRCD-SPE converges (with primal
+gap 10−9 achieved after 0.83s), the obtained x leads to a much smaller classiﬁcation error than other
+methods. QAP-SPE, PDHG and SGD all have large classiﬁcation errors as they do not converge
+within short CPU time-frames. QAP-SPE and PDHG perform only a small number of iterations, but
+each iteration computes the projections for all the hyperedges, which is more time-consuming. The
+poor performance of DRCD implies that the DFSM is not a good objective for SSL. InvLap achieves
+moderate classiﬁcation errors, but still does not match the performance of QRCD-SPE. Note that
+InvLap uses Matlab, which is optimized for matrix operations, and is hence fairly efﬁcient. However,
+for experiments on real datasets, where one encounters fewer but signiﬁcantly larger hyperedges,
+InvLap does not offer as good a performance as the one for synthetic data. The column “Average
+100c(Sj∗)” also illustrates that the QDSFM objective is a good choice for ﬁnding approximate
+balanced cuts of hypergraphs.
+We also evaluated the inﬂuence of parameter choices on the convergence of QRCD methods. Ac-
+cording to Theorem 4.4, the required number of RCD iterations for achieving an ǫ-optimal so-
+lution for (11) is roughly O(N 2R max(1, 9/(2β)) maxi,j∈[N] Wii/Wjj log 1/ǫ) (see Section H.2
+in the Supplement).
+We mainly focus on testing the dependence on the parameters β and
+maxi,j∈[N] Wii/Wjj, as the term N 2R is also included in the iteration complexity of DSFM and
+was shown to be necessary given certain submodular structures [15]. To test the effect of β, we ﬁx
+Wii = 1 for all i, and vary β ∈[10−3, 103]. To test the effect of W, we ﬁx β = 1 and randomly
+choose half of the vertices and set their Wii values to lie in {1, 0.1, 0.01, 0.001}, and set the remain-
+ing ones to 1. The two top-right plots of Figure. 1 show our results. The logarithm of gap ratios
+is proportional to log β−1 for small β, and log maxi,j∈[N] Wii/Wjj, which is not as sensitive as
+predicted by Theorem 4.4. Moreover, when β is relatively large (> 1), the dependence on β levels
+out.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+0
+0.2
+0.4
+0.6
+0.8
+cputime(s)
+-10
+-9
+-8
+-7
+-6
+-5
+-4
+-3
+-2
+-1
+0
+log10(gap)
+l=3
+QRCDM-SPE
+QAP-SPE
+PDHG
+SGD
+-4
+-2
+0
+2
+4
+log10(β-1)
+-12
+-11
+-10
+-9
+-8
+-7
+-6
+-5
+-4
+-3
+-2
+log10(gap(2e5)/gap(0))
+-1
+0
+1
+2
+3
+4
+log10(Wmax/Wmin)
+-12
+-11
+-10
+-9
+-8
+-7
+-6
+-5
+-4
+-3
+-2
+log10(gap(2e5)/gap(0))
+Obj.
+Solvers
+Classiﬁcation error rate (%)
+Average 100c(Sj∗)
+#iterations
+cputime(s)
+l=1
+l=2
+l=3
+l=4
+l=1
+l=2
+l=3
+l=4
+MN
+MD
+MN
+MD
+MN
+MD
+MN
+MD
+QDSFM
+QRCD-SPE
+2.93
+2.55
+2.23
+0.00
+1.47
+0.00
+0.78
+0.00
+6.81
+6.04
+5.71
+5.41
+4.8 × 105
+0.83
+QAP-SPE
+14.9
+15.0
+12.6
+13.2
+7.33
+8.10
+4.07
+3.80
+9.51
+9.21
+8.14
+7.09
+2.7 × 102
+0.85
+PDHG
+9.05
+9.65
+4.56
+4.05
+3.02
+2.55
+1.74
+0.95
+8.64
+7.32
+6.81
+6.11
+3.0 × 102
+0.83
+SGD
+5.79
+4.15
+4.30
+3.30
+3.94
+2.90
+3.41
+2.10
+8.22
+7.11
+7.01
+6.53
+1.5 × 104
+0.86
+Oth.
+DRCD
+44.7
+44.2
+46.1
+45.3
+43.4
+44.2
+45.3
+44.6
+9.97
+9.97
+9.96
+9.97
+3.8 × 106
+0.85
+InvLap
+8.17
+7.30
+3.27
+3.00
+1.91
+1.60
+0.89
+0.70
+8.89
+7.11
+6.18
+5.60
+—
+0.07
+Figure 1: Experimental results on synthetic datasets. Top-left: gap vs CPU-time of different QDSFM solvers
+(with an average ± standard deviation). Bottom: classiﬁcation error rates & Average 100 c(Sj∗) for different
+solvers (MN: mean, MD: median). Top-right: the rate of a primal gap of QRCD after 2 × 105 iterations with
+respect to different choices of the parameters β & maxi,j∈[N] Wii/Wjj.
+0
+0.5
+1
+1.5
+2
+cputime(s)
+-12
+-10
+-8
+-6
+-4
+-2
+0
+log10(gap)
+mushroom
+QRCDM-SPE
+QAP-SPE
+PDHG
+SGD
+0
+0.2
+0.4
+0.6
+0.8
+cputime(s)
+-10
+-9
+-8
+-7
+-6
+-5
+-4
+-3
+-2
+-1
+0
+log10(gap)
+covertype45
+QRCDM-SPE
+QAP-SPE
+PDHG
+SGD
+0
+0.5
+1
+1.5
+2
+2.5
+3
+cputime(s)
+-9
+-8
+-7
+-6
+-5
+-4
+-3
+-2
+-1
+0
+log10(gap)
+covertype67
+QRCDM-SPE
+QAP-SPE
+PDHG
+SGD
+Figure 2: Convergence of different solvers for QDFSM over three different real datasets.
+Real data. We also evaluated the proposed algorithms on three UCI datasets: Mushroom, Cover-
+type45, Covertype67, used as standard datasets for SSL on hypergraphs [33, 17, 18]. Each dataset
+corresponds to a hypergraph model as described in [17]: entries correspond to vertices while each
+categorical feature is modeled as one hyperedge; numerical features are ﬁrst quantized into 10 bins
+of equal size, and then mapped to hyperedges. Compared to synthetic data, in this datasets, the
+size of most hyperedges is much larger (≥1000) while the number of hyperedges is small (≈100).
+Previous works have been shown that fewer classiﬁcation errors can be achieved by using QDSFM
+as an objective instead of DSFM or InvLap [17]. In our experiment, we focused on comparing the
+convergence of different solvers for QDSFM. We set β = 100 and Wii = 1, for all i, and set the
+number of observed labels to 100, which is a proper setting as described in [17]. Figure. 2 shows the
+results. Again, the proposed QRCD-SPE and QAP-SPE methods both converge faster than PDHG
+and SGD, while QRCD-SPE performs the best. Note that we did not plot the results for QRCD-MNP
+and QRCD-FW as the methods converge extremely slowly due to the large sizes of the hyperedges.
+InvLap requires 22, 114 and 1802 seconds to run on the Mushroom, Covertype45 and Covertype67
+datasets, respectively. Hence, the methods do not scale well.
+8
+Acknowledgement
+The authors gratefully acknowledge many useful suggestions by the reviewers. This work was
+supported in part by the NIH grant 1u01 CA198943A and the NSF grant CCF 15-27636.
+References
+[1] F. Bach, “Learning with submodular functions: A convex optimization perspective,” Founda-
+tions and Trends R⃝in Machine Learning, vol. 6, no. 2-3, pp. 145–373, 2013.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+[2] L. Lovász, “Submodular functions and convexity,” in Mathematical Programming The State of
+the Art.
+Springer, 1983, pp. 235–257.
+[3] X. Zhu, Z. Ghahramani, and J. D. Lafferty, “Semi-supervised learning using gaussian ﬁelds
+and harmonic functions,” in Proceedings of the 20th International Conference on Machine
+learning, 2003, pp. 912–919.
+[4] D. Zhou, O. Bousquet, T. N. Lal, J. Weston, and B. Schölkopf, “Learning with local and global
+consistency,” in Advances in Neural Information Processing Systems, 2004, pp. 321–328.
+[5] S. Osher, M. Burger, D. Goldfarb, J. Xu, and W. Yin, “An iterative regularization method for
+total variation-based image restoration,” Multiscale Modeling & Simulation, vol. 4, no. 2, pp.
+460–489, 2005.
+[6] A. Chambolle and J. Darbon, “On total variation minimization and surface evolution using
+parametric maximum ﬂows,” International Journal of Computer Vision, vol. 84, no. 3, p. 288,
+2009.
+[7] S. Kumar and M. Hebert, “Discriminative random ﬁelds: A discriminative framework for con-
+textual interaction in classiﬁcation,” in Proceedings of IEEE International Conference on Com-
+puter Vision.
+IEEE, 2003, pp. 1150–1157.
+[8] N. Z. Shor, Minimization Methods for Non-differentiable Functions.
+Springer Science &
+Business Media, 2012, vol. 3.
+[9] P. Stobbe and A. Krause, “Efﬁcient minimization of decomposable submodular functions,” in
+Advances in Neural Information Processing Systems, 2010, pp. 2208–2216.
+[10] S. Fujishige, Submodular functions and optimization.
+Elsevier, 2005, vol. 58.
+[11] S. Jegelka, F. Bach, and S. Sra, “Reﬂection methods for user-friendly submodular optimiza-
+tion,” in Advances in Neural Information Processing Systems, 2013, pp. 1313–1321.
+[12] R. Nishihara, S. Jegelka, and M. I. Jordan, “On the convergence rate of decomposable submod-
+ular function minimization,” in Advances in Neural Information Processing Systems, 2014, pp.
+640–648.
+[13] A. Ene and H. Nguyen, “Random coordinate descent methods for minimizing decomposable
+submodular functions,” in Proceedings of the International Conference on Machine Learning,
+2015, pp. 787–795.
+[14] A. Ene, H. Nguyen, and L. A. Végh, “Decomposable submodular function minimization: dis-
+crete and continuous,” in Advances in Neural Information Processing Systems, 2017, pp. 2874–
+2884.
+[15] P. Li and O. Milenkovic, “Revisiting decomposable submodular function minimization with
+incidence relations,” in Advances in Neural Information Processing Systems, 2018.
+[16] R. Johnson and T. Zhang, “On the effectiveness of laplacian normalization for graph semi-
+supervised learning,” Journal of Machine Learning Research, vol. 8, no. Jul, pp. 1489–1517,
+2007.
+[17] M. Hein, S. Setzer, L. Jost, and S. S. Rangapuram, “The total variation on hypergraphs-learning
+on hypergraphs revisited,” in Advances in Neural Information Processing Systems, 2013, pp.
+2427–2435.
+[18] C. Zhang, S. Hu, Z. G. Tang, and T. H. Chan, “Re-revisiting learning on hypergraphs: con-
+ﬁdence interval and subgradient method,” in Proceedings of the International Conference on
+Machine Learning, 2017, pp. 4026–4034.
+[19] A. Gammerman, V. Vovk, and V. Vapnik, “Learning by transduction,” in Proceedings of the
+Fourteenth conference on Uncertainty in artiﬁcial intelligence. Morgan Kaufmann Publishers
+Inc., 1998, pp. 148–155.
+[20] T. Joachims, “Transductive learning via spectral graph partitioning,” in Proceedings of the 20th
+International Conference on Machine Learning, 2003, pp. 290–297.
+[21] X. Zhu, J. Lafferty, and Z. Ghahramani, “Combining active learning and semi-supervised learn-
+ing using gaussian ﬁelds and harmonic functions,” in ICML 2003 workshop on the continuum
+from labeled to unlabeled data in machine learning and data mining, vol. 3, 2003.
+[22] P. Li and O. Milenkovic, “Inhomogeneous hypergraph clustering with applications,” in Ad-
+vances in Neural Information Processing Systems, 2017, pp. 2305–2315.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+[23] ——, “Submodular hypergraphs: p-laplacians, cheeger inequalities and spectral clustering,” in
+Proceedings of the International Conference on Machine learning, 2018.
+[24] L. Page, S. Brin, R. Motwani, and T. Winograd, “The pagerank citation ranking: Bringing
+order to the web.” Stanford InfoLab, Tech. Rep., 1999.
+[25] T.-H. H. Chan, A. Louis, Z. G. Tang, and C. Zhang, “Spectral properties of hypergraph lapla-
+cian and approximation algorithms,” Journal of the ACM (JACM), vol. 65, no. 3, p. 15, 2018.
+[26] T. Chan, Z. G. Tang, X. Wu, and C. Zhang, “Diffusion operator and spectral analysis for
+directed hypergraph laplacian,” arXiv preprint arXiv:1711.01560, 2017.
+[27] Y. Yoshida,
+“Cheeger inequalities for submodular transformations,”
+arXiv preprint
+arXiv:1708.08781, 2017.
+[28] D. F. Gleich, L.-H. Lim, and Y. Yu, “Multilinear pagerank,” SIAM Journal on Matrix Analysis
+and Applications, vol. 36, no. 4, pp. 1507–1541, 2015.
+[29] A. Chambolle and T. Pock, “A ﬁrst-order primal-dual algorithm for convex problems with
+applications to imaging,” Journal of Mathematical Imaging and Vision, vol. 40, no. 1, pp. 120–
+145, 2011.
+[30] M. Frank and P. Wolfe, “An algorithm for quadratic programming,” Naval Research Logistics,
+vol. 3, no. 1-2, pp. 95–110, 1956.
+[31] S. Fujishige and S. Isotani, “A submodular function minimization algorithm based on the
+minimum-norm base,” Paciﬁc Journal of Optimization, vol. 7, no. 1, pp. 3–17, 2011.
+[32] D. Chakrabarty, P. Jain, and P. Kothari, “Provable submodular minimization using Wolfe’s
+algorithm,” in Advances in Neural Information Processing Systems, 2014, pp. 802–809.
+[33] D. Zhou, J. Huang, and B. Schölkopf, “Learning with hypergraphs: Clustering, classiﬁcation,
+and embedding,” in Advances in Neural Information Processing Systems, 2007, pp. 1601–
+1608.
+[34] I. Ekeland and R. Temam, Convex Analysis and Variational Problems.
+Siam, 1999, vol. 28.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+Supplement
+Here, we provide detailed proofs of the main lemmas and theorems, and described implementation
+details for the numerical experiments. We also present the convergence analysis for the Alternating
+Projection algorithm for QDSFM and the conic Frank-Wolfe method for computing the projection
+onto the induced cone, as well as an exact projection algorithm when learning on directed/undirected
+hypergraphs.
+A
+Proofs for Dual Formulation
+A.1
+Proof of Lemma 4.1
+In all following derivation, we may exchange the order of minimization and maximization (i.e.,
+min max = max min) due to Proposition 2.2 [34]. Plugging equation (5) into (3), we obtain
+min
+x
+X
+r∈[R]
+[fr(x)]2 + ∥x −a∥2
+W
+= min
+x
+max
+φr≥0,yr∈φrBr
+X
+r∈[R]
+
+⟨yr, x⟩−φ2
+r
+4
+
++ ∥x −a∥2
+W
+=
+max
+φr≥0,yr∈φrBr min
+x
+X
+r∈[R]
+
+⟨yr, x⟩−φ2
+r
+4
+
++ ∥x −a∥2
+W
+=
+max
+φr≥0,yr∈φrBr −1
+4∥
+X
+r∈[R]
+yr −2Wa∥2
+W −1 −1
+4
+X
+r
+φ2
+r + ∥a∥2
+W.
+By eliminating some constants, one obtains the dual (6). Next, we prove that the problem (7) is
+equivalent to (6), as follows from removing λr. Note that (7) is equivalent to
+min
+φr≥0,yr∈φrBr,λr max
+λ
+X
+r∈[R]
+
+∥yr −λr
+√
+R
+∥2
+W −1 + φ2
+r
+
++
+*
+λ,
+X
+r∈[R]
+λr −2Wa
++
+=
+min
+φr≥0,yr∈φrBr max
+λ
+min
+λr
+X
+r∈[R]
+
+∥yr −λr
+√
+R
+∥2
+W −1 + φ2
+r
+
++
+*
+λ,
+X
+r∈[R]
+λr −2Wa
++
+=
+min
+φr≥0,yr∈φrBr max
+λ
+X
+r∈[R]
+1
+4∥λ∥2
+W + φ2
+r
+
++
+*
+λ,
+√
+R
+X
+r∈[R]
+(yr −1
+2Wλ) −2Wa
++
+=
+min
+φr≥0,yr∈φrBr max
+λ
+−R
+4 ∥λ∥2
+W +
+√
+R
+*
+λ,
+X
+r∈[R]
+yr −2Wa
++
++
+X
+r∈[R]
+φ2
+r
+=
+min
+φr≥0,yr∈φrBr ∥
+X
+r∈[R]
+yr −2Wa∥2
+W −1 +
+X
+r∈[R]
+φ2
+r,
+which is equivalent to (6).
+B
+Proofs for Linear Convergence of the RCD Algorithm
+B.1
+Proof of Lemma 4.2
+We start by recalling the following lemma from [15] that characterizes the geometric structure of the
+product base polytope.
+Lemma B.1 ([15]). Assume that W ∈RN×N is a positive diagonal matrix. Let y ∈⊗r∈[R]φ′
+rBr
+and let s be in the base polytope of the submodular function P
+r φ′
+rFr. Then, there exists a point
+y′ ∈⊗r∈[R]φ′
+rBr such that P
+r∈[R] y′
+r = s and ∥y′ −y∥I(W) ≤
+q PN
+i=1 Wii
+2
+∥P
+r∈[R] yr −s∥1.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+To prove Lemma 4.2, Lemma B.1 cannot be used directly since y, y′ are in different product base
+polytopes, ⊗r∈[R]φrBr and ⊗r∈[R]φ′
+rBr, respectively. However, the following lemma shows one
+can transform y to lie in the same base polytopes that contains y′.
+Lemma B.2. For a given feasible point (y, φ) ∈⊗r∈[R]Cr, and a nonnegative vector φ′ = (φr) ∈
+⊗r∈[R]R≥0, one has
+∥
+X
+r∈[R]
+yr −s∥1 + ρ
+2∥φ′ −φ∥≥∥
+X
+r∈[R]
+φ′
+r
+φr
+yr −s∥1.
+Proof. For all r, let ˜yr = yr/φr ∈Br, and deﬁne a function that depends on φ,
+h(φ) = ∥
+X
+r∈[R]
+yr −s∥1 = ∥
+X
+r∈[R]
+φr˜yr −s∥1.
+For all φ and r, |∇φrh(φ)| ≤∥˜yr∥1. Therefore,
+h(φ′) = h(φ) +
+Z 1
+t=0
+⟨∇h|φ+t(φ′−φ), t(φ′ −φ)⟩dt
+≥h(φ) −maxt∈[0,1] ∥∇h|φ+t(φ′−φ)∥
+2
+∥φ′ −φ∥
+≥h(φ) −
+max˜yr∈Br,∀r
+qP
+r∈[R] ∥˜yr∥2
+1
+2
+∥φ′ −φ∥= h(φ) −ρ
+2∥φ′ −φ∥.
+Combining Lemma B.2 with Lemma B.1, we can establish the claim of Lemma 4.2.
+First, let ρ(W (1)) = maxy∈⊗r∈[R]Br
+qP
+r∈[R] ∥yr∥2
+Wr. Suppose that y′ ∈⊗r∈[R]φ′
+rBr is such
+that P
+r∈[R] y′
+r = s and it minimizes P
+r∈[R] ∥φ′
+r
+φr yr −y′
+r∥2
+W (1). As s lies in the base polytope of
+P
+r∈[R] φ′
+rFr, we know such y′ exists. Moreover, we have
+∥y −y′∥I(W (1)) ≤
+X
+r∈[R]
+∥y′
+r −φ′
+r
+φr
+yr∥W (1) +
+X
+r∈[R]
+∥yr −φ′
+r
+φr
+yr∥W (1)
+1)
+≤
+sP
+i∈[N] W (1)
+ii
+2
+∥
+X
+r∈[R]
+φ′
+r
+φr
+yr −s∥1 + ρ(W (1))∥φ′ −φ∥
+2)
+≤
+sP
+i∈[N] W (1)
+ii
+2
+
+∥
+X
+r∈[R]
+yr −s∥1 + ρ
+2∥φ′ −φ∥
+
++ ρ(W (1))∥φ′ −φ∥
+=
+sP
+i∈[N] W (1)
+ii
+P
+j∈[N] 1/W (2)
+jj
+2
+∥
+X
+r∈[R]
+yr −s∥W (2) +
+
+
+sP
+i∈[N] W (1)
+ii
+2
+ρ
+2 + ρ(W (1))
+
+∥φ′ −φ∥
+3)
+≤
+sP
+i∈[N] W (1)
+ii
+P
+j∈[N] 1/W (2)
+jj
+2
+∥
+X
+r∈[R]
+yr −a∥W (2) + 3
+2
+sP
+i∈[N] W (1)
+ii
+2
+ρ∥φ′ −φ∥,
+where 1) follows from Lemma B.1 and the deﬁnition of ρ(W (1)), 2) is a consequence of Lemma B.2
+and 3) holds because
+X
+i∈[N]
+W (1)
+ii
+X
+r∈[R]
+∥yr∥2
+1 ≥
+X
+r∈[R]
+∥yr∥2
+Wr.
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+B.2
+Proof of Lemma 4.3
+If (y∗, φ∗) is the optimal solution, then it must hold that P
+r∈[R] y∗
+r = 2W(a −x∗) because of
+the duality between the primal and dual variables. Moreover, we also know that there must exist
+a nonempty collection Y of points y′ ∈⊗r∈[R]φ∗
+rBr such that P
+r∈[R] y′
+r = P
+r∈[R] y∗
+r. Using
+Theorem 4.2, and setting φ′ = φ∗, s = 2W(a −x∗), W (1), W (2) = W −1, we can show that there
+exists some y′ ∈Y such that
+∥y −y′∥2
+I(W −1) + ∥φ −φ∗∥2 ≤µ(W −1, W −1)
+
+∥
+X
+r∈[R]
+(yr −y′
+r)∥2
+W −1 + ∥φ −φ∗∥2
+
+.
+According to the deﬁnition of y∗, one has ∥y −y∗∥2
+I(W −1) ≤∥y −y′∥2
+I(W −1) for y′ ∈Y. This
+concludes the proof.
+B.3
+Proof of Theorem 4.4
+First, suppose that (y∗, φ∗) = arg min(y′,φ′)∈Ξ ∥y(k) −y′∥2
+I(W −1) + ∥φ(k) −φ′∥2. Throughout the
+proof, for simplicity, we use µ to denote µ(W −1, W −1). We start with by establishing the following
+results.
+Lemma B.3. It can be shown that the following inequalities hold:
+⟨∇g(y(k), φ(k)), (y∗−y(k), φ∗−φ(k))⟩
+1)
+≤g(y∗, φ∗) −g(y(k), φ(k)) −1
+µ
+
+∥y(k) −y∗∥2
+I(W −1) + ∥φ(k) −φ∗∥2
+2)
+≤
+2
+µ + 1
+h
+g(y∗, φ∗) −g(y(k), φ(k)) −∥y(k) −y∗∥2
+I(W −1) −∥φ(k) −φ∗∥2i
+.
+(12)
+Proof. From Lemma 4.3, we infer that
+∥
+X
+r∈[R]
+(yr −y∗
+r)∥2
+W −1 + ∥φ −φ∗∥2 ≥1
+µ
+h
+∥y −y∗∥2
+I(W −1) + ∥φ −φ∗∥2i
+⇒
+g(y∗, φ∗) ≥g(y(k), φ(k)) + ⟨∇g(y(k), φ(k)), (y∗−y(k), φ∗−φ(k))⟩+ 1
+µ
+h
+∥y −y∗∥2
+I(W −1) + ∥φ −φ∗∥2i
+,
+(13)
+g(y(k), φ(k)) ≥g(y∗, φ∗) + ⟨∇g(y∗, φ∗), (y(k) −y∗, φ(k) −φ∗)⟩+ 1
+µ
+h
+∥y −y∗∥2
+I(W −1) + ∥φ −φ∗∥2i
+.
+(14)
+As ⟨∇g(y∗, φ∗), (y(k) −y∗, φ(k) −φ∗)⟩≥0, (14) gives
+g(y∗, φ∗) −g(y(k), φ(k)) ≤−1
+µ
+h
+∥y −y∗∥2
+I(W −1) + ∥φ(k) −φ∗∥2i
+.
+(15)
+Inequality (13) establishes claim 1) in (12). Claim 2) in (12) follows from (15).
+The following lemma is a direct consequence of the optimality of y(k+1)
+r
+as the projection ΠCr.
+Lemma B.4. One has
+⟨∇rg((y(k), φ(k))), (y(k+1)
+r
+−y∗
+r, φ(k+1)
+r
+−φ∗
+r)⟩
+≤2⟨y(k)
+r
+−y(k+1)
+r
+, y(k+1)
+r
+−y∗
+r⟩W −1 + 2⟨φ(k)
+r
+−φ(k+1)
+r
+, φ(k+1)
+r
+−φ∗
+r⟩.
+The following lemma follows from a simple manipulation of the Euclidean norm.
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+Lemma B.5. It holds that
+∥y(k+1)
+r
+−y(k)
+r ∥2
+W −1 + (φ(k+1)
+r
+−φ(k)
+r )2
+= ∥y(k+1)
+r
+−y∗
+r∥2
+W −1 + (φ(k+1)
+r
+−φ∗
+r)2 + ∥y(k)
+r
+−y∗
+r∥2
+W −1 + (φ(k)
+r
+−φ∗
+r)2
++ 2⟨y(k+1)
+r
+−y∗
+r, y∗
+r −y(k)
+r ⟩W −1 + 2⟨φ(k+1)
+r
+−φ∗
+r, φ∗
+r −φ(k)
+r ⟩
+= −∥y(k+1)
+r
+−y∗
+r∥2
+W −1 −(φ(k+1)
+r
+−φ∗
+r)2 + ∥y(k)
+r
+−y∗
+r∥2
+W −1 + (φ(k)
+r
+−φ∗
+r)2
++ 2⟨y(k+1)
+r
+−y∗
+r, y(k+1)
+r
+−y(k)
+r ⟩W −1 + 2⟨φ(k+1)
+r
+−φ∗
+r, φ(k+1)
+r
+−φ(k)
+r ⟩
+Let us analyze next the amount by which the objective function decreases in each iteration.
+The following expectation is with respect to uniformly sampled values of r ∈[R] in the k-th itera-
+tion:
+E
+h
+g(y(k+1), φ(k+1))
+i
+−g(y(k), φ(k))
+= E
+h
+⟨∇rg(y(k), φ(k)), (y(k+1)
+r
+−y(k)
+r , φ(k+1)
+r
+−φ(k)
+r )⟩+ ∥y(k+1)
+r
+−y(k)
+r ∥2
+W −1 + (φ(k+1)
+r
+−φ(k)
+r )2i
+= E
+h
+⟨∇rg(y(k), φ(k)), (y∗
+r −y(k)
+r , φ∗
+r −φ(k)
+r )⟩+ ⟨∇rg(y(k), φ(k)), (y(k+1)
+r
+−y∗
+r, φ(k+1)
+r
+−φ∗
+r)⟩
++∥y(k+1)
+r
+−y(k)
+r ∥2
+W −1 + (φ(k+1)
+r
+−φ(k)
+r )2i
+1)
+≤E
+h
+⟨∇rg(y(k), φ(k)), (y∗
+r −y(k)
+r , φ∗
+r −φ(k)
+r )⟩−∥y(k+1)
+r
+−y∗
+r∥2
+W −1 + ∥y∗
+r −y(k)
+r ∥2
+W −1
+−(φ(k+1)
+r
+−φ∗
+r)2 + (φ∗
+r −φ(k)
+r )2i
+2)
+≤1
+R⟨∇g(y(k), φ(k)), (y∗−y(k), φ∗−φ(k))⟩−E
+h
+∥y(k+1) −y∗∥2
+I(W −1) + ∥φ(k+1) −φ∗∥2i
++ ∥y(k) −y∗∥2
+I(W −1) + ∥φ(k) −φ∗∥2
+(16)
+3)
+≤
+2
+(µ + 1)R
+h
+g(y∗, φ∗) −g(y(k), φ(k))
+i
++
+
+1 −
+2
+(µ + 1)R
+ h
+∥y(k) −y∗∥2
+I(W −1) + ∥φ(k) −φ∗∥2i
+−E
+h
+∥y(k+1) −y∗∥2
+I(W −1) + ∥φ(k+1) −φ∗∥2i
+.
+(17)
+Here, 1) is a consequence of Lemma B.4 and Lemma B.5, 2) is due to y(k+1)
+r′
+= y(k)
+r′ , φ(k+1)
+r′
+= φ(k)
+r′
+for r′̸ = r, and 3) may be established from (12).
+Equation (26) further establishes that
+E
+h
+g(y(k+1), φk+1) −g(y∗, φ∗) + d2((y(k+1), φ(k+1)), Ξ)
+i
+≤
+E
+h
+g(y(k+1), φk+1) −g(y∗, φ∗) + ∥y(k+1) −y∗∥2
+I(W −1) + ∥φ(k+1) −φ∗∥2
+I(W −1)
+i
+≤
+
+1 −
+2
+(µ + 1)R
+
+E
+h
+g(y(k), φk) −g(y∗, φ∗) + d2((y(k), r(k)), Ξ)
+i
+.
+The proof follows by repeating the derivations for all values of k.
+B.4
+Proof of Corollary 4.5
+First, we establish an upper bound on ρ.
+Lemma B.6. Suppose that Dii = P
+r:r∈[R],i∈Cr maxS⊆V [Fr(S)]2. Then
+ρ2 ≤4
+X
+i∈[N]
+Dii.
+Proof. For each r, consider yr ∈Br. Sort the entries of yr in descending order. Without loss
+of generality, assume that the ordering reads as yr,i1 ≥yr,i2 ≥· · · ≥yr,iN . As Fr([N]) =
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+PN
+j=1 yr,ij ≥0, we have yr,i1 ≥0. If yr,iN ≥0, then ∥yr∥1 = PN
+k=1 yr,ik = Fr([N]) ≤
+maxS⊆[N] Fr(S). If yr,iN < 0, there exists a k′ such that yr,ik′ ≥0 and yr,ik′+1 < 0. Given the
+deﬁnition of Br, we have
+N
+X
+k=k′+1
+|yr,ik| ≤
+k′
+X
+k=1
+|yr,ik| ≤Fr({i1, i2, ..., ik′}) ≤max
+S⊆[N] Fr(S),
+and thus ∥yr∥1 ≤2 maxS⊆[N] Fr(S). Moreover, as each variable in [N] is incident to at least one
+submodular function, we have
+X
+r∈[R]
+max
+S⊆[N][Fr(S)]2 ≤
+X
+i∈[N]
+X
+r:i∈Sr
+max
+S⊆[N][Fr(S)]2 ≤
+X
+i∈[N]
+Dii.
+Combining all of the above results, we obtain
+ρ2 =
+X
+r∈[R]
+max
+yr∈Br ∥yr∥2
+1 ≤4
+X
+r∈[R]
+max
+S⊆[N][Fr(S)]2 ≤4
+X
+i∈[N]
+Dii.
+When W = λD, we have
+X
+i∈[N]
+Wii
+X
+j∈[N]
+1/Wjj ≤N 2 max
+i,j
+Wii
+Wjj
+= N 2 max
+i,j
+Dii
+Djj
+,
+and
+ρ2 X
+j∈[N]
+1/Wjj
+1)
+≤4
+X
+i∈[N]
+Dii
+X
+j∈[N]
+1/Wjj ≤4
+β N 2 max
+i,j
+Dii
+Djj
+,
+where 1) follows from Lemma B.6. According to the deﬁnition of µ(W −1, W −1) (see (8)),
+µ(W −1, W −1) ≤N 2 max{1, 9β−1} max
+i,j
+Dii
+Djj
+.
+This concludes the proof.
+C
+The Alternating Projection Algorithm for Solving the QDSFM Problem
+Here, we discuss the alternating projection method (AP) for solving QDSFM problems. AP can be
+used to solve the best approximation problem (7) by alternatively performing projections between
+the product cone {(y, φ)|(y, φ) ∈⊗r∈[R]Cr} and the hyperplane {Λ = (λr)r∈[R]| P
+r∈[R] λr =
+2Wa}. For some given incidence relations, Sr may be a strict subset of [N], which requires yr,i
+to be zero if i̸ ∈Sr. By imposing λr,i = 0 for i̸ ∈Sr, AP avoids redundant computations and
+offers better convergence rates. This phenomenon has been observed for DSFM problems in [15].
+To avoid redundant computations, we use AP to solve the following dual problem:
+min
+y,φ,Λ
+X
+r∈[R]
+
+∥yr −λr∥2
+ΨW −1 + φ2
+r
+
+s.t. y ∈⊗r∈[R]φrBr, φ ∈⊗r∈[R]R≥0,
+X
+r∈[R]
+λr = 2Wa, and λr,i = 0 for all i̸ ∈Sr, r ∈[R].
+(18)
+Here, Ψ ∈RN×N is a positive diagonal matrix in which Ψii = |{r ∈[R]|i ∈Sr}| equals the
+number of submodular functions that i is incident to.
+Lemma C.1. Problem (18) is equivalent to problem (6).
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+Proof. First, for r ∈[R], we deﬁne a diagonal matrix Ar ∈RN×N: (Ar)ii = 1, if i ∈Sr, and 0
+otherwise. Consider a Lagrangian dual of (18), given as
+min
+(y,φ)∈⊗r∈[R]Cr
+min
+Λ:λr,i=0, ∀(i,r):i̸∈Sr,r∈[R] max
+α∈RN
+X
+r∈[R]
+
+∥yr −λr∥2
+ΨW −1 + φ2
+r
+
++ ⟨α,
+X
+r∈[R]
+λr −2Wa⟩
+=
+min
+(y,φ)∈⊗r∈[R]Cr max
+α∈RN
+min
+Λ:λr,i=0, ∀(i,r):i̸∈Sr,r∈[R]
+X
+r∈[R]
+
+∥yr −λr∥2
+ΨW −1 + φ2
+r
+
++ ⟨α,
+X
+r∈[R]
+λr −2Wa⟩
+1)=
+min
+(y,φ)∈⊗r∈[R]Cr max
+α∈RN
+X
+r∈[R]
+1
+4∥ArΨ−1Wα∥2
+ΨW −1 + φ2
+r
+
++
+*
+α,
+X
+r∈[R]
+
+yr −1
+2ArΨ−1Wα
+
+−2Wa
++
+2)=
+min
+(y,φ)∈⊗r∈[R]Cr max
+α∈RN
+−1
+4∥α∥2
+W +
+*
+α,
+X
+r∈[R]
+yr −2Wa
++
++
+X
+r∈[R]
+φ2
+r
+=
+min
+(y,φ)∈⊗r∈[R]Cr
+∥
+X
+r∈[R]
+yr −2Wa∥2
+W −1 +
+X
+r∈[R]
+φ2
+r,
+where 1) is due to λr = yr −1
+2ArΨ−1Wα and 2) is based on the fact that Ψ = P
+r∈[R] Ar. This
+established the claimed result.
+The AP method for solving (18) is described in Algorithm 3. Note that Step 5 is a projection onto
+cones with respect to the positive diagonal matrix equal to ΨW −1 which differs from the one used in
+RCD. However, the same methods described in Section 5 can be used to compute these projections.
+Note that compared to RCD, AP requires one to compute projections onto all Cr in each iteration and
+thus has large computational overhead in most cases; but AP naturally lends itself to parallelization
+since the projections can be decoupled.
+Algorithm 3: The AP Method for Solving (18)
+0: For all r, initialize y(0)
+r
+←0, φ(0)
+r
+←0, and k ←0
+1: In iteration k:
+2:
+α(k+1) ←2W −1 P
+r y(k)
+r
+−4a.
+3:
+For all r ∈[R]:
+4:
+λ(k+1)
+r
+←y(k)
+r
+−1
+2ArΨ−1Wα(k+1).
+5:
+(y(k+1)
+r
+, φ(k+1)
+r
+) ←arg min(yr,φr)∈Cr ∥yr −λr∥2
+ΨW −1 + φ2
+r
+Next, we establish the convergence rate of AP. For this purpose, we use the result of Nishihara et
+al. [12] on the convergence rate of AP between two convex bodies [12]. In our case, the two convex
+bodies are the hyperplane,
+Z = {(y, φ) ∈
+ ⊗r∈[R]RN
+⊗
+ ⊗r∈[R]R
+
+|
+X
+r∈[R]
+yr = 2W(a −x∗), φr = φ∗
+r, yr,i = 0, ∀r ∈[R], i̸ ∈Sr},
+where φ∗= (φ∗
+r)r∈[R] is the unique optimal solution of (18)2, and the cone C = ⊗r∈[R]Cr.
+Lemma C.2 ([12]). Deﬁne the distance function
+dΨW −1((y, φ), Ξ) =
+r
+min
+(y′,φ′)∈Ξ ∥y −y′∥2
+I(ΨW −1) + ∥φ −φ′∥2.
+In the k-th iteration of Algorithm 5, the pair (y(k), φ(k)) satisﬁes
+dΨW −1((y(k), φ(k)), Ξ) ≤2dΨW −1((y(0), φ(0)), Ξ)(1 −1
+κ2∗
+)k,
+where
+κ∗=
+sup
+(y,φ)∈C∪Z/Ξ
+dΨW −1((y, φ), Ξ)
+max{dΨW −1((y, φ), C), dΨW −1((y, φ), Z)}.
+2As (18) is strongly convex in φ so the optimal φ is unique.
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+We establish next the following lemma that provides a ﬁnite upper bound on κ∗, and hence guaran-
+tees linear convergence rates for AP.
+Lemma C.3. One has κ2
+∗≤1 + µ(ΨW −1, W −1).
+Before proceeding with the proof, we ﬁrst remark that Lemma C.3 implies that using k ∼
+O((µ(ΨW −1, W −1) + 1) log 1
+ǫ) iterations, one guarantees dΨW −1((y(k), φ(k)), Ξ) ≤ǫ. Moreover,
+as Ψii ≤R, we know that the number of iterations executed by AP will not be larger than that of
+RCD, although, in each iteration, AP requires one to perform projections on all the Cr.
+Next, we turn our attention to the proof of Lemma C.3.
+Proof. Suppose that (y, φ) ∈C/Ξ. Then,
+[dΨW −1((y, φ), Z)]2 =
+min
+λr,∀r∈[R]
+X
+r
+
+∥yr −λr∥2
+ΨW −1 + (φr −φ∗
+r)2
+s.t.
+X
+r∈[R]
+λr = 2W(a −x∗), λr,i = 0, ∀r ∈[R], i̸ ∈Sr.
+By eliminating λr, we arrive at
+[dΨW −1((y, φ), Z)]2 = ∥
+X
+r
+yr −2W(a −x∗)∥2
+W −1 +
+X
+r
+(φr −φ∗
+r)2.
+Based on Lemma 4.2, we know that there exists a (y′, φ′) ∈Ξ such that
+µ(ΨW −1, W −1)
+"
+∥
+X
+r
+(yr −y′
+r)∥2
+W −1 +
+X
+r
+(φr −φ′
+r)2
+#
+≥∥y −y′∥2
+ΨW −1 +
+X
+r
+(φr −φ′
+r)2.
+As φ∗
+r is the uniquely optima, it follows that φ∗
+r = φ′
+r. Also, P
+r y′
+r = 2W(a −x∗). Moreover, as
+∥y −y′∥2
+ΨW −1 +
+X
+r
+(φr −φ′
+r)2 ≥[dΨW −1((y, φ), Ξ)]2
+according to the above deﬁnition, we have
+[dΨW −1((y, φ), Ξ)]2
+[dΨW −1((y, φ), Z)]2 ≤µ(ΨW −1, W −1).
+Next, suppose that (y, φ) ∈Z/Ξ and that
+(y′, φ′) = arg min
+(z,ψ)∈C ∥y −z∥2
+I(ΨW −1) + ∥φ −ψ∥2,
+(y′′, φ′′) = arg min
+(z,ψ)∈Ξ ∥y′ −z∥2
+I(ΨW −1) + ∥φ′ −ψ∥2.
+Again, due to the deﬁnition of the distance dΨW −1((y, φ), Ξ), we have
+[dΨW −1((y, φ), Ξ)]2 ≤∥y −y′′∥2
+I(ΨW −1) + ∥φ −φ′′∥2.
+(19)
+Moreover, because of the way we chose (y′, φ′) and due to the fact that C is convex, we have
+∥y −y′′∥2
+I(ΨW −1) + ∥φ −φ′′∥2 ≤∥y −y′∥2
+I(ΨW −1) + ∥φ −φ′∥2 + ∥y′ −y′′∥2
+I(ΨW −1) + ∥φ′ −φ′′∥2.
+(20)
+Using Lemma 4.2, we obtain
+∥y′ −y′′∥2
+I(ΨW −1) + ∥φ′ −φ′′∥2 ≤µ(ΨW −1, W −1)(∥
+X
+r
+(y′
+r −y′′
+r )∥2
+W −1 + ∥φ′ −φ′′∥2), (21)
+and we also have
+∥
+X
+r
+(y′
+r −y′′
+r )∥2
+W −1 = ∥
+X
+r
+y′
+r −2W(a −x∗)∥2
+W −1 = ∥
+X
+r
+(y′
+r −yr)∥2
+W −1
+1)
+≤∥(y′ −y)∥2
+I(ΨW −1),
+(22)
+where 1) follows from the Cauchy-Schwarz inequality over the entries yr,i, i ∈Sr.
+Next, consider φ = φ′′ = φ∗and combine (19)-(22) to obtain
+[dΨW −1((y, φ), Ξ)]2 ≤(1 + µ(ΨW −1, W −1))(∥y −y′∥2
+I(ΨW −1) + ∥φ −φ′∥2)
+= (1 + µ(ΨW −1, W −1))[dΨW −1((y, φ), C)]2,
+which concludes the proof.
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+D
+Convergence Analysis of the Conic MNP Algorithm
+D.1
+Preliminary Notation and Lemmas
+Given an active set S = {q1, q2, ...}, and a collection of coefﬁcients λ = {λ1, λ2, ...}, if y =
+P
+qi∈S λiqi, we simply refer to (y, S, λ) as a triple. Deﬁne the following functions that depend on
+S
+˜h(S, λ) ≜h(
+X
+qi∈S
+λiqi,
+X
+qi∈S
+λi),
+˜h(S) ≜
+min
+λ:λi∈R,∀i
+˜h(S, λ),
+˜h+(S) ≜
+min
+λ:λi≥0,∀i
+˜h(S, λ).
+If the coefﬁcients λ (λi ∈R, ∀i) minimize ˜h(S, λ), we call the corresponding triple (y, S, λ) a good
+triple. Given a triple (y, S, λ), we also deﬁne
+△(y, q) = −⟨y −a, q⟩−
+X
+qi∈S
+λi,
+△(y) = max
+q∈B △(y) = −min
+q∈B⟨y −a, q⟩−
+X
+qi∈S
+λi,
+and
+err(y) = h(y,
+X
+qi∈S
+λi) −h∗.
+The following lemma establishes the optimality of a good triple.
+Lemma D.1. Given an active set S, consider the good triple (y′, S, λ′) and an arbitrary triple
+(y, S, λ). Then,
+⟨y′ −a, y⟩˜
+W + ⟨
+X
+qi∈S
+λ′
+i,
+X
+qi∈S
+λi⟩= ⟨y′ −a, y′ −y⟩˜
+W + ⟨
+X
+qi∈S
+λ′
+i,
+X
+qi∈S
+(λ′
+i −λi)⟩= 0.
+Proof. Without loss of generality, assume that ⟨y′ −a, y⟩˜
+W + ⟨P
+qi∈S λ′
+i, P
+qi∈S λi⟩< 0. Then,
+for any ǫ > 0, (y′ + ǫy, S, λ′ + ǫλ) is also a triple. For ǫ sufﬁciently small, we have ˜h(S, λ′ + ǫλ) <
+˜h(S, λ′), which contradicts the optimality of (y′, S, λ′). Hence,
+⟨y′ −a, y⟩˜
+W + ⟨
+X
+qi∈S
+λ′
+i,
+X
+qi∈S
+λi⟩= 0.
+As (y′ −y, S, λ′ −λ) is also a triple, repeating the above procedure we obtain the claimed equality.
+Lemma D.2. For any ˆy ∈B,
+arg min
+φ≥0 h(φˆy, φ) ≤∥a∥˜
+W
+2
+.
+Moreover, φ∗≤∥a∥˜
+W
+2
+.
+Proof. Given ˆy, the optimal value of φ satisﬁes
+φ =
+⟨a, ˆy⟩˜
+W
+1 + ∥ˆy∥2
+˜
+W
+≤
+∥a∥˜
+W
+∥ˆy∥˜
+W +
+1
+∥ˆy∥˜
+W
+≤∥a∥˜
+W
+2
+.
+This establishes the claimed result.
+Lemma D.3. If (y, S, λ) is a good triple, then △(y) ≥err(y)
+∥a∥˜
+W .
+19
+
+================================================================================
+PAGE 20
+================================================================================
+
+Proof. Recall that (y∗, φ∗) denotes the optimal solution. As y∗/φ∗∈B, we have
+φ∗△(y) ≥−⟨y −a, y∗⟩˜
+W −⟨φ∗,
+X
+qi∈S
+λi⟩
+1)= −⟨y −a, y∗⟩˜
+W −⟨φ∗,
+X
+qi∈S
+λi⟩+ ⟨y −a, y⟩˜
+W + (
+X
+qi∈S
+λi)2
+= −⟨y −a, y∗−a⟩˜
+W −⟨φ∗,
+X
+qi∈S
+λi⟩+ ⟨y −a, y −a⟩˜
+W + (
+X
+qi∈S
+λi)2
+2)
+≥1
+2
+
+∥y −a∥2
+˜
+W + (
+X
+qi∈S
+λi)2 −∥y∗−a∥2
+˜
+W + (φ∗)2
+
+
+= 1
+2err(y),
+where 1) follows from Lemma D.1, while 2) is a consequence of the Cauchy-Schwarz inequality.
+By using the bound for φ∗described in Lemma D.2, we arrive at the desired conclusion.
+D.2
+Proof of Theorem 5.1
+We only need to prove the following three lemmas which immediately give rise to Theorem 5.1.
+Lemma D.4 corresponds to the ﬁrst statement of Theorem 5.1.
+Combining Lemma D.5 and
+Lemma D.6, we can establish the second statement of Theorem 5.1. This follows as we may choose
+ǫ = δ∥a∥˜
+W . If Algorithm 2 terminates with less than O(N∥a∥2
+˜
+W max{Q2, 1}/ǫ) iterations, then the
+condition of Lemma D.5 is satisﬁed and thus err(y(k)) ≤ǫ = δ∥a∥˜
+W . If Algorithm 2 does not ter-
+minate after O(N∥a∥2
+˜
+W max{Q2, 1}/ǫ) iterations, Lemma D.6 guarantees err(y(k)) ≤ǫ = δ∥a∥˜
+W .
+Lemma D.4.
+At any point before Algorithm 2 terminates,
+one has h(y(k), φ(k))
+≥
+h(y(k+1), φ(k+1)); moreover, if (y(k), φ(k)) triggers a MAJOR loop, the claimed inequality is strict.
+The following lemma characterizes the pair (y, φ) at the point when the MNP method terminates.
+Lemma D.5. In the MAJOR loop at iteration k, if ⟨y(k) −a, q(k)⟩˜
+W + φ(k)
+≥−δ, then
+h(y(k), φ(k)) ≤h∗+ ∥a∥˜
+W δ.
+Lemma D.6. If Algorithm 2 does not terminate, then for any ǫ > 0, one can guarantee that after
+O(N∥a∥2
+˜
+W max{Q2, 1}/ǫ) iterations, Algorithm 2 generates a pair (y, φ) that satisﬁes err(y) ≤ǫ.
+The proofs of Lemma D.4 and Lemma D.5 are fairly straightforward, while the proof of Lemma D.6
+is signiﬁcantly more involved and postponed to the next section.
+Proof of Lemma D.4. Suppose that (y(k), φ(k)) starts a MAJOR loop. As
+⟨y(k) −a, q(k)⟩˜
+W + φ(k) < −δ,
+we know that there exists some small ε such that
+h(y(k) + εq(k), φ(k) + ε) < h(y(k), φ(k)).
+Consider next the relationship between (z(k), P
+qi∈S(k)∪{q(k)} αi) and (y(k), φ(k)). Because of Step
+6, we know that
+h(z(k+1),
+X
+qi∈S(k)∪{q(k)}
+αi) = ˜h(S(k) ∪{q(k)}) ≤h(y(k) + εq(k), φ(k) + ε) < h(y(k), φ(k)).
+If (y(k+1), φ(k+1)) is generated in some MAJOR loop, then
+(y(k+1), φ(k+1)) = (z(k+1),
+X
+qi∈S(k)∪{q(k)}
+αi),
+which naturally satisﬁes the claimed condition. If (y(k+1), φ(k+1)) is generated in some MINOR
+loop, then (y(k+1), φ(k+1)) lies strictly within the segment between (z(k+1), P
+qi∈S(k)∪{q(k)} αi)
+20
+
+================================================================================
+PAGE 21
+================================================================================
+
+and (y(k), φ(k)) (because θ > 0). Therefore, we also have h(y(k+1), φ(k+1)) < h(y(k), φ(k)). If
+(y(k), φ(k)) starts a MINOR loop, then we have
+h(z(k+1),
+X
+qi∈S(k)∪{q(k)}
+αi) = ˜h(S(k)) ≤h(y(k), φ(k)),
+once again due to Step 6.
+As (y(k+1), φ(k+1)) still lies within the segment between
+(z(k+1), P
+qi∈S(k)∪{q(k)} αi) and (y(k), φ(k)), we have h(y(k+1), φ(k+1)) ≤h(y(k), φ(k)).
+Proof of Lemma D.5. Lemma D.5 is a corollary of Lemma D.3. To see why this is the case, observe
+that in a MAJOR loop, (y(k), S(k), λ(k)) is always a good triple. Since
+△(y(k)) = −(⟨y(k) −a, q(k)⟩˜
+W + φ(k)) ≤δ,
+we have err(y) ≤δ∥a∥˜
+W .
+D.3
+Proof of Lemma D.6
+The outline of the proof is similar to that of the standard case described in [32], and some results
+therein can be directly reused. The key step is to show that in every MAJOR loop k with no more
+than one MINOR loop, the objective achieved by y(k) decreases sufﬁciently, as precisely described
+in Theorem D.7.
+Theorem D.7. For a MAJOR loop with no more than one MINOR loop, if the starting point is y,
+the starting point y′ of the next MAJOR loop satisﬁes
+err(y′) ≤err(y)
+
+1 −
+err(y)
+∥a∥˜
+W(Q2 + 1)
+
+.
+Based on this theorem, it is easy to establish the result in Lemma D.6 by using the next lemma and
+the same proof approach as described in [32].
+Lemma D.8 (Lemma 1 [32]). In any consecutive 3N +1 iteratons, there exists at least one MAJOR
+loop with not more than one MINOR loop.
+We now focus on the proof of Theorem D.7. The next geometric lemma is the counterpart of Lemma
+2 [32] for the conic case.
+Lemma D.9. Given an active set S, consider a good triple (y′, S, λ′) and an arbitrary triple (y, S, λ).
+Then, for any q ∈lin(S) such that △(y, q) > 0, we have
+∥y −a∥2
+˜
+W + (
+X
+qi∈S
+λi)2 −∥y′ −a∥2
+˜
+W −(
+X
+qi∈S
+λ′
+i)2 ≥△2(y, q)
+∥q∥2
+˜
+W + 1.
+Proof. First, we have
+∥y −a∥2
+˜
+W + (
+X
+qi∈S
+λi)2 −∥y′ −a∥2
+˜
+W −(
+X
+qi∈S
+λ′
+i)2
+=∥y −y′∥2
+˜
+W + [
+X
+qi∈S
+(λi −λ′
+i)]2 + 2⟨y −y′, y′ −a⟩˜
+W + 2⟨
+X
+qi∈S
+(λi −λ′
+i),
+X
+qi∈S
+λ′
+i⟩
+1)=∥y −y′∥2
+˜
+W + [
+X
+qi∈S
+(λi −λ′
+i)]2,
+21
+
+================================================================================
+PAGE 22
+================================================================================
+
+where 1) follows from Lemma D.1. Next, for any φ ≥0,
+∥y −y′∥2
+˜
+W + [
+X
+qi∈S
+(λi −λ′
+i)]2
+1)
+≥
+h
+⟨y −y′, y −φq⟩˜
+W + ⟨P
+qi∈S(λi −λ′
+i), P
+qi∈S λi −φ⟩
+i2
+∥y −φq∥2
+˜
+W + (P
+qi∈S λi −φ)2
+=
+h
+⟨y −a, y −φq⟩˜
+W + ⟨P
+qi∈S λi, P
+qi∈S λi −φ⟩−⟨y′ −a, y −φq⟩˜
+W −⟨P
+qi∈S λ′
+i, P
+qi∈S λi −φ⟩
+i2
+∥y −rq∥2
+˜
+W + (P
+qi∈S λi −φ)2
+2)=
+h
+⟨y −a, y −φq⟩˜
+W + ⟨P
+qi∈S λi, P
+qi∈S λi −φ⟩
+i2
+∥y −φq∥2
+˜
+W + (P
+qi∈S λi −φ)2
+,
+(23)
+where 1) follows from the Cauchy-Schwarz inequality and 2) is due to Lemma D.1. Since △(y, q) >
+0, letting φ →∞reduces equation (23) to △2(y,q)
+∥q∥2
+˜
+W +1.
+Next, using Lemma D.9, we may characterize the decrease of the objective function for one MAJOR
+loop with no MINOR loop. As (y(k+1), S(k+1), λ(k+1)) is a good triple and y(k) also lies in lin(S),
+we have the following result.
+Lemma D.10. Consider some MAJOR loop k without MINOR loops. Then
+err(y(k)) −err(y(k+1)) ≥△2(y(k), q(k))
+Q2 + 1
+= △2(y(k))
+Q2 + 1 .
+Next, we characterize the decrease of the objective function for one MAJOR loop with one single
+MINOR loop.
+Lemma D.11. Consider some MAJOR loop k with only one MINOR loop. Then
+err(y(k)) −err(y(k+2)) ≥△2(y(k))
+Q2 + 1 .
+Proof. Suppose that the active sets associated with y(k), y(k+1), y(k+2) are S(k), S(k+1), S(k+2),
+respectively. We know that within the MINOR loop, (z(k), S(k) ∪{q(k)}, α) is a good triple and
+y(k+1) = θy(k) + (1 −θ)z(k), for some θ ∈[0, 1]. Let
+A = ∥y(k) −a∥2
+˜
+W + (
+X
+qi∈S(k)
+λ(k)
+i
+)2 −∥z(k) −a∥2
+˜
+W −(
+X
+qi∈S(k)∪{q(k)}
+αi )2.
+(24)
+From Lemma D.9, we have
+A ≥△2(y(k), q(k))
+∥q(k)∥2
+˜
+W + 1 ≥△2(y(k))
+Q2 + 1 .
+(25)
+Note that both S(k) and S(k+1) are subsets of S(k) ∪{q(k)}. As (z(k), S(k) ∪{q(k)}, α) is a good
+triple, using Lemma D.1, we obtain
+⟨z(k) −a, z(k) −y(k)⟩˜
+W + ⟨
+X
+qi∈S(k)∪{q(k)}
+αi,
+X
+qi∈S(k)∪{q(k)}
+(αi −λ(k)
+i
+)⟩= 0.
+Furthermore, as y(k+1) = θy(k) +(1−θ)z(k) = z(k) −θ(z(k) −y(k)) and λ(k+1) = α−θ(α−λ(k)),
+we have
+∥y(k) −a∥2
+˜
+W + (
+X
+i∈S(k)
+λ(k)
+i
+)2 −∥y(k+1) −a∥2
+˜
+W −(
+X
+i∈S(k+1)
+λ(k+1)
+i
+)2 = (1 −θ2)A.
+Moreover, we have
+△(y(k+1), q(k)) = θ△(y(k), q(k)) + (1 −θ)△(z(k), q(k)) = θ△(y(k), q(k)) = θ△(y(k)),
+(26)
+22
+
+================================================================================
+PAGE 23
+================================================================================
+
+which holds because △(y, q) is linear in y and Lemma D.1 implies △(z(k), q(k)) = 0.
+Since according to Lemma D.4, h(y(k), φ(k)) > h(y(k+1), φ(k+1)), Lemma 4 in [32] also holds
+in our case, and thus q(k) ∈S(k+1). To obtain y(k+2) and S(k+2), one needs to remove active
+points with a zero coefﬁcients from S(k+1), so that y(k+2) once again belongs to a good triple with
+corresponding S(k+1). Based on D.9 and equation (26), we have the following result.
+∥y(k+1) −a∥2
+˜
+W + (
+X
+qi∈S(k+1)
+λ(k+1)
+i
+)2−∥y(k+2) −a∥2
+˜
+W −(
+X
+qi∈S(k+2)
+λ(k+2)
+i
+)2
+(27)
+≥△2(y(k+1), q(k))
+Q2 + 1
+= θ2△2(y(k))
+Q2 + 1
+.
+(28)
+Consequently, combining equations (24), (25) and (27), we arrive at
+err(y(k)) −err(y(k+2)) ≥△2(y(k))
+Q2 + 1 .
+And, combining Lemma D.10, Lemma D.11 and Lemma D.3 establishes Theorem D.7.
+E
+The Conic Frank-Wolfe Algorithm for Solving (9)
+The Frank-Wolfe algorithm adapted to cones is summarized in Algorithm 4. Note that Steps 2, 4 are
+specialized for cones, similarly to the Steps 2 and 5 of Algorithm 2. The main difference between
+the FW and MNP methods is the size of active set: FW only maintains two active points, while MNP
+may maintain as many as N points. Theorem E.1 establishes that the conic FW algorithm also has
+a 1/k−convergence rate.
+Algorithm 4: The Conic FW Algorithm for Solving (9)
+Input: W, a, B and a small positive δ
+Initialize y(0) ←0, φ(0) ←0 and k ←0
+1. Iteratively execute the following steps:
+2.
+q(k) ←arg minq∈B⟨∇yh(y(k), φ(k)), q⟩
+3.
+If ⟨y(k) −a, q(k)⟩˜
+W + φ(k) ≥−δ, break.
+4.
+Else: (γ(k)
+1 , γ(k)
+2 ) ←arg minγ1≥0,γ2≥0 h(γ1y(k) + γ2q(k), γ(k)
+1 φ(k) + γ(k)
+2 )
+5.
+y(k+1) ←γ(k)
+1 y(k) + γ(k)
+2 q(k), φ(k+1) ←γ(k)
+1 φ(k) + γ(k)
+2 , k ←k + 1.
+Theorem E.1. Let B be an arbitrary polytope in RN and let C = {(y, φ)|y ∈φB, φ ≥0} denote
+its corresponding cone. For some positive diagonal matrix ˜W, deﬁne Q = maxq∈B ∥q∥˜
+W . Then,
+the point (y(k), φ(k)) generated by Algorithm 3 satisﬁes h(y(k), φ(k)) ≤h∗+
+2∥a∥2
+˜
+W Q2
+k+2
+.
+Proof. Using the same strategy as in the proof of Lemma D.2, provided the optimality of γ(k)
+1 φ(k) +
+γ(k)
+2
+in step 3 of Algorithm 3, we have the following Lemma.
+Lemma E.2. In Algorithm 3, for all k, φ(k+1) ≤∥a∥˜
+W
+2
+.
+Now, we prove Theorem E.1. We write y = φˆy, where ˆy ∈B, so that
+h(y, φ) = h(φˆy, φ) ≥h(y(k), φ(k)) + 2⟨y(k) −a, φˆy −y(k)⟩˜
+W + φ2 −(φ(k))2.
+For both sides, minimize (ˆy, φ) over B × [0, ∥a∥˜
+W
+2
+], which contains (y∗, φ∗).
+Since q(k) =
+arg minq∈B(y(k) −a, q⟩˜
+W , we know the optimal ˆy = q(k) and the optimal φ =
+˜φ(k) =
+min{max{0, −⟨y(k) −a, q(k)⟩}, ∥a∥˜
+W
+2
+} of the RHS
+h∗= h(y∗, φ∗) ≥h(y(k), φ(k)) + 2⟨y(k) −a, ˜φ(k)q(k) −y(k)⟩˜
+W + (˜φ(k))2 −(φ(k))2.
+(29)
+23
+
+================================================================================
+PAGE 24
+================================================================================
+
+Moreover, because of the optimality of (γ(k)
+1
+× γ(k)
+2 ) ∈R2
+≥0, for arbitrary γ ∈[0, 1] we have
+h(γ(k)
+1 y(k) + γ(k)
+2 q(k), γ(k)
+1 φ(k) + γ(k)
+2 )
+≤h((1 −γ)y(k) + γ ˜φ(k)q(k), (1 −γ)φ(k) + γ ˜φ(k))
+= h(y(k), φ(k)) + 2γ⟨y(k) −a, ˜φ(k)q(k) −y(k)⟩˜
+W
++ γ[(˜φ(k))2 −(φ(k))2] + γ2∥˜φ(k)q(k) −y(k)∥2
+˜
+W + (γ2 −γ)(˜φ(k) −φ(k))2
+1)
+≤h(y(k), φ(k)) + γ(h∗−h(y(k), φ(k))) + γ2∥˜φ(k)q(k) −y(k)∥2
+˜
+W
+2)
+≤h(y(k), φ(k)) + γ(h∗−h(y(k), φ(k))) + γ2∥a∥2
+˜
+WQ2,
+where 1) follows from (29) and γ2 −γ ≤0, and 2) follows from
+∥˜φ(k)q(k) −y(k)∥2
+˜
+W ≤4
+∥a∥2
+˜
+W
+4
+max
+q∈B ∥q∥2
+˜
+W = ∥a∥2
+˜
+WQ2.
+Now, we prove the claimed result by induction. First, let ˆy∗= y∗/φ∗, where φ∗=
+⟨ˆy∗,a⟩˜
+W
+1+∥ˆy∗∥2
+˜
+W .
+Therefore,
+h(y(0), φ(0)) −h∗≤2⟨y∗, a⟩−(y∗)2 −(φ∗)2 =
+⟨ˆy∗, a⟩2
+˜
+W
+1 + ∥ˆy∗∥2
+˜
+W
+≤∥a∥2
+˜
+WQ2.
+Suppose that h(y(k), r(k)) −h∗≤
+2∥a∥2
+˜
+W Q2
+k+2
+. Then, for all γ ∈[0, 1], we have
+h(y(t+1), φ(t+1)) −h∗≤(1 −γ)[h(y(k), φ(k)) −h∗] + γ2∥a∥2
+˜
+WQ2.
+By choosing γ =
+1
+k+2, we obtain h(y(k+1), φ(k+1)) −h∗≤
+2∥a∥2
+˜
+W Q2
+k+3
+, which concludes the proof.
+F
+Iteration Cost of the MNP and FW Methods
+We want to estimate the complexity of an iteration in the MNP and FW methods. For this purpose,
+let EO stand for the time to query the value of F. The linear program in Step 2 of both algorithms
+requires O(N log N + N × EO) operations using a greedy algorithm. Step 5 of the MNP method
+requires one to solve a quadratic program with no constraints, and the solution may be obtained in
+closed form using O(N|S|2) operations. Other operations in the MNP method introduce a O(N)
+complexity term. Hence, the execution of each MAJOR or MINOR loop requires O(N log N +
+N × EO + N|S|2) operations. In the FW method, the optimization problem in Step 4 is relatively
+simple, since it reduces to solving a nonnegative quadratic program with only two variables and
+consequently induces a complexity term O(N). Therefore, the complexity of the FW algorithm is
+dominated by Step 2, which requires O(N log N + N × EO) operations.
+G
+An Exact Projection Algorithm for Directed/Undirected Hyperedges
+The key idea is to revert the projection ΠC(a) back to its primal form. In this setting, optimiza-
+tion becomes straightforward and only requires careful checking of the values of gradients. First,
+following a similar strategy as described in Lemma 3.2, it is easy to show that
+min
+z
+∥z −b∥2
+W + [f(z)]2
+is dual to the problem (9), where b = 1
+2W −1a, and f is the Lovász extension corresponding to the
+base polytope B. The point (y, φ) may be recovered via y = a −2Wz, φ = 2⟨y, z⟩W −1. In the
+context of directed hypergraph learning (see Table 1), for a directed hyperedge with head and tail
+sets H, T , respectively, f(z) = maxi∈H zi −minj∈T zj. Note that undirected hypergraph learning
+can be viewed as a special case of directed hypergraph learning when H, T are both identical to the
+corresponding incidence set. To solve this optimization problem, deﬁne two intermediate variables
+24
+
+================================================================================
+PAGE 25
+================================================================================
+
+γ = maxi∈H zi and δ = minj∈T zj. Denote the derivates with respect to γ and δ as △γ and △δ,
+respectively. The optimal γ and δ satisfy
+△γ = γ −δ +
+X
+i∈SH(γ)
+Wi(γ −bi),
+△δ = δ −γ +
+X
+j∈ST (δ)
+Wj(δ −bj),
+where SH(γ) = {i|i ∈H, bi ≥γ} and ST (δ) = {j|j ∈T, bj ≤δ}. The optimal values of γ
+and δ should simultaneously satisfy △γ = 0 and △δ = 0. Algorithm 4 can be used to ﬁnd such γ
+and δ. The search for (γ, δ) starts from (maxi∈H bi, minj∈T bj), and one gradually decreases γ and
+increases δ while keeping △γ = −△δ (Steps 5-10). The complexity of Algorithm 4 is dominated by
+the sorting step, which requires O(N log N) operations, as wH, wT , △γ, △δ, can all be efﬁciently
+tracked within the inner loops.
+Algorithm 4: Projection Algorithm for a Directed Hyperedge
+Input: W, b, H, T
+1. Sort {bi}i∈H and {bj}j∈T .
+2. Initialize γ ←maxi∈H bi and δ ←minj∈T bj.
+3. If γ ≤δ, return z = b.
+4. Iteratively execute:
+5.
+wH ←P
+i∈SH(γ) Wv, wT ←P
+j∈ST (δ) Wv
+6.
+γ1 ←maxi∈H/SH(γ) bv, δ1 ←δ + (γ −γ1)wH/wT
+7.
+δ2 ←minj∈T/ST (δ) bv, γ2 ←γ −(δ2 −δ)wT /wH
+8.
+k∗←arg mink∈{1,2} δk
+9.
+If γk∗≤δk∗or △γk∗≤0, break
+10.
+(γ, δ) ←(γk∗, δk∗)
+11. (γ, δ) ←(wT , wH)
+△γ
+wT wH+wT +wH
+12. Set zi to γ, if i ∈SH(γ), δ, if i ∈ST (δ), and bi otherwise.
+H
+Additional Experiments and Descriptions
+H.1
+Experimental Setting and Dataset Descriptions
+As it may be time consuming to ﬁnd the precise projections via MNP and FW, we always ﬁx the
+number of MAJOR loops of the MNP and the number of iterations of the FW method to 100|Sr| and
+100|Sr|2, respectively. Empirically, these choices provide an acceptable trade-off between accuracy
+and complexity.
+PDHG and SGD depend on some parameters. We choose them in standard ways: for PDHG, we set
+σ = τ =
+1
+√1+maxi Dii and for the SGD, we set ηk =
+1
+kβ maxi Wii .
+The nearly optimal tuned β for the table in Figure. (1) is: For QDSFM as the objective, including
+methods QRCD-SPE, QAP-SPE, PDHG, and SGD, we set β = 0.02; For DSFM as the objective,
+including the DRCD method, we set β = 1; And for InvLap, we set β = 0.001.
+The properties of the hypergraphs generated based on real datasets are summarized in Table 2.
+Dataset
+Mushroom
+Covertype45
+Covertype67
+N
+8124
+12240
+37877
+R
+112
+127
+136
+P
+r∈[R] |Sr|
+170604
+145999
+451529
+Table 2: The UCI datasets used for experimental testing.
+25
+
+================================================================================
+PAGE 26
+================================================================================
+
+H.2
+Derivation of the Theoretical Parameter Dependence for the Experiments on Synthetic
+Data
+Let x′ = W −1/2x and a′ = W −1/2a. Then, we can transform the objective (11) into a standard
+QDSFM problem:
+β∥x′ −a′∥2
+W +
+X
+r∈[R]
+max
+i,j∈Sr(x′
+i −x′
+j)2
+According to Theorem 4.4, we know that in order to achieve an ǫ-optimal solution, one requires
+O(Rµ(β−1W −1, β−1W −1) log 1
+ǫ) iterations for the RCD algorithm (Algorithm 1). According to
+the particular setting of the experiment (undirected unweighted hypergraphs), we have
+ρ2 =
+max
+yr∈Br,∀r
+X
+r∈[R]
+∥yr∥2
+1 =
+max
+yr∈Br,∀r
+X
+r∈[R]
+2 = 2R
+(30)
+From the deﬁnition of µ (8), we may tightly characterize µ(β−1W −1, β−1W −1) as:
+µ(β−1W −1, β−1W −1)
+1)= max
+N 2
+2
+
+max
+i,j∈[N]
+Wii
+Wjj
++ 1
+
+, 9
+4ρ2Nβ−1 max
+j∈[N]
+1
+Wjj
+
+2)= max
+N 2
+2
+
+max
+i,j∈[N]
+Wii
+Wjj
++ 1
+
+, 9
+2β−1NR max
+j∈[N]
+1
+Wjj
+
+3)= max
+N 2
+2
+
+max
+i,j∈[N]
+Wii
+Wjj
++ 1
+
+, 9
+2β−1N 2 max
+i,j∈[N]
+Wii
+Wjj
+
+(31)
+where 1) holds because half of the values of Wii
+are set to 1 and the other half
+to a value in {1, 0.1, 0.01, 0.001}, 2) follows from (30) and 3) is due to the particu-
+lar setting N
+=
+R and maxi∈[N] Wii
+=
+1.
+The equation (31) can be rewritten as
+O(N 2 max(1, 9/(2β)) maxi,j∈[N] Wii/Wjj), which establishes the corresponding statement.
+H.3
+Experiments Illustrating the Convergence Rate of QRCD-MNP and QRCD-FW
+We also provide some experimental results to demonstrate the convergence rate of QRCD-MNP and
+QRCD-FW. For the QDSFM problem (3), we ﬁx N = 100, R = 100, and Wii = 1, for all i ∈[N].
+We generate each incidence set Sr by choosing uniformly at random a subset of [N] of cardinality
+10, and set the entries of a to be iid standard Gaussian. We consider the following submodular
+functions: for r ∈[R], S ⊆Sr
+Fr(S) = min{|S|, |Sr/S|}θ
+(|Sr|/2)θ
+,
+θ ∈{0.25, 0.5, 1}.
+The number of RCD iterations is set to 300R = 3 × 104. The convergence results are shown in
+Figure.3. As may be seen, QRCD-FW takes longer CPU-time to converge than QRCD-MNP. More-
+over, QRCD-FW cannot achieve high accuracy because of the inaccurate inner-loop projections.
+In Figure 4, we also provide the experimental results of QRCD-MNP and QRCD-FW that are eval-
+uated over the synthetic dataset mentioned in Section 6.
+26
+
+================================================================================
+PAGE 27
+================================================================================
+
+-2
+0
+2
+4
+6
+8
+cputime(s)
+-14
+-12
+-10
+-8
+-6
+-4
+-2
+0
+2
+4
+log10(gap)
+θ = 0.25
+QRCDM-MNP
+-1
+0
+1
+2
+3
+4
+5
+cputime(s)
+-14
+-12
+-10
+-8
+-6
+-4
+-2
+0
+2
+4
+log10(gap)
+θ = 0.5
+QRCDM-MNP
+-1
+0
+1
+2
+3
+4
+cputime(s)
+-14
+-12
+-10
+-8
+-6
+-4
+-2
+0
+2
+4
+log10(gap)
+θ = 1
+QRCDM-MNP
+-50
+0
+50
+100
+150
+cputime(s)
+-5
+-4
+-3
+-2
+-1
+0
+1
+2
+3
+log10(gap)
+θ = 0.25
+QRCDM-FW
+-20
+0
+20
+40
+60
+80
+100
+120
+cputime(s)
+-5
+-4
+-3
+-2
+-1
+0
+1
+2
+3
+log10(gap)
+θ = 0.5
+QRCDM-FW
+-20
+0
+20
+40
+60
+80
+cputime(s)
+-5
+-4
+-3
+-2
+-1
+0
+1
+2
+3
+log10(gap)
+θ = 1
+QRCDM-FW
+Figure 3: Convergence of QRCD-MNP and QRCD-FW for general submodular functions.
+-20
+0
+20
+40
+60
+80
+100
+cputime(s)
+-12
+-10
+-8
+-6
+-4
+-2
+0
+log10(gap)
+l=3
+QRCDM-MNP
+-200
+0
+200
+400
+600
+800
+1000
+cputime(s)
+-10
+-9
+-8
+-7
+-6
+-5
+-4
+-3
+-2
+-1
+0
+log10(gap)
+l=3
+QRCDM-FW
+Figure 4: Convergence of QRCD-MNP and QRCD-FW for SSL over hypergraphs. The setting is
+same as that used for the top-left ﬁgure in Figure 1: N = 1000, R = 2000.
+27

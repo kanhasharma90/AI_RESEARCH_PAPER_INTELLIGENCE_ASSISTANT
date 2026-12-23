@@ -1,0 +1,1161 @@
+PAPER ID: 2007.13729v1
+NUMBER OF PAGES: 13
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Noisy Agents: Self-supervised Exploration by
+Predicting Auditory Events
+Chuang Gan1,2∗,
+Xiaoyu Chen3∗,
+Phillip Isola1,
+Antonio Torralba1,
+Joshua B. Tenenbaum1
+1 MIT, 2 MIT-IBM Watson AI Lab, 3 Tsinghua University
+http://noisy-agent.csail.mit.edu/
+Abstract
+Humans integrate multiple sensory modalities (e.g., visual and audio) to build a
+causal understanding of the physical world. In this work, we propose a novel type
+of intrinsic motivation for Reinforcement Learning (RL) that encourages the agent
+to understand the causal effect of its actions through auditory event prediction. First,
+we allow the agent to collect a small amount of acoustic data and use K-means
+to discover underlying auditory event clusters. We then train a neural network to
+predict the auditory events and use the prediction errors as intrinsic rewards to
+guide RL exploration. Experimental results on Atari games show that our new
+intrinsic motivation signiﬁcantly outperforms several state-of-the-art baselines.
+We further visualize our noisy agents’ behavior in a physics environment. We
+demonstrate that our newly designed intrinsic reward leads to the emergence of
+physical interaction behaviors (e.g. contact with objects).
+1
+Introduction
+Deep Reinforcement Learning algorithms aim to learn a policy of an agent to maximize its cumulative
+rewards by interacting with environments and have demonstrated substantial success in a wide range
+of application domains, such as video game [31], board games [51], and visual navigation [59].
+While these results are remarkable, one of the critical constraints is the prerequisite of carefully
+engineered dense reward signals, which are not always accessible. To overcome these constraints,
+researchers have proposed a range of intrinsic reward function. For example, curiosity-driven intrinsic
+reward based on prediction error of current [8] or future state[43] on the latent feature spaces have
+shown promising results. Nevertheless, visual state prediction is a non-trivial problem as visual state
+is high-dimensional and tends to be highly stochastic in real-world environments.
+The occurrence of physical events (e.g. objects coming into contact with each other, or changing
+state) often correlates with both visual and auditory signals. Both sensory modalities should thus
+offer useful cues to agents learning how to act in the world. Indeed, classic experiments in cognitive
+and developmental psychology show that humans naturally attend to both visual and auditory cues,
+and their temporal coincidence, to arrive at a rich understanding of physical events and human activity
+such as speech [52, 30]. In artiﬁcial intelligence, however, much more attention has been paid to
+the ways visual signals (e.g., patterns in pixels) can drive learning. We believe this misses important
+structure learners could exploit. As compared to visual cues, sounds are often more directly or easily
+observable causal effects of actions and interactions. This is clearly true when agents interact: most
+communication uses speech or other nonverbal but audible signals. However, it is just as much in
+∗indicates equal contributions.
+Preprint. Under review.
+arXiv:2007.13729v1  [cs.CV]  27 Jul 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+physics. Almost any time two objects collide, rub or slide against each other, or touch in any way,
+they make a sound. That sound is often clearly distinct from background auditory textures, localized
+in both time and spectral properties, hence relatively easy to detect and identify; in contrast, speciﬁc
+visual events can be much harder to separate from all the ways high-dimensional pixel inputs are
+changing over the course of a scene. The sounds that result from object interactions also allow us to
+estimate underlying causally relevant variables, such as material properties (e.g., whether objects are
+hard or soft, solid or hollow, smooth, or rough), which can be critical for planning actions.
+These facts bring a natural question of how to use audio signals to beneﬁt policy learning in RL. In
+this paper, our main idea is to use sound prediction as an intrinsic reward to guide RL exploration.
+Intuitively, we want to exploit the fact that sounds are frequently made when objects interact, or other
+causally signiﬁcant events occur, like cues to causal structure or candidate subgoals an agent could
+discover and aim for. A na¨ıve strategy would be to directly regress feature embeddings of audio clips
+and use feature prediction errors as intrinsic rewards. However, prediction errors on feature space
+do not accurately reﬂect how well the agent understands the underlying causal structure of events
+and goals. It also remains an open problem on how to perform appropriate normalizations to solve
+intrinsic reward diminishing issues. To bypass these limitations, we formulate the sound-prediction
+task as a classiﬁcation problem, in which we train a neural network to predict auditory events that
+occurred after applying action to a visual scene. We use classiﬁcation errors as an exploration bonus
+for deep reinforcement learning. Concretely, our pipeline consists of two exploration phases. In
+the beginning, the agent receives an incentive to actively collect a small amount of auditory data by
+interacting with the environment. Then we cluster the sound data into auditory events using K-means.
+In the second phase, we train a neural network to predict the auditory events conditioned on the
+embedding of visual observations and actions. The state that has the wrong prediction is rewarded
+and encouraged to be visited more. We demonstrate the effectiveness of our intrinsic motivation
+module on 25 Atari Games and a rolling robot multi-modal physic simulation platform build on top
+of TDW [15]. In summary, our work makes the following contributions:
+• We introduce a novel and effective auditory event prediction (AEP) framework to make use of the
+auditory signals as intrinsic rewards for RL exploration.
+• Our system outperforms previous state-of-the-art vision only curiosity-driven exploration agents
+on most of the Atari games.
+• We show that our new intrinsic module is more stable in the 3D multi-modal physical world
+environment and can encourage interest actions that involved physical interactions.
+2
+Related Work
+Audio-Visual Learning. In recent years, audio-visual learning has been studied extensively. By
+leveraging audio-visual correspondences in videos, it can help to learn powerful audio and visual
+representations through self-supervised learning [42, 5, 2, 23, 40]. Other interesting applications
+using audio-visual knowledge transfer include sounding object localization[49, 3], sound source
+separation [18, 14, 57, 12, 56, 1], biometric matching [33], sound generation for videos [41, 58, 19,
+32, 13], audio-visual co-segmentation [45], auditory vehicle tracking [17] and action recognition [27,
+26, 34]. In contrast to the widely used correspondences between these two modalities, we take a step
+further by considering sound as causal effects of actions.
+RL Explorations. The problem of exploration in Reinforcement Learning (RL) has been an active
+research topic for decades. There are various solutions that have been investigated for encouraging
+the agent to explore novel states, including rewarding information gain [24], surprise [46, 47], state
+visitation counts [55, 6], empowerment [22], curiosity [43, 7] disagreement [44] and so on. A separate
+line of work [37, 38] studies adopt parameter noises and Tompson sampling heuristics for exploration.
+For example, Osband [37] trains multiple value functions and makes use of the bootstraps for deep
+exploration. Here, we mainly focus on the problem of using intrinsic rewards to drive explorations.
+The most widely used intrinsic motivation could be roughly divided into two families. The ﬁrst one is
+count-based approaches [54, 6, 55, 39, 28, 8], which encourage the agent to visit novel states. For
+example, Burda [8] employs the prediction errors of a self-state feature extracted from a ﬁxed and
+random initialized network as exploration bonuses and encourage the agent to visit more previous
+unseen states. Another one is the curiosity-based approach [53, 43, 21, 7], which is formulated as the
+uncertainty in predicting the consequences of the agent’s actions. For instance, [43, 7] uses the errors
+of predicting the next state in the latent feature space as rewards. The agent is then encouraged to
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+𝜙(𝑠𝑜𝑢𝑛𝑑!)
+𝑐𝑙𝑎𝑠𝑠
+, !"#
+s𝑜𝑢𝑛𝑑!
+s𝑜𝑢𝑛𝑑 𝑐𝑙𝑢𝑠𝑡𝑒𝑟𝑠
+𝑜𝑛𝑙𝑖𝑛𝑒
+𝑐𝑙𝑢𝑠𝑡𝑒𝑟𝑖𝑛𝑔
+𝑖𝑚𝑎𝑔𝑒!
+𝜙(𝑠𝑜𝑢𝑛𝑑!"#)
+c𝑙𝑎𝑠𝑠!"#
+𝛹(𝑖𝑚𝑎𝑔𝑒!)
+s𝑜𝑢𝑛𝑑!"#
+  𝑳𝒐𝒔𝒔
+𝑎𝑐𝑡𝑖𝑜𝑛!
+𝐼𝑛𝑡𝑟𝑖𝑛𝑠𝑖𝑐
+ 𝑅𝑒𝑤𝑎𝑟𝑑
+Stage 1: Sound Clustering
+Stage 2: Auditory Event Prediction
+Figure 1: An overview of our framework. Our model consists of two stages: sound clustering and
+auditory event prediction. The agent start to collect a diverse set of sound through limited environment
+interactions (e.g. 10K) and then cluster them into auditory event classes. In the second stage, the
+agent use errors of auditory events predictions as intrinsic reward to explore the environment.
+improve its knowledge about the environment dynamics. In contrast to previous work that purely
+works on visual observations, we make use of the sound signals as rewards for RL explorations.
+Sounds and Actions. There are numerous works to explore the associations between sounds and
+actions. For example, Owens [41] made the ﬁrst attempt to collect an audio-video dataset through
+physical interaction with objects and train an RNN model to generate sounds for silent videos.
+[50, 20] explore the problem of predicting body dynamics from music and body gesture from speech.
+Gan [16] and Chen [9] introduce an interesting audio-visual embodied task in 3D simulation
+environments. More recently, Gandhi [11] collected a large sound-action-vision dataset using Tilt-
+bolt and demonstrates sound signals could provide valuable information for ﬁnd-grained object
+recognition, inverse model learning, and forward dynamic model prediction. More related to us
+are the papers from [4] and [36], which have shown that the sound signals could provide useful
+supervisions for imitation learning and reinforcement learning in Atari games. Concurrent to our
+work, [10] uses novel associations of audio and visual signals as intrinsic rewards to guide RL
+exploration. Different from them, we mainly studied if the sound signals alone could be utilized as
+intrinsic rewards for RL explorations.
+3
+Method
+In this section, we ﬁrst introduce some background knowledge of reinforcement learning and intrinsic
+rewards. Then we will present the representations of auditory events. Finally, we elaborate on the
+pipeline of self-supervised exploration through auditory event predictions. The pipeline of our system
+is outlined in Figure 1.
+3.1
+Background
+MDPs We formalize the decision procedure in our context as a standard Markov Decision Process
+(MDP), deﬁned as (S, A, r, T , µ, γ). S, A and µ(s) : S →[0, 1] denote the sets of state, action and
+the distribution of initial state respectively. The transition function T (s′|s, a) : S × A × S →[0, 1]
+deﬁnes the transition probability to next-step state s′ if the agent takes action a at current state s.
+The agent will receive a reward r after taking an action a according to the reward function R(s, a),
+discounted by γ ∈(0, 1). The goal of training reinforcement learning is to learn an optimal policy π∗
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+𝑎) 𝑉𝑖𝑐𝑡𝑜𝑟𝑦
+𝑎) 𝑉𝑖𝑐𝑡𝑜𝑟𝑦
+𝑏) 𝐿𝑎𝑛𝑑𝑖𝑛𝑔
+𝑐) 𝐹𝑎𝑙𝑙𝑖𝑛𝑔
+𝑏) 𝐵𝑙𝑜𝑤−𝑢𝑝
+𝑐) 𝑂𝑣𝑒𝑟ℎ𝑒𝑎𝑡 𝑊𝑎𝑟𝑛𝑖𝑛𝑔
+Figure 2: The ﬁrst and second rows show the auditory events that we discovered by the K-means
+algorithm in Frostbite and Assault.
+that can maximize the expected rewards under the discount factor γ as
+π∗= arg max
+π
+Eζ∈π
+lX
+R(s, t)γt
+m
+(1)
+where ζ represents the agent’s trajectory, namely {(s0, a0), (s1, a1), · · · }. The agent chooses an
+action a from a policy π(a|s) : S × A →[0, 1] that speciﬁes the probability of taking action
+a ∈A under state s. In this paper, we concentrate on the MDPs whose states are raw image-based
+observations as well as audio clips, actions are discrete, and T is provided by the game engine.
+Intrinsic Rewards for Exploration. Designing intrinsic rewards for exploration has been widely
+used to resolve the sparse reward issues in the deep RL communities. One effective approach is to
+use the errors of a predictive model as exploration bonuses [43, 21, 7]. The intrinsic rewards will
+encourage the agent to explore those states with less familiarity. In this paper, we aim to train a policy
+that can maximize the errors of auditory event predictions.
+3.2
+Representations of Auditory Events
+Consider an agent that sees a visual observation sv,t, takes an action at and transits to the next state
+with visual observation sv,t+1and sound effect ss,t+1. The main objective of our intrinsic module
+is to predict auditory events of the next state, given feature representations of the current visual
+observation sv,t and the agent’ action at. We hypothesize that the agents, through this process, could
+learn the underlying causal structure of the physical world and use that to make predictions about
+what will happen next, and as well as plan actions to achieve their goals.
+To better capture the statistic of the raw auditory data, we extract sound textures [29] Φ(ss,t)
+to represent each audio clip st ss,t. For the task of auditory event predictions, perhaps the most
+straightforward option is to directly regress the sound features Φ(ss,t+1) given the feature embeddings
+of the image observation sv,tand agent’ actions at. Nevertheless, we ﬁnd that not very effective.
+The reasons are mainly in two folds: 1) the sound textures do not explicitly capture the high-level
+events information; 2) the distances between the sound textures could not accurately reﬂect how well
+the agents grasp the underlying causal structure of these auditory events. For example, from the
+position of an aircraft and the shooting action, we hope the agent can infer that a critical event like an
+explosion will happen, rather than the intricate rhythm of the bang. Therefore, we choose instead to
+deﬁne explicit auditory events categories and formulate this auditory event prediction problem as a
+classiﬁcation task, similar to [42].
+3.3
+Auditory Events Prediction Based Intrinsic Reward
+Our AEP framework consists of two stages: sound clustering and auditory event prediction. We need
+to collect a small set of diverse auditory data in the ﬁrst stage and use them to deﬁne the underlying
+auditory event classes. To achieve this goal, we ﬁrst train an RL policy that rewards the agents based
+on sound novelty. And then, we run a K-means algorithm to group these data into several auditory
+events. In the second phase, we train a forward dynamic network that takes input as the embedding
+of visual observation and action and predicts which auditory event will happen next. The prediction
+error is then utilized as an intrinsic reward to encourage the agent to explore those auditory events
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+with more uncertainty, thus improving its ability to understand the consequences of its actions. We
+will elaborate on the details of these two-phase below.
+Sound clustering. The agents start to collect audio data by interacting with the environment. The
+goal of this phase is to gather diverse data that could be used to deﬁne auditory events. For this
+purpose, we train an RL policy by maximizing the occurrences of novel sound effects. In particular,
+we design an online clustering-based intrinsic motivation module to guide explorations. Assuming we
+have a series of sound embeddings Φ(ss,t), t ∈1, 2, ..., T and temporarily grouped into K clusters.
+Given a new coming sound embedding Φ(ss,t+1), we compute its distance to the closest cluster
+centers and use that as an exploration bonus. Formally,
+rt = min
+i
+||Φ(ss,t+1) −ci||2
+(2)
+where rt denotes an intrinsic reward at time t, and ci, i ∈{1, 2, ..., K} represents a cluster center.
+During this exploration, the number of clusters will grow, and each cluster’s center will also be
+updated. Through this process, the agent is encouraged to collect novel auditory data that could
+enrich cluster diversity. After the number of the clusters is saturated, we then perform the K-Means
+clustering algorithm [25] on the collected data to deﬁne the auditory event classes and use the center
+of each cluster for the subsequent auditory event prediction task. We visualize the corresponding
+visual states in two games (Frostbite and Assault) that belong to the same sound clusters, and it can
+be observed that each cluster always contains identical or similar auditory events (see Figure 2)
+Auditory event predictions. Since we have already explicitly deﬁned the auditory event categories,
+the prediction problem can then be easily formulated as a classiﬁcation task. We label each sound tex-
+ture with the index of the closest center, and then train a forward dynamic network f(Ψ(sv,t), at; θp)
+that takes the embeddings of visual observation Ψ(sv,t) and action at as input to predict which
+auditory event cluster the incurred sound Φ(ss,t+1) belongs to. The forward dynamic model is trained
+on collected data using gradient descent to minimize the cross-entropy loss L between the estimated
+class probabilities with the ground truth distributions yt+1 as:
+L = Loss(f(Ψ(sv,t), at; θp).yt+1)
+(3)
+The prediction is expected to fail for novel associations of visual and audio data. We will reward the
+agent at the that stage and encourage it to visit more since it is uncertain with about this scenario. In
+practice, we do ﬁnd that the agent can learn to avoid dying scenario in the games since that gives a
+similar sound effect it has already encountered many times and can predict very well. By avoiding
+potential dangers and keeping seeking novel events, agents can learn causal knowledge of the world
+for planing their actions to achieve the goal.
+4
+Experiments
+In the experiments, we investigate the following questions:
+• Does the proposed audio-driven explorations outperform other intrinsic reward modules on learning
+skills without extrinsic rewards?
+• Can our approach be combined with extrinsic rewards to improve policy learning on hard explo-
+ration Atari games?
+• What is the agent’s behavior using different methods in a 3D multi-modality physical environment?
+• Is each component in our methods necessary?
+4.1
+Setup
+Atari Game Environment Our primary goal is to investigate whether we could use auditory event
+prediction as intrinsic rewards to help RL exploration. For this purpose, we use the Gym Retro [35]
+as a testbed to measure agents’ competency quantitatively. Gym Retro consists of a diverse set of
+Atari games, and also support an audio API to provide the sound effects of each state. We ﬁrst use 20
+familiar video games that contain the sound effects to compare the intrinsic reward only exploration
+against several previous state-of-the-art intrinsic modules. Then, we use ﬁve hard exploration games
+to investigate whether the newly designed motivation could be combined with extrinsic rewards to
+improve the results
+Rolling Robot Multi-Modality Simulation Platform. We also test our module on a 3D multi-modal
+physic simulation platform. We build this platform on top of the Unity game engine and physics-based
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+0
+2
+4
+6
+8
+10
+0
+1000
+2000
+3000
+4000
+Average Extrinsic Rewards
+AirRaid
+0
+2
+4
+6
+8
+10
+0
+100
+200
+300
+400
+Amidar
+0
+2
+4
+6
+8
+10
+0
+200
+400
+600
+Assault
+0
+2
+4
+6
+8
+10
+0
+1000
+2000
+3000
+4000
+5000
+Carnival
+0
+2
+4
+6
+8
+10
+0
+200
+400
+600
+800
+Average Extrinsic Rewards
+Jamesbond
+0
+2
+4
+6
+8
+10
+0
+250
+500
+750
+1000
+1250
+MsPacman
+0
+2
+4
+6
+8
+10
+0
+2000
+4000
+6000
+8000
+NameThisGame
+0
+2
+4
+6
+8
+10
+0
+5000
+10000
+CrazyClimber
+0
+2
+4
+6
+8
+10
+100
+75
+50
+25
+0
+25
+Average Extrinsic Rewards
+FishingDerby
+0
+2
+4
+6
+8
+10
+0
+500
+1000
+1500
+2000
+StarGunner
+0
+2
+4
+6
+8
+10
+0
+20
+40
+60
+80
+Tutankham
+0
+2
+4
+6
+8
+10
+0
+500
+1000
+1500
+2000
+WizardOfWor
+0
+2
+4
+6
+8
+10
+0
+1000
+2000
+3000
+Average Extrinsic Rewards
+ChopperCommand
+0
+2
+4
+6
+8
+10
+0
+500
+1000
+Asteroids
+0
+2
+4
+6
+8
+10
+0
+10
+20
+30
+Freeway
+0
+2
+4
+6
+8
+10
+0
+5000
+10000
+15000
+20000
+BattleZone
+0
+2
+4
+6
+8
+10
+million steps (M)
+0
+200
+400
+600
+Average Extrinsic Rewards
+Gopher
+0
+2
+4
+6
+8
+10
+million steps (M)
+0
+100
+200
+300
+400
+Frostbite
+0
+2
+4
+6
+8
+10
+million steps (M)
+0
+1000
+2000
+3000
+4000
+5000
+TimePilot
+ICM
+RND
+RFN
+DIS
+Ours
+0
+2
+4
+6
+8
+10
+million steps (M)
+0
+200
+400
+600
+800
+DemonAttack
+Figure 3: Average extrinsic rewards of our model against baselines in 20 Atari games.
+impact sound simulation toolbox from TDW [15]. As shown in Figure 5 , we place a rolling robot
+agent (i.e., red sphere) on a billiard table. The agent can execute actions to interact with objects of
+different materials and shapes. When two objects collide, the environment could generate collision
+sound based on the physical properties of objects. We would like to compare the agent’s behaviors in
+this 3D world physical environment using different intrinsic rewards.
+Implementation details. For all the experiments, we choose PPO algorithm [48] based on the
+PyTorch implementation to train our RL agent since it is robust and requires little hyper-parameter
+tuning. For experiments on Atari games, we use gray-scale image observations of size 84×84 and
+60ms audio clip. We set the skip frame S=4 for all the experiments. We use a 4-layer CNN as the
+encoder of the policy network. As for the auditory prediction network, we choose a 3-layer CNN to
+encode the image observation and use 2-layer MLP to predict the auditory events.
+4.2
+Explorations without Extrinsic Rewards
+We ﬁrst aim to compare how agents use different intrinsic rewards to explore the environment without
+extrinsic rewards. To quantify how well an exploration strategy, we use the external rewards it
+can achieve as an evaluation metric. It is important to note that the extrinsic reward is only used
+for evaluation, not for training. We consider ﬁve state-of-the-arts intrinsic motivation modules for
+comparisons, including Intrinsic Curiosity Module (ICM) [43], Random Feature Networks (RFN) [7],
+Random Network Distillation (RND) [7], and Model Disagreement (DIS) [44]. We run all the
+experiments for 10 million steps with 8 parallel environments.
+Figure 3 summarizes the evaluation curves of mean extrinsic reward in 20 Atari games. For each
+method, we experiment with three different random seeds and report the standard deviation in the
+shaded region. As the ﬁgure shows, our module achieves signiﬁcantly better results than previous
+vision-only intrinsic motivation modules in 15 out of 20 games and is comparable in the other 5
+games. Another interesting observation is that the earned score keeps going up, even only using
+intrinsic rewards. We observe that the agent could learn to avoid dangerous situations with dead
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+0
+1
+2
+3
+4
+million steps (M)
+0
+100
+200
+300
+400
+Max Extrinsic Rewards
+Venture
+0
+1
+2
+3
+4
+million steps (M)
+1000
+2000
+3000
+4000
+5000
+6000
+7000
+8000
+Solaris
+0
+1
+2
+3
+4
+million steps (M)
+140
+120
+100
+80
+60
+40
+20
+0
+Pitfall
+0
+1
+2
+3
+4
+million steps (M)
+0
+500
+1000
+1500
+2000
+2500
+3000
+PrivateEye
+Plain PPO
+Ours
+0
+1
+2
+3
+4
+million steps (M)
+200
+300
+400
+500
+600
+700
+800
+Gravitar
+Figure 4: Comparison of combining intrinsic and extrinsic reward against using extrinsic reward only
+on 5 hard exploration Atari Games.
+0
+50
+100
+150
+200
+Interaction steps (K)
+10
+15
+20
+25
+30
+Collision
+0
+50
+100
+150
+200
+Interaction steps (K)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Intrinsic Rewards
+ICM
+RND
+Ours
+Figure 5: Explorations on a multi-modal physics environment. From left to right: physical scene,
+collision events, and intrinsic reward changes
+sound, which might frequently happen at the beginning of explorations. There are also some failure
+cases in the above Atari games. For example, our method falls short on the games with background
+music or noises that could not reﬂect any auditory events (e.g. Freeway and Time Pilot). Advanced
+audio processing algorithms might help, and we leave this to future work. More model analysis and
+demo videos could be found in supplementary materials.
+4.3
+Combining Extrinsic and Intrinsic Rewards for Hard Explorations
+The intrinsic rewards could serve as incentives that allow the agent to distinguish novel and fruitful
+states, but the lack of extrinsic rewards impedes the awareness of auditory events where agents can
+earn more rewards and need to visit again. In this section, we investigate whether the audio-driven
+intrinsic rewards could be further utilized to improve policy learning in the hard exploration scenarios,
+where extrinsic rewards exist but very sparse. We use ﬁve hard exploration environments in Atari
+games, including Venture, Solaris, Private Eye, Pitfall!, and Gravitar for experiments. Following
+the strategy proposed by RND [7], we use two value heads separately for the intrinsic and extrinsic
+reward module and then combine their returns. We also normalize intrinsic rewards to make up the
+variances among different environments. We compare our model against the plain PPO using purely
+extrinsic rewards. All experiments are run for 4 million steps with 32 parallel environments. We use
+the max episodic returns to measure the ability of explorations.
+The comparison results are shown in Figure 4. We ﬁnd that our audio-driven exploration can
+signiﬁcantly improve the policy learning of hard exploration games in Atari. For example, when
+combining the intrinsic reward, the agent can earn four times rewards on game Venture and almost 30
+times rewards Private Eye.
+4.4
+Understanding Explorations Behaviors in 3D Physical World
+In this section, we would like to see the agent’s behaviors in a near photo-realistic 3D physical world.
+A curious rolling robot is required to use interactions to build causal models of the physical world.
+Setup. For this experiment, we take an image observation of 84×84 size and 50ms audio clip as
+input. We use a three-layer convolutional network to encode the image and extract sound textures
+from the audio clip. Same as the previous experiment, we train the policy using the PPO algorithm.
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+0.0
+0.5
+1.0
+1.5
+2.0
+million steps (M)
+0
+50
+100
+150
+Average Extrinsic Rewards
+Amidar
+0.0
+0.5
+1.0
+1.5
+2.0
+million steps (M)
+2000
+3000
+4000
+5000
+6000
+7000
+BattleZone
+Predict Sound
+Clustering Only
+Ours
+0.0
+0.5
+1.0
+1.5
+2.0
+million steps (M)
+600
+800
+1000
+1200
+1400
+Carnival
+Figure 6: Comparisons on earned extrinsic re-
+wards between our auditory event prediction mod-
+ule and sound feature prediction module.
+0.0
+0.5
+1.0
+1.5
+2.0
+million steps (M)
+0
+50
+100
+150
+Average Extrinsic Rewards
+Amidar
+0.0
+0.5
+1.0
+1.5
+2.0
+million steps (M)
+3000
+4000
+5000
+6000
+7000
+BattleZone
+Random
+Active
+0.0
+0.5
+1.0
+1.5
+2.0
+million steps (M)
+600
+800
+1000
+1200
+1400
+Carnival
+Figure 7: Comparisons on earned extrinsic re-
+wards between our active exploration and a ran-
+dom exploration strategy.
+The action space consists of moving to eight directions and stop. The action is repeated 4 times on
+each frame. We run all the experiments for 200K steps with 8 parallel environments.
+Result Analysis. To understand and quantify the agent’s behaviors in this environment, we show the
+number of collision events and intrinsic reward rewards in Figure 5. We noticed two major issues
+with the previous vision-based curiosity model (e.g. RND and ICM). First, the prediction errors
+on latent features space could not accurately reﬂect subtle object state changes in the 3D photo-
+realistic world, in which a physical event happens. Second, the intrinsic reward can diminish quickly
+during training, since the learned predictive model usually converges to a stable state representation
+of the environment. Instead, our auditory event prediction driven exploration will lead agents to
+interact more with objects in the physical world, which is critical to learning the dynamics of the
+environments.
+4.5
+Ablated Study
+In this section, we perform in-depth ablation studies to evaluate each component of our model using
+3 Atari games with apparent sound effects: Amidar, Battle Zone, and Carnival. All experiments are
+run for 2 million steps with 8 parallel environments.
+Predict auditory events or sound features? One main contribution of our paper is to use auditory
+event prediction as an intrinsic reward. To further understand this module’s ability, we conduct an
+ablated study by replacing this module with sound feature prediction module. In particular, we train a
+neural network that takes the embedding of visual state and action as input and predicts the sound
+textures. The comparison curves are plotted in Figure 6. We observe that the auditory event prediction
+module indeed earned more rewards. This result demonstrates the advantage of using auditory event
+classes over latent sound feature embedding for RL explorations. We speculate that auditory events
+provide more structured knowledge of the world, thus lead to better policy learning.
+Sound clustering or auditory event prediction? We adopt a two-stage exploration strategy. A
+natural question is if this is necessary. We show the curve of using sound clustering only as an
+intrinsic reward in Figure 6. We notice that the returned extrinsic reward is similar to sound feature
+prediction, but worse than auditory event prediction.
+Active exploration or random explorations? We propose an online clustering-based intrinsic
+module for active audio data collections. To verify its efﬁcacy, we replace this module with random
+explorations. For fair comparisons, we allow both models to use 10K interaction data to deﬁne the
+event classes with the same K-mean clustering algorithm. The comparison results are shown in
+Figure 7. We can ﬁnd that the proposed active explorations indeed achieve better results. We also
+compute the cluster distances of both two models and ﬁnd that the sound clusters discovered by active
+exploration are much diverse, thus facilitate the agents to perform in-depth explorations.
+5
+Conclusions
+In this work, we introduce an intrinsic reward function of predicting sound for RL exploration. Our
+model employs the errors of auditory event prediction as an exploration bonuses, which allows RL
+agent to explore novel physical interactions of objects. We demonstrate our proposed methodology
+and compared it against a number of baselines on Atari games. Based on the experimental result
+above, we therefore conclude that sound conveys rich information and is powerful for agents to build
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+a causal model of the physical world for efﬁcient RL explorations. We hope our work could inspire
+more works on using multi-modality cues for planing and control.
+Broader Impact
+Our work is on the basic science of multimodal learning and exploration in RL. Since auditory signals
+are prevalent in real-world scenarios, we believe that combining them with visual signals could help
+guide exploration in many robotic applications [11, 16, 9]. For example, the honk of a car may be a
+useful signal that a self-driving agent has entered an unexpected situation. This example also raises a
+potential negative use of the ideas in this paper: if a self-driving car explores by seeking out honks it
+would likely put humans in danger. Future work should therefore consider how to combine the ideas
+in this paper with the notion of safe exploration.
+Studying the role of auditory and visual signals could also be especially relevant for sight and hearing
+impaired populations. For example, if we better understand the role of audition in exploration,
+perhaps we can develop applications that better serve deaf users, who lack this signal.
+A limitation of our work is that it only experiments on synthetic environments, which may not
+reﬂect realistic scenarios. For example, Atari games have sound effects that often correlate with
+game achievements, whereas the correlation between sound and reward in nature is likely much
+more complex. The ﬁndings in our paper can therefore be considered to be biased by the design of
+the synthetic environments. Future work will be necessary to validate our methods on real world
+applications.
+References
+[1] Triantafyllos Afouras, Joon Son Chung, and Andrew Zisserman. The conversation: Deep audio-visual
+speech enhancement. ICASSP, 2018. 2
+[2] Relja Arandjelovic and Andrew Zisserman. Look, listen and learn. In 2017 IEEE International Conference
+on Computer Vision (ICCV), pages 609–617. IEEE, 2017. 2
+[3] Relja Arandjelovic and Andrew Zisserman. Objects that sound. In ECCV, pages 435–451, 2018. 2
+[4] Yusuf Aytar, Tobias Pfaff, David Budden, Thomas Paine, Ziyu Wang, and Nando de Freitas. Playing hard
+exploration games by watching youtube. In NIPS, pages 2930–2941, 2018. 3
+[5] Yusuf Aytar, Carl Vondrick, and Antonio Torralba. Soundnet: Learning sound representations from
+unlabeled video. In Advances in Neural Information Processing Systems, pages 892–900, 2016. 2
+[6] Marc Bellemare, Sriram Srinivasan, Georg Ostrovski, Tom Schaul, David Saxton, and Remi Munos.
+Unifying count-based exploration and intrinsic motivation. In NIPS, pages 1471–1479, 2016. 2
+[7] Yuri Burda, Harri Edwards, Deepak Pathak, Amos Storkey, Trevor Darrell, and Alexei A Efros. Large-scale
+study of curiosity-driven learning. ICLR, 2018. 2, 4, 6, 7
+[8] Yuri Burda, Harrison Edwards, Amos Storkey, and Oleg Klimov.
+Exploration by random network
+distillation. ICLR, 2018. 1, 2
+[9] Changan Chen, Unnat Jain, Carl Schissler, Sebastia Vicenc Amengual Gari, Ziad Al-Halah, Vamsi Krishna
+Ithapu, Philip Robinson, and Kristen Grauman. Audio-visual embodied navigation. arXiv preprint
+arXiv:1912.11474, 2019. 3, 9
+[10] Victoria Dean, Shubham Tulsiani, and Abhinav Gupta. See, hear, explore: Curiosity via audio-visual
+association. arXiv preprint arXiv:2007.03669, 2020. 3
+[11] Gandhi Dhiraj, Gupta Abhinav, and Pinto Lerrel. Swoosh! rattle! thump! - actions that sound. 2020. 3, 9
+[12] Ariel Ephrat, Inbar Mosseri, Oran Lang, Tali Dekel, Kevin Wilson, Avinatan Hassidim, William T Freeman,
+and Michael Rubinstein. Looking to listen at the cocktail party: A speaker-independent audio-visual model
+for speech separation. SIGGRAPH, 2018. 2
+[13] Chuang Gan, Deng Huang, Peihao Chen, Joshua B Tenenbaum, and Antonio Torralba. Foley music:
+Learning to generate music from videos. In CVPR, pages 10478–10487, 2020. 2
+[14] Chuang Gan, Deng Huang, Hang Zhao, Joshua B Tenenbaum, and Antonio Torralba. Music gesture for
+visual sound separation. In CVPR, pages 10478–10487, 2020. 2
+[15] Chuang Gan, Jeremy Schwartz, Seth Alter, Martin Schrimpf, James Traer, Julian De Freitas, Jonas Kubilius,
+Abhishek Bhandwaldar, Nick Haber, Megumi Sano, et al. Threedworld: A platform for interactive multi-
+modal physical simulation. arXiv preprint arXiv:2007.04954, 2020. 2, 6
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+[16] Chuang Gan, Yiwei Zhang, Jiajun Wu, Boqing Gong, and Joshua B Tenenbaum. Look, listen, and act:
+Towards audio-visual embodied navigation. ICRA, 2020. 3, 9
+[17] Chuang Gan, Hang Zhao, Peihao Chen, David Cox, and Antonio Torralba. Self-supervised moving vehicle
+tracking with stereo sound. In ICCV, pages 7053–7062, 2019. 2
+[18] Ruohan Gao, Rogerio Feris, and Kristen Grauman. Learning to separate object sounds by watching
+unlabeled video. In ECCV, 2018. 2
+[19] Ruohan Gao and Kristen Grauman. 2.5D visual sound. CVPR, 2019. 2
+[20] Shiry Ginosar, Amir Bar, Gefen Kohavi, Caroline Chan, Andrew Owens, and Jitendra Malik. Learning
+individual styles of conversational gesture. In CVPR, pages 3497–3506, 2019. 3
+[21] Nick Haber, Damian Mrowca, Stephanie Wang, Li F Fei-Fei, and Daniel L Yamins. Learning to play with
+intrinsically-motivated, self-aware agents. In NIPS, pages 8388–8399, 2018. 2, 4
+[22] Alexander S Klyubin, Daniel Polani, and Chrystopher L Nehaniv. Empowerment: A universal agent-centric
+measure of control. In 2005 IEEE Congress on Evolutionary Computation, volume 1, pages 128–135,
+2005. 2
+[23] Bruno Korbar, Du Tran, and Lorenzo Torresani. Co-training of audio and video representations from
+self-supervised temporal synchronization. arXiv preprint arXiv:1807.00230, 2018. 2
+[24] Daniel Ying-Jeh Little and Friedrich Tobias Sommer. Learning and exploration in action-perception loops.
+Frontiers in neural circuits, 7:37, 2013. 2
+[25] Stuart P. Lloyd. Least squares quantization in pcm. IEEE Trans. Inf. Theory, 28:129–136, 1982. 5
+[26] Xiang Long, Chuang Gan, Gerard De Melo, Xiao Liu, Yandong Li, Fu Li, and Shilei Wen. Multimodal
+keyless attention fusion for video classiﬁcation. In AAAI, 2018. 2
+[27] Xiang Long, Chuang Gan, Gerard De Melo, Jiajun Wu, Xiao Liu, and Shilei Wen. Attention clusters:
+Purely attention based local feature integration for video classiﬁcation. In CVPR, pages 7834–7843, 2018.
+2
+[28] Jarryd Martin, Suraj Narayanan Sasikumar, Tom Everitt, and Marcus Hutter. Count-based exploration in
+feature space for reinforcement learning. IJCAI, 2017. 2
+[29] Josh H McDermott and Eero P Simoncelli. Sound texture perception via statistics of the auditory periphery:
+evidence from sound synthesis. Neuron, 71(5):926–940, 2011. 4
+[30] Harry McGurk and John MacDonald. Hearing lips and seeing voices. Nature, 264(5588):746, 1976. 1
+[31] Volodymyr Mnih, Koray Kavukcuoglu, David Silver, Andrei A Rusu, Joel Veness, Marc G Bellemare,
+Alex Graves, Martin Riedmiller, Andreas K Fidjeland, Georg Ostrovski, et al. Human-level control through
+deep reinforcement learning. Nature, 518(7540):529–533, 2015. 1
+[32] Pedro Morgado, Nuno Nvasconcelos, Timothy Langlois, and Oliver Wang. Self-supervised generation of
+spatial audio for 360 video. In NIPS, 2018. 2
+[33] Arsha Nagrani, Samuel Albanie, and Andrew Zisserman. Seeing voices and hearing faces: Cross-modal
+biometric matching. arXiv preprint arXiv:1804.00326, 2018. 2
+[34] Arsha Nagrani, Chen Sun, David Ross, Rahul Sukthankar, Cordelia Schmid, and Andrew Zisserman.
+Speech2action: Cross-modal supervision for action recognition. CVPR, 2020. 2
+[35] Alex Nichol, Vicki Pfau, Christopher Hesse, Oleg Klimov, and John Schulman. Gotta learn fast: A new
+benchmark for generalization in rl. arXiv preprint arXiv:1804.03720, 2018. 5
+[36] Shayegan Omidshaﬁei, Dong-Ki Kim, Jason Pazis, and Jonathan P How. Crossmodal attentive skill learner.
+In Proceedings of the 17th International Conference on Autonomous Agents and MultiAgent Systems, pages
+139–146. International Foundation for Autonomous Agents and Multiagent Systems, 2018. 3
+[37] Ian Osband. Deep exploration via randomized value functions. Journal of Machine Learning Research. 2
+[38] Ian Osband, Charles Blundell, Alexander Pritzel, and Benjamin Van Roy. Deep exploration via bootstrapped
+dqn. In NIPS, pages 4026–4034, 2016. 2
+[39] Georg Ostrovski, Marc G Bellemare, A¨aron van den Oord, and R´emi Munos. Count-based exploration
+with neural density models. In ICML, pages 2721–2730, 2017. 2
+[40] Andrew Owens and Alexei A Efros. Audio-visual scene analysis with self-supervised multisensory features.
+ECCV, 2018. 2
+[41] Andrew Owens, Phillip Isola, Josh McDermott, Antonio Torralba, Edward H Adelson, and William T
+Freeman. Visually indicated sounds. In CVPR, pages 2405–2413, 2016. 2, 3
+[42] Andrew Owens, Jiajun Wu, Josh H McDermott, William T Freeman, and Antonio Torralba. Ambient sound
+provides supervision for visual learning. In European Conference on Computer Vision, pages 801–816.
+Springer, 2016. 2, 4
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+[43] Deepak Pathak, Pulkit Agrawal, Alexei A Efros, and Trevor Darrell. Curiosity-driven exploration by
+self-supervised prediction. In ICML, 2017. 1, 2, 4, 6
+[44] Deepak Pathak, Dhiraj Gandhi, and Abhinav Gupta. Self-supervised exploration via disagreement. ICML,
+2019. 2, 6
+[45] Andrew Rouditchenko, Hang Zhao, Chuang Gan, Josh McDermott, and Antonio Torralba. Self-supervised
+audio-visual co-segmentation. In ICASSP 2019-2019 IEEE International Conference on Acoustics, Speech
+and Signal Processing (ICASSP), pages 2357–2361. IEEE, 2019. 2
+[46] J¨urgen Schmidhuber. A possibility for implementing curiosity and boredom in model-building neural
+controllers. In Proc. of the international conference on simulation of adaptive behavior: From animals to
+animats, pages 222–227, 1991. 2
+[47] J¨urgen Schmidhuber. Formal theory of creativity, fun, and intrinsic motivation (1990–2010). IEEE
+Transactions on Autonomous Mental Development, 2(3):230–247, 2010. 2
+[48] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy
+optimization algorithms. arXiv preprint arXiv:1707.06347, 2017. 6
+[49] Arda Senocak, Tae-Hyun Oh, Junsik Kim, Ming-Hsuan Yang, and In So Kweon. Learning to localize
+sound source in visual scenes. In Proceedings of the IEEE Conference on Computer Vision and Pattern
+Recognition, pages 4358–4366, 2018. 2
+[50] Eli Shlizerman, Lucio Dery, Hayden Schoen, and Ira Kemelmacher-Shlizerman. Audio to body dynamics.
+In CVPR, pages 7574–7583, 2018. 3
+[51] David Silver, Aja Huang, Chris J Maddison, Arthur Guez, Laurent Sifre, George Van Den Driessche, Julian
+Schrittwieser, Ioannis Antonoglou, Veda Panneershelvam, Marc Lanctot, et al. Mastering the game of go
+with deep neural networks and tree search. nature, 529(7587):484, 2016. 1
+[52] Elizabeth Spelke. Infants’ intermodal perception of events. Cognitive psychology, 8(4):553–560, 1976. 1
+[53] Bradly C Stadie, Sergey Levine, and Pieter Abbeel. Incentivizing exploration in reinforcement learning
+with deep predictive models. arXiv preprint arXiv:1507.00814, 2015. 2
+[54] Alexander L Strehl and Michael L Littman. An analysis of model-based interval estimation for markov
+decision processes. Journal of Computer and System Sciences, 74(8):1309–1331, 2008. 2
+[55] Haoran Tang, Rein Houthooft, Davis Foote, Adam Stooke, OpenAI Xi Chen, Yan Duan, John Schulman,
+Filip DeTurck, and Pieter Abbeel. # exploration: A study of count-based exploration for deep reinforcement
+learning. In NIPS, pages 2753–2762, 2017. 2
+[56] Hang Zhao, Chuang Gan, Wei-Chiu Ma, and Antonio Torralba. The sound of motions. ICCV, 2019. 2
+[57] Hang Zhao, Chuang Gan, Andrew Rouditchenko, Carl Vondrick, Josh McDermott, and Antonio Torralba.
+The sound of pixels. In The European Conference on Computer Vision (ECCV), September 2018. 2
+[58] Yipin Zhou, Zhaowen Wang, Chen Fang, Trung Bui, and Tamara L Berg. Visual to sound: Generating
+natural sound for videos in the wild. arXiv preprint arXiv:1712.01393, 2017. 2
+[59] Yuke Zhu, Roozbeh Mottaghi, Eric Kolve, Joseph J Lim, Abhinav Gupta, Li Fei-Fei, and Ali Farhadi.
+Target-driven visual navigation in indoor scenes using deep reinforcement learning. In ICRA, pages
+3357–3364, 2017. 1
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+Supplementary Material
+We start by providing an in-depth understanding of our algorithm works well under what circumstances in
+Section A. We then provide the details of hyper-parameters used for training RL algorithm in Section B. Lastly,
+we then conduct an ablated study on audio signals in Section C.
+A
+Result Analysis
+In this section, we would like to provide an in-depth understanding of our algorithm works well under what
+circumstances. The sound effects in Atari games fall into three different categories: 1) event-driven sounds
+which emitted when agents achieve a speciﬁc condition (e.g., picking up a coin, the explosion of an aircraft,
+etc.); 2) action-driven sounds which emitted when agents implement a speciﬁc action (e.g., shooting, jumping,
+etc.) and 3) background noise/music. According to the dominant sound effects in each game, we summarize the
+20 Atari games in Table 1.
+Table 1: Category results of 20 Atari games according to the dominant type of sound effects. We
+label the games in which our method performs the best in bold front.
+Dominant sound effects
+Atari games
+Event-driven sounds
+Amidar, Carnival, NameThisGame, Frostbite,
+FishingDerby, MsPacman
+Action-driven sounds
+AirRaid, Assault, Jamesbond, ChopperCommand, StarGunner,
+Tutankham, WizardOfWor, Gopher, DemonAttack
+Background sounds
+Asteroids, Freeway, TimePilot, BattleZone, CrazyClimber
+Based on the category deﬁned in Table 1 and the performance shown in Figure 3 in the main paper, we can draw
+three conclusions. First, both event-driven and action-driven sounds boost the performance of our algorithm.
+Since the sound is more observable effects of action and events, understanding these casual effects is essential to
+learn a better exploration policy. Second, our algorithm performs better on the games dominant with event-driven
+sounds compare with those with action-driven sounds. We believe that event-driven sounds contain higher-level
+information, such as the explosion of an aircraft or collecting coins, which can be more beneﬁcial for the agent
+to understand the physical world. Third, our algorithm falls short in comparison with baselines when the sounds
+effects mainly consist of meaningless background noise or background music (i.e. CrazyClimber, MsPacman,
+Gopher, Tutankham, WizardOfWor, and BattleZone). These sounds have little relevance to visual clues and
+cannot provide useful information or rewards to agents.
+B
+Training Details
+Table 2 shows the hyper-parameters used in our algorithm.
+Table 2: Hyper-parameters used in our algorithms.
+Hyperparameter
+Value
+Rollout length
+128
+Number of minibatches
+4
+Learning rate
+2.5e-4
+Clip parameter
+0.1
+Entropy coefﬁcient
+0.01
+λ
+0.95
+γ
+0.99
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+0
+1
+2
+3
+4
+million steps (M)
+0
+1000
+2000
+3000
+Average Extrinsic Rewards
+AirRaid
+0
+1
+2
+3
+4
+million steps (M)
+0
+25
+50
+75
+100
+125
+150
+175
+Amidar
+0
+1
+2
+3
+4
+million steps (M)
+0
+1000
+2000
+3000
+4000
+Carnival
+0
+1
+2
+3
+4
+million steps (M)
+0
+50
+100
+150
+200
+250
+300
+Frostbite
+RND+Sound
+RFN+Sound
+ICM+Sound
+DIS+Sound
+Our
+0
+1
+2
+3
+4
+million steps (M)
+100
+80
+60
+40
+20
+0
+FishingDerby
+Figure 8: Average extrinsic rewards of our model against baselines combined with sound in 5 Atari
+games
+C
+Ablated Study
+In this section, we carry out ablated experiments to demonstrate that the gains in our method are caused by the
+audio-event prediction, rather than the use of multi-modality information. For four baselines (i.e. RND, RFN,
+ICM, and DIS), instead of predicting audio-event, they consider sound information by concatenating both visual
+and sound features to predict the image embedding in the next time step. As shown in Figure 8, our algorithm
+signiﬁcantly outperforms other baselines in ﬁve Atari games. This indicates that it is non-trivial to exploit sound
+information for RL, and our algorithm beneﬁts from the carefully designed audio-event prediction as an intrinsic
+reward.
+13

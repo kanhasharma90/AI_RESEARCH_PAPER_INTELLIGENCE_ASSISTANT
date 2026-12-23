@@ -1,0 +1,2711 @@
+PAPER ID: 1806.04854v3
+NUMBER OF PAGES: 26
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Fast and Scalable Bayesian Deep Learning by Weight-Perturbation in Adam
+Mohammad Emtiyaz Khan * 1 Didrik Nielsen * 1 Voot Tangkaratt * 1 Wu Lin 2 Yarin Gal 3 Akash Srivastava 4
+Abstract
+Uncertainty computation in deep learning is es-
+sential to design robust and reliable systems. Vari-
+ational inference (VI) is a promising approach
+for such computation, but requires more effort to
+implement and execute compared to maximum-
+likelihood methods. In this paper, we propose
+new natural-gradient algorithms to reduce such ef-
+forts for Gaussian mean-ﬁeld VI. Our algorithms
+can be implemented within the Adam optimizer
+by perturbing the network weights during gradi-
+ent evaluations, and uncertainty estimates can be
+cheaply obtained by using the vector that adapts
+the learning rate. This requires lower memory,
+computation, and implementation effort than ex-
+isting VI methods, while obtaining uncertainty
+estimates of comparable quality. Our empirical
+results conﬁrm this and further suggest that the
+weight-perturbation in our algorithm could be use-
+ful for exploration in reinforcement learning and
+stochastic optimization.
+1. Introduction
+Deep learning methods have had enormous recent success in
+ﬁelds where prediction accuracy is important, e.g., computer
+vision and speech recognition. However, for these methods
+to be useful in ﬁelds such as robotics and medical diagnos-
+tics, we need to know the uncertainty of our predictions. For
+example, physicians might need such uncertainty estimates
+to choose a safe but effective treatment for their patients.
+Lack of such estimates might result in unreliable decisions
+which can sometime have disastrous consequences.
+One of the goals of Bayesian inference is to provide uncer-
+tainty estimates by using the posterior distribution obtained
+*Equal contribution 1RIKEN Center for Advanced Intelligence
+project, Tokyo, Japan 2University of British Columbia, Vancouver,
+Canada 3University of Oxford, Oxford, UK 4University of Edin-
+burgh, Edinburgh, UK. Correspondence to: Mohammad Emtiyaz
+Khan <emtiyaz.khan@riken.jp>.
+Proceedings of the 35 th International Conference on Machine
+Learning, Stockholm, Sweden, PMLR 80, 2018. Copyright 2018
+by the author(s).
+using Bayes’ rule. Unfortunately, this is infeasible in large
+models such as Bayesian neural networks. Traditional meth-
+ods such as Markov Chain Monte Carlo (MCMC) methods
+converge slowly and might require a large memory (Balan
+et al., 2015). In contrast, variational inference (VI) meth-
+ods can scale to large models by using stochastic-gradient
+(SG) methods, as recent work has shown (Graves, 2011;
+Blundell et al., 2015; Ranganath et al., 2014; Salimans et al.,
+2013). These works employ adaptive learning-rate meth-
+ods, such as RMSprop (Tieleman & Hinton, 2012), Adam
+(Kingma & Ba, 2015) and AdaGrad (Duchi et al., 2011), for
+which easy-to-use implementations are available in existing
+codebases.
+Despite their simplicity, these VI methods require more
+computation, memory, and implementation effort compared
+to maximum-likelihood estimation (MLE). One reason for
+this is that the number of parameters in VI is usually much
+larger than in MLE, which increases the memory and com-
+putation costs. Another reason is that existing codebases are
+designed and optimized for tasks such as MLE, and their ap-
+plication to VI involves signiﬁcant amount of modiﬁcations
+in the code. We ask the following question: is it possible to
+avoid these issues and make VI as easy as MLE?
+In this paper, we propose to use natural-gradient meth-
+ods to address these issues for Gaussian mean-ﬁeld VI. By
+proposing a natural-momentum method along with a series
+of approximations, we obtain algorithms that can be imple-
+mented with minimal changes to the existing codebases of
+adaptive learning-rate methods. The main change involves
+perturbing the network weights during the gradient compu-
+tation (see Fig. 1). An uncertainty estimate can be cheaply
+obtained by using the vector that adapts the learning rate.
+This requires lower memory, computation, and implemen-
+tation efforts than existing methods for VI while obtaining
+uncertainty estimates of comparable quality. Our experi-
+mental results conﬁrm this, and suggest that the estimated
+uncertainty could improve exploration in problems such as
+reinforcement learning and stochastic optimization.
+1.1. Related Work
+Bayesian inference in models such as neural networks
+has a long history in machine learning (MacKay, 2003;
+Bishop, 2006). Earlier work proposed a variety of algo-
+arXiv:1806.04854v3  [stat.ML]  2 Aug 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+Adam
+1: while not converged do
+2:
+θ ←µ
+3:
+Randomly sample a data example Di
+4:
+g ←−∇log p(Di|θ)
+5:
+m ←γ1 m + (1 −γ1) g
+6:
+s ←γ2 s + (1 −γ2) (g ◦g)
+7:
+ˆm ←m/(1 −γt
+1),
+ˆs ←s/(1 −γt
+2)
+8:
+µ ←µ −α ˆm/(
+√
+ˆs + δ)
+9:
+t ←t + 1
+10: end while
+Vadam
+1: while not converged do
+2:
+θ ←µ + σ ◦ϵ, where ϵ ∼N(0, I), σ ←1/
+√
+Ns + λ
+3:
+Randomly sample a data example Di
+4:
+g ←−∇log p(Di|θ)
+5:
+m ←γ1 m + (1 −γ1) (g + λµ/N)
+6:
+s ←γ2 s + (1 −γ2) (g ◦g)
+7:
+ˆm ←m/(1 −γt
+1),
+ˆs ←s/(1 −γt
+2)
+8:
+µ ←µ −α ˆm/(
+√
+ˆs + λ/N)
+9:
+t ←t + 1
+10: end while
+Figure 1. Comparison of Adam (left) and one of our proposed method Vadam (right). Adam performs maximum-likelihood estimation
+while Vadam performs variational inference, yet the two pseudocodes differ only slightly (differences highlighted in red). A major
+difference is in line 2 where, in Vadam, weights are perturbed during the gradient evaluations.
+rithms such as MCMC methods (Neal, 1995), Laplace’s
+method (Denker & Lecun, 1991), and variational inference
+(Hinton & Van Camp, 1993; Barber & Bishop, 1998). The
+mean-ﬁeld approximation has also been a popular tool from
+very early on (Saul et al., 1996; Anderson & Peterson, 1987).
+These previous works lay the foundation of methods now
+used for Bayesian deep learning (Gal, 2016).
+Recent approaches (Graves, 2011; Blundell et al., 2015)
+enable the application of Gaussian mean-ﬁeld VI methods to
+large deep-learning problems. They do so by using gradient-
+based methods. In contrast, we propose to use natural-
+gradient methods which, as we show, lead to algorithms
+that are simpler to implement and require lower memory
+and computations than gradient-based methods. Natural
+gradients are also better suited for VI because they can
+improve convergence rates by exploiting the information
+geometry of posterior approximations (Khan et al., 2016).
+Some of our algorithms inherit these properties too.
+A recent independent work on noisy-Adam by Zhang et al.
+(2018) is algorithmically very similar to our Vadam method,
+however their derivation lacks a strong motivation for the use
+of momentum. In our derivation, we incorporate a natural-
+momentum term based on Polyak’s heavy-ball method,
+which provides a theoretical justiﬁcation for the use of mo-
+mentum. In addition, we analyze the approximation error
+introduced in Vadam and discuss ways to reduce it.
+Zhang et al. (2018) also propose an interesting extension
+by using K-FAC, which could ﬁnd better approximations
+than the mean-ﬁeld method. The goal of this approach is
+similar to other approaches that employ structured approxi-
+mations (Ritter et al., 2018; Louizos & Welling, 2016; Sun
+et al., 2017). Many other works have explored variety of
+approximation methods, e.g., Gal & Ghahramani (2016) use
+dropout for VI, Hernandez-Lobato & Adams (2015); Hasen-
+clever et al. (2017) use expectation propagation, Li et al.
+(2016); Balan et al. (2015) use stochastic-gradient Langevin
+dynamics. Such approaches are viable alternatives to the
+mean-ﬁeld VI approach we use.
+Another related work by Mandt et al. (2017) views SG de-
+scent as VI but requires additional effort to obtain posterior
+approximations, while in our approach the approximation is
+automatically obtained within an adaptive method.
+Our weight-perturbed algorithms are also related to global-
+optimization methods, e.g., Gaussian-homotopy continu-
+ation methods (Mobahi & Fisher III, 2015), smoothed-
+optimization method (Leordeanu & Hebert, 2008), gradu-
+ated optimization method (Hazan et al., 2016), and stochas-
+tic search methods (Zhou & Hu, 2014). In particular, our
+algorithm is related to recent approaches in deep learning
+for exploration to avoid local minima, e.g., natural evolution
+strategy (Wierstra et al., 2014), entropy-SGD (Chaudhari
+et al., 2016), and noisy networks for reinforcement learning
+(Fortunato et al., 2018; Plappert et al., 2018). An earlier
+version of our work (Khan et al., 2017) focuses exclusively
+on this problem, and in this paper we modify it to be imple-
+mented within an adaptive algorithm like Adam.
+2. Gaussian Mean-Field Variational Inference
+We consider modeling of a dataset D = {D1, D2, . . . , DN}
+by using a deep neural network (DNN). We assume a proba-
+bilistic framework where each data example Di is sampled
+independently from a probability distribution p(Di|θ) pa-
+rameterized by a DNN with weights θ ∈RD, e.g., the dis-
+tribution could be an exponential-family distribution whose
+mean parameter is the output of a DNN (Bishop, 2006).
+One of the most popular approaches to estimate θ given D
+is maximum-likelihood estimation (MLE), where we max-
+imize the log-likelihood: log p(D|θ). This optimization
+problem can be efﬁciently solved by applying SG methods
+
+================================================================================
+PAGE 3
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+such as RMSProp, AdaGrad and Adam. For large problems,
+these methods are extremely popular, partly due to the sim-
+plicity and efﬁciency of their implementations (see Fig. 1
+for Adam’s pseudocode).
+One of the goals of Bayesian deep learning is to go be-
+yond MLE and estimate the posterior distribution of θ
+to obtain an uncertainty estimate of the weights. Unfor-
+tunately, the computation of the posterior is challenging
+in deep models.
+The posterior is obtained by specify-
+ing a prior distribution p(θ) and then using Bayes’ rule:
+p(θ|D) := p(D|θ)p(θ)/p(D). This requires computation
+of the normalization constant p(D) =
+R
+p(D|θ)p(θ)dθ
+which is a very difﬁcult task for DNNs. One source of
+the difﬁculty is the size of θ and D which are usually very
+large in deep learning. Another source is the nonconjugacy
+of the likelihood p(Di|θ) and the prior p(θ), i.e., the two
+distributions do not take the same form with respect to θ
+(Bishop, 2006). As a result, the product p(D|θ)p(θ) does
+not take a form with which p(D) can be easily computed.
+Due to these issues, Bayesian inference in deep learning is
+computationally challenging.
+Variational inference (VI) simpliﬁes the problem by approx-
+imating p(θ|D) with a distribution q(θ) whose normalizing
+constant is relatively easier to compute. Following previous
+work (Ranganath et al., 2014; Blundell et al., 2015; Graves,
+2011), we choose both p(θ) and q(θ) to be Gaussian distri-
+butions with diagonal covariances:
+p(θ) := N(θ|0, I/λ),
+q(θ) := N(θ|µ, diag(σ2)), (1)
+where λ ∈R is a known precision parameter with λ >
+0, and µ, σ ∈RD are mean and standard deviation of q.
+The distribution q(θ) is known as the Gaussian mean-ﬁeld
+variational distribution and its parameters µ and σ2 can be
+obtained by maximizing the following variational objective:
+L(µ, σ2) :=
+N
+X
+i=1
+Eq [log p(Di|θ)] + Eq
+
+log p(θ)
+q(θ)
+
+. (2)
+A straightforward approach used in the previous work (Ran-
+ganath et al., 2014; Blundell et al., 2015; Graves, 2011) is
+to maximize L by using an SG method, e.g., we can use the
+following update:
+µt+1 = µt + ρt b∇µLt,
+σt+1 = σt + δt b∇σLt,
+(3)
+where t is the iteration number, b∇xLt denotes an unbiased
+SG estimate of L at µt, σ2
+t with respect to x, and ρt, δt > 0
+are learning rates which can be adapted using methods such
+as RMSprop or AdaGrad. These approaches make use of
+existing codebases for adaptive learning-rate methods to
+perform VI, which can handle many network architectures
+and can scale well to large datasets.
+Despite this, a direct application of adaptive learning-rate
+methods for VI may result in algorithms that use more com-
+putation and memory than necessary, and also require more
+implementation effort. Compared to MLE, the memory
+and computation costs increase because the number of pa-
+rameters to be optimized is doubled and we now have two
+vectors µ and σ to estimate. Using adaptive methods in-
+creases this cost further as these methods require storing
+the scaling vectors that adapt the learning rate for both µ
+and σ. In addition, using existing codebases require sev-
+eral modiﬁcations as they are designed and optimized for
+MLE. For example, we need to make changes in the com-
+putation graph where the objective function is changed to
+the variational objective and network weights are replaced
+by random variables. Together, these small issues make VI
+more difﬁcult to implement and execute than MLE.
+The algorithms developed in this paper solve some of these
+issues and can be implemented within Adam with minimal
+changes to the code. We derive our algorithm by approxi-
+mating a natural-gradient method and then using a natural-
+momentum method. We now describe our method in detail.
+3. Approximate Natural-Gradient VI
+In this section, we introduce a natural-gradient method to
+perform VI and then propose several approximations that
+enable implementation within Adam.
+Natural-gradient VI methods exploit the Riemannian geom-
+etry of q(θ) by scaling the gradient with the inverse of its
+Fisher information matrix (FIM). We build upon the natural-
+gradient method of Khan & Lin (2017), which simpliﬁes
+the update by avoiding a direct computation of the FIM.
+The main idea is to use the expectation parameters of the
+exponential-family distribution to compute natural gradi-
+ents in the natural-parameter space. We provide a brief
+description of their method in Appendix B.
+For Gaussian mean-ﬁeld VI, the method of Khan & Lin
+(2017) gives the following update:
+NGVI : µt+1 = µt + βt σ2
+t+1 ◦
+h
+b∇µLt
+i
+,
+(4)
+σ−2
+t+1 = σ−2
+t
+−2βt
+h
+b∇σ2Lt
+i
+,
+(5)
+where βt > 0 is a scalar learning rate and a ◦b denotes the
+element-wise product between vectors a and b. We refer to
+this update as natural-gradient variational inference (NGVI).
+A detailed derivation is given in Appendix C.
+The NGVI update differs from (3) in one major aspect: the
+learning rate βt in (4) is adapted by the variance σ2
+t+1. This
+plays a crucial role in reducing the NGVI update to an
+Adam-like update, as we show the next section. The update
+requires a constraint σ2 > 0 but, as we show in Section 3.2,
+we can eliminate this constraint using an approximation.
+
+================================================================================
+PAGE 4
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+3.1. Variational Online-Newton (VON)
+We start by expressing the NGVI update in terms of the
+MLE objective, so that we can directly compute gradients
+on the MLE objective using backpropagation. We start by
+deﬁning the MLE objective (denoted by f) and minibatch
+stochastic-gradient estimates (denoted by ˆg):
+f(θ) := 1
+N
+N
+X
+i=1
+fi(θ),
+ˆg(θ) := 1
+M
+X
+i∈M
+∇θfi(θ), (6)
+where fi(θ) := −log p(Di|θ) is the negative log-likelihood
+of i’th data example, and the minibatch M contains M
+examples chosen uniformly at random. Similarly, we can
+obtain a minibatch stochastic-approximation of the Hessian
+which we denote by b∇2
+θθf(θ).
+As we show in Appendix D, the NGVI update can be written
+in terms of the stochastic gradients and Hessian of f:
+VON : µt+1 = µt −βt (ˆg(θt) + ˜λµt)/(st+1 + ˜λ), (7)
+st+1 = (1 −βt)st + βt diag[b∇2
+θθf(θt)],
+(8)
+where a/b is an element-wise division operation between
+vectors a and b, and we have approximated the expecta-
+tion with respect to q using one Monte-Carlo (MC) sam-
+ple θt ∼N(θ|µt, σ2
+t) with σ2
+t := 1/[N(st + ˜λ)] and
+˜λ := λ/N. The update can be easily modiﬁed when multi-
+ple samples are used. This update can leverage backprop-
+agation to perform the gradient and Hessian computation.
+Since the scaling vector st contains an online estimate of
+the diagonal of the Hessian, we call this the “variational
+online-Newton” (VON) method. VON is expected to per-
+form as well as NGVI, but does not require the gradients of
+the variational objective.
+The Hessian can be computed by using methods such as
+automatic-differentiation or the reparameterization trick.
+However, since f is a non-convex function, the Hessian
+can be negative which might make σ2 negative, in which
+case the method will break down. One could use a con-
+strained optimization method to solve this issue, but this
+might be difﬁcult to implement and execute (we discuss this
+brieﬂy in Appendix D.1). In the next section, we propose a
+simple ﬁx to this problem by using an approximation.
+3.2. Variational Online Gauss-Newton (VOGN)
+To avoid negative variances in the VON update, we propose
+to use the Generalized Gauss-Newton (GGN) approximation
+(Schraudolph, 2002; Martens, 2014; Graves, 2011):
+∇2
+θjθjf(θ) ≈1
+M
+X
+i∈M
+
+∇θjfi(θ)
+2 := ˆhj(θ),
+(9)
+where θj is the j’th element of θ. This approximation will
+always be nonnegative, therefore if the initial σ2 at t = 1 is
+positive, it will remain positive in the subsequent iterations.
+Using this approximation to update st in (8) and denoting
+the vector of ˆhj(θ) by ˆh(θ), we get,
+VOGN : st+1 = (1 −βt)st + βt ˆh(θt).
+(10)
+Using this update in VON, we get the “variational online
+Gauss-Newton” (VOGN) algorithm.
+The GGN approximation is proposed by Graves (2011)
+for mean-ﬁeld Gaussian VI to derive a fast gradient-based
+method (see Eq. (17) in his paper1). This approximation
+is very useful for our natural-gradient method since it elim-
+inates the constraint on σ2, giving VOGN an algorithmic
+advantage over VON.
+How good is this approximation? For an MLE problem,
+the approximation error of the GGN in (9) decreases as the
+model-ﬁt improves during training (Martens, 2014). For VI,
+we expect the same however, since θ are sampled from q,
+the expectation of the error is unlikely to be zero. Therefore,
+the solutions found by VOGN will typically differ from
+those found by VON, but their performances are expected
+to be similar.
+An issue with VOGN is that its implementation is not easy
+within existing deep-learning codebases. This is because
+these codebases are optimized to directly compute the sum
+of the gradients over minibatches, and do not support compu-
+tation of individual gradients as required in (9). A solution
+for such computations is discussed by Goodfellow (2015),
+but this requires additional implementation effort. Instead,
+we address this issue by using another approximation in the
+next section.
+3.3. Variational RMSprop (Vprop)
+To simplify the implementation of VOGN, we propose to
+approximate the Hessian by the gradient magnitude (GM)
+(Bottou et al., 2016):
+∇2
+θjθjf(θ) ≈
+"
+1
+M
+X
+i∈M
+∇θjfi(θ)
+#2
+= [ˆgj(θ)]2 .
+(11)
+Compared to the GGN which computes the sum of squared-
+gradients, this approximation instead computes the square
+of the sum. This approximation is also used in RMSprop
+which uses the following update given weights θt:
+RMSprop : θt+1 = θt −αt ˆg(θt)/(
+p
+¯st+1 + δ),
+(12)
+¯st+1 = (1 −βt)¯st + βt [ˆg(θt) ◦ˆg(θt)] , (13)
+where ¯st is the vector that adapts the learning rate and δ
+is a small positive scalar added to avoid dividing by zero.
+1There is a discrepancy between Eq. (17) and (12) in Graves
+(2011), however the text below Eq. (12) mentions relationship to
+FIM, from which it is clear that the GGN approximation is used.
+
+================================================================================
+PAGE 5
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+The update of ¯st uses the GM approximation to the Hessian
+(Bottou et al., 2016). Adam and AdaGrad also use this
+approximation.
+Using the GM approximation and an additional modiﬁca-
+tion in the VON update, we can make the VON update very
+similar to RMSprop. Our modiﬁcation involves taking the
+square-root over st+1 in (7) and then using the GM approxi-
+mation for the Hessian. We also use different learning rates
+αt and βt to update µ and s, respectively. The resulting
+update is very similar to the RMSprop update:
+Vprop: µt+1 = µt −αt (ˆg(θt)+˜λµt)/(√st+1 + ˜λ),
+st+1 = (1 −βt)st + βt [ˆg(θt) ◦ˆg(θt)] ,
+(14)
+where θt ∼N(θ|µt, σ2
+t) with σ2
+t := 1/[N(st + ˜λ)]. We
+call this update “Variational RMSprop” or simply “Vprop”.
+The Vprop update resembles RMSprop but with three dif-
+ferences (highlighted in red). First, the gradient in Vprop
+is evaluated at the weights θt sampled from N(θ|µt, σ2
+t).
+This is a weight-perturbation where the variance σ2
+t of
+the perturbation is obtained from the vector st that adapts
+the learning rate. The variance is also the uncertainty es-
+timates. Therefore, VI can be performed simply by using
+an RMSprop update with a few simple changes. The sec-
+ond difference between Vprop and RMSprop is that Vprop
+has an extra term ˜λµt in the update of µt which is due to
+the Gaussian prior. Finally, the third difference is that the
+constant δ in RMSprop is replaced by ˜λ.
+3.4. Analysis of the GM approximation
+It is clear that the GM approximation might not be the
+best approximation of the Hessian. Taking square of a
+sum leads to a sum with M 2 terms which, depending on
+the correlations between the individual gradients, would
+either shrink or expand the estimate. The following theorem
+formalizes this intuition. It states that, given a minibatch
+of size M, the expectation of the GM approximation is
+somewhere between the GGN and square of the full-batch
+gradient.
+Theorem 1. Denote the full-batch gradient with respect to
+θj by gj(θ) and the corresponding full-batch GGN approxi-
+mation by hj(θ). Suppose minibatches M are sampled from
+the uniform distribution p(M) over all
+ N
+M
+
+minibatches,
+and denote a minibatch gradient by ˆgj(θ; M), then the
+expected value of the GM approximation is the following,
+Ep(M)
+
+ˆgj(θ; M)2
+= whj(θ) + (1 −w)[gj(θ)]2, (15)
+where w =
+1
+M (N −M)/(N −1).
+A proof is given in Appendix G. This result clearly shows
+the bias introduced in the GM approximation and also that
+the bias increases with the minibatch size. For a minibatch
+of size M = 1, we have w = 1 and the GM is an unbiased
+estimator of the GGN, but when M = N it is purely the
+magnitude of the gradient and does not contain any second-
+order information.
+Therefore, if our focus is to obtain uncertainty estimates
+with good accuracy, VOGN with M = 1 might be a good
+choice since it is as easy as Vprop to implement. However,
+this might require a small learning-rate and converge slowly.
+Vprop with M > 1 will converge fast and is much easier
+to implement than VOGN with M > 1, but might result in
+slightly worse estimates. Using Vprop with M = 1 may
+not be as good because of the square-root2 over st.
+4. Variational Adam (Vadam)
+We now propose a natural-momentum method which will
+enable an Adam-like update.
+Momentum methods generally take the following form that
+uses Polyak’s heavy-ball method:
+θt+1 = θt + ¯αt∇θf1(θt) + ¯γt(θt −θt−1),
+(16)
+where f1 is the function we want to maximize and the
+last term is the momentum term. We propose a natural-
+momentum version of this algorithm which employs natural-
+gradients instead of the gradients. We assume q to be an
+exponential-family distribution with natural-parameter η.
+We propose the following natural-momentum method in the
+natural-parameter space:
+ηt+1 = ηt + ¯αt e∇ηLt + ¯γt(ηt −ηt−1),
+(17)
+where e∇denotes the natural-gradients in the natural-
+parameter space, i.e., the gradient scaled by the Fisher infor-
+mation matrix of q(θ).
+We show in Appendix E that, for Gaussian q(θ), we can ex-
+press the above update as a VON update with momentum3:
+µt+1 = µt −¯αt
+
+1
+st+1 + ˜λ
+
+◦
+
+∇θf(θt) + ˜λµt
+
++ ¯γt
+"
+st + ˜λ
+st+1 + ˜λ
+#
+◦(µt −µt−1), (18)
+st+1 = (1 −¯αt) st + ¯αt ∇2
+θθf(θt),
+(19)
+where θt ∼N(θ|µt, σ2
+t) with σ2
+t = 1/[N(st + ˜λ)]. This
+update is similar to (17), but here the learning rates are
+adapted. An attractive feature of this update is that it is very
+similar to Adam. Speciﬁcally the Adam update shown in
+2Note that the square-root does not affect a ﬁxed point (see Ap-
+pendix H) but it might still affect the steps taken by the algorithm.
+3This is not an exact update for (17). We make one approxima-
+tion in Appendix E to derive it.
+
+================================================================================
+PAGE 6
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+Fig. 1 can be expressed as the following adaptive version of
+(16) as shown in Wilson et al. (2017)4,
+θt+1 = θt −˜αt
+"
+1
+p
+ˆst+1 + δ
+#
+◦∇θf(θt)
++ ˜γt
+" √ˆst + δ
+p
+ˆst+1 + δ
+#
+◦(θt −θt−1), (20)
+ˆst+1 = γ2ˆst + (1 −γ2) [ˆg(θt)]2,
+(21)
+where ˜αt, ˜γt are appropriately deﬁned in terms of the
+Adam’s learning rate α and γ1: ˜αt := α (1 −γ1) / (1 −γt
+1)
+and ˜γt := γ1
+ 1 −γt−1
+1
+
+(1 −γt
+1).
+Using a similar procedure as the derivation of Vprop, we
+can express the update as an Adam-like update, which we
+call “variational Adam” or simply “Vadam”. A pseudocode
+is given in Fig. 1, where we use learning rates of the Adam
+update insteof of choosing them accoring to ¯αt and ¯γt. A
+derivation is given in Appendix E.4.
+5. Variational AdaGrad (VadaGrad)
+Vprop and Vadam perform variational inference, but they
+can be modiﬁed to perform optimization instead of inference.
+We now derive such an algorithm which turns out to be a
+variational version of AdaGrad.
+We follow Staines & Barber (2013) who consider mini-
+mization of black-box functions F(θ) via the variational
+optimization5 (VO) framework. In this framework, instead
+of directly minimizing F(θ), we minimize its expectation
+Eq [F(θ)] under a distribution q(θ) := N(θ|µ, σ2) with
+respect to µ and σ2. The main idea behind VO is that the ex-
+pectation can be used as a surrogate to the original optimiza-
+tion problem since minθ F(θ) ≤Eq [F(θ)]. The equality
+is attained when σ2 →0, i.e., all mass of N(θ|µ, σ2) is at
+the mode. The main advantage of VO is that Eq [F(θ)] is
+differentiable even when F itself is non-differentiable. This
+way we can use SG optimizers to solve such problems.
+Similarly to Vprop, we can derive an algorithm for VO
+by noting that VO can be seen as a special case of the VI
+problem (2) where the KL term is absent and F(θ) is the
+negative log-likelihood. With this in mind, we deﬁne the
+following variational objective with an additional parameter
+τ ∈[0, 1]:
+LF (µ, σ2) := −Eq [F(θ)] + τEq
+
+log p(θ)
+q(θ)
+
+.
+(22)
+The parameter τ allows us to interpolate between inference
+and optimization. When τ = 1, the objective corresponds to
+4Wilson et al. (2017) do not use the constant δ, but in Adam a
+small constant is added for numerical stability.
+5The exact conditions on F under which VO can be applied
+are also discussed by Staines & Barber (2013).
+VI with a negative log-likelihood F(θ), and when τ = 0, it
+corresponds to VO. Similar objectives have been proposed
+in existing works (Blundell et al., 2015; Higgins et al., 2016)
+where τ is used to improve convergence.
+For twice-differentiable F, we can follow a similar deriva-
+tion as Section 3, and obtain the following algorithm,
+µt+1 = µt −αt (b∇θF(θ) + τλµt)/(st+1 + τλ), (23)
+st+1 = (1 −τβt)st + βt b∇2
+θθF(θ),
+(24)
+where θt ∼N(θ|µt, σ2
+t) with σ2
+t := 1/(st + τλ). This
+algorithm is identical to the VON algorithm when τ = 1,
+but when τ = 0, we perform VO with an algorithm which
+is a diagonal version of the Variational Adaptive-Newton
+(VAN) algorithm proposed in Khan et al. (2017). By setting
+the value of τ between 0 and 1, we can interpolate between
+VO and VI. When the function is not differentiable, we can
+still compute the derivative of Eq[F(θ)] by using methods
+such as REINFORCE (Williams, 1992).
+When Hessian is difﬁcult to compute, we can employ a GM
+approximation and take the square-root as we did in Vprop.
+For τ = 0, the updates turn out to be similar to AdaGrad,
+which we call “variational AdaGrad” or simply “VadaGrad”.
+The exact updates are given in Appendix F. Unlike Vprop
+and Vadam, the scaling vector st in VadaGrad is a weighted
+sum of the past gradient-magnitudes. Therefore, the entries
+in st never decrease, and the variance estimate of VadaGrad
+never expands. This implies that it is highly likely that
+q(θ) will converge to a Dirac delta and therefore arrive at a
+minimum of F.
+6. Results
+In this section, our goal is to show that the quality of
+the uncertainty approximations obtained using our algo-
+rithms are comparable to existing methods, and compu-
+tation of uncertainty is scalable. We present results on
+Bayesian logistic regression for classiﬁcation, Bayesian
+neural networks for regression, and deep reinforcement
+learning.
+An additional result illustrating avoidance of
+local-minima using Vadam is in Appendix L. Another result
+showing beneﬁts of weight-perturbation in Vadam is in Ap-
+pendix M. The code to reproduce our results is available at
+https://github.com/emtiyaz/vadam.
+6.1. Uncertainty Estimation in Logistic Regression
+In this experiment, we compare the posterior approxima-
+tions found with our algorithms to the optimal variational
+approximation that minimizes the variational objective. For
+Bayesian logistic regression we can compute the optimal
+mean-ﬁeld Gaussian approximations using the method de-
+scribed in Marlin et al. (2011) (refer to as ‘MF-Exact’),
+and compare it to the following methods: VOGN with
+
+================================================================================
+PAGE 7
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+0
+5
+10
+15
+20
+Weight 1
+0
+5
+10
+Weight 2
+0
+1
+2
+3
+4
+10-3
+MAP
+MF-Exact
+Vadam
+VOGN-1
+(a)
+0.24
+0.28
+0.32
+Negative ELBO
+0.12
+0.14
+0.16
+LogLoss
+MF-Exact
+VOGN-1
+Vadam
+0
+10
+20
+30
+KL
+(b)
+1
+8
+16
+32
+64
+Minibatch size
+0
+2
+4
+6
+8
+10
+Symmetric KL-divergence
+VOGN-1
+Vadam
+(c)
+Figure 2. Experiments on Bayesian logistic regression showing (a) posterior approximations on a toy example, (b) performance on
+‘USPS-3v5’ measuring negative ELBO, log-loss, and the symmetric KL divergence of the posterior approximation to MF-Exact, (c)
+symmetric KL divergence of Vadam for various minibatch sizes on ‘Breast-Cancer’ compared to VOGN with a minibatch of size 1.
+minibatch size M = 1 and a momentum term (referred
+to as ‘VOGN-1’), and Vadam with M ≥1 (referred to
+as ‘Vadam’). Since our goal is to compare the accuracy
+of posterior approximations and not the speed of conver-
+gence, we run both the methods for many iterations with a
+small learning rate to make sure that they converge. We
+use three datasets: a toy dataset (N
+= 60, D = 2),
+USPS-3vs5 (N = 1781, D = 256) and Breast-Cancer
+(N = 683, D = 10). Details are in Appendix I.
+Fig. 2(a) visualizes the approximations on a two-
+dimensional toy example from Murphy (2012). The true
+posterior distribution is shown with the contour in the back-
+ground. Both, Vadam and VOGN-1 ﬁnd approximations
+that are different from MF-Exact, which is clearly due to
+differences in the type of Hessian approximations they use.
+For real datasets, we compare performances using three met-
+rics. First, the negative of the variational objective on the
+training data (the evidence lower-bound or ELBO), log-loss
+on the test data, and the symmetric KL distance between
+MF-Exact and the approximation found by a method. Fig.
+2(b) shows the results averaged over 20 random splits of
+the USPS-3vs5 dataset. ELBO and log-loss are compara-
+ble for all methods, although Vadam does slightly worse
+on ELBO and VOGN-1 has slightly higher variance for
+log-loss. However, performance on the KL distance clearly
+shows the difference in the quality of posterior approxima-
+tions. VOGN-1 performs quite well since it uses an unbiased
+approximation of the GNN. Vadam does worse due to the
+bias introduced in the GM approximation with minibatch
+M > 1, as indicated by Theorem 1.
+Fig. 2(c) further shows the effect of M where, for each M,
+we plot results for 20 random initializations on one split
+of the Breast-Cancer dataset. As we decrease M, Vadam’s
+performance gets better, as expected. For M = 1, it closely
+matches VOGN-1. The results are still different because
+Vadam does not reduce to VOGN-1, even when M = 1 due
+to the use of the square-root over st.
+6.2. Uncertainty Estimation in Neural Network
+We show results on the standard UCI benchmark. We repeat
+the experimental setup used in Gal & Ghahramani (2016).
+Following their work, we use a neural network with one
+hidden layer, 50 hidden units, and ReLU activation func-
+tions. We use the 20 splits of the data provided by Gal
+& Ghahramani (2016) for training and testing. We use
+Bayesian optimization to select the prior precision λ and
+noise precision of the Gaussian likelihood. Further details
+of the experiments are given in Appendix J.
+We compare Vadam to MC-Dropout (Gal & Ghahramani,
+2016) using the results reported in Gal & Ghahramani
+(2016). We also compare to an SG method using the repa-
+rameterization trick and the Adam optimizer (referred to as
+‘BBVI’). For a fair comparison, the Adam optimizer is run
+with the same learning rates as Vadam, although these can
+be tuned further to get better performance.
+Table 1 shows the performance in terms of the test RMSE
+and the test log-likelihood. The better method out of BBVI
+and Vadam is shown in boldface found using a paired t-test
+with p-value > 0.01. Both methods perform comparably,
+which supports our conclusion, however, MC-Dropout out-
+performs both the methods. We also ﬁnd that VOGN shows
+similar results to Vadam and BBVI (we omit the results due
+to lack of space). The convergence plots for the ﬁnal runs is
+given in Appendix J.
+For many tasks, we ﬁnd that VOGN and Vadam converge
+much faster than BBVI. An example is shown in Figure 3
+(see the ﬁrst 3 ﬁgures in the left; details are in Appendix J).
+
+================================================================================
+PAGE 8
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+Table 1. Performance comparisons for BNN regression. The better method out of BBVI and Vadam is shown in boldface according to a
+paired t-test with p-value> 0.01. Both methods perform comparably but MC-Dropout outperforms them.
+Test RMSE
+Test log-likelihood
+Dataset
+N
+D
+MC-Dropout
+BBVI
+Vadam
+MC-Dropout
+BBVI
+Vadam
+Boston
+506 13
+2.97 ± 0.19
+3.58 ± 0.21
+3.93 ± 0.26
+-2.46 ± 0.06
+-2.73 ± 0.05
+-2.85 ± 0.07
+Concrete
+1030
+8
+5.23 ± 0.12
+6.14 ± 0.13
+6.85 ± 0.09
+-3.04 ± 0.02
+-3.24 ± 0.02
+-3.39 ± 0.02
+Energy
+768
+8
+1.66 ± 0.04
+2.79 ± 0.06
+1.55 ± 0.08
+-1.99 ± 0.02
+-2.47 ± 0.02
+-2.15 ± 0.07
+Kin8nm
+8192
+8
+0.10 ± 0.00
+0.09 ± 0.00
+0.10 ± 0.00
+0.95 ± 0.01
+0.95 ± 0.01
+0.76 ± 0.00
+Naval
+11934 16
+0.01 ± 0.00
+0.00 ± 0.00
+0.00 ± 0.00
+3.80 ± 0.01
+4.46 ± 0.03
+4.72 ± 0.22
+Power
+9568
+4
+4.02 ± 0.04
+4.31 ± 0.03
+4.28 ± 0.03
+-2.80 ± 0.01
+-2.88 ± 0.01
+-2.88 ± 0.01
+Wine
+1599 11
+0.62 ± 0.01
+0.65 ± 0.01
+0.66 ± 0.01
+-0.93 ± 0.01
+-1.00 ± 0.01
+-1.01 ± 0.01
+Yacht
+308
+6
+1.11 ± 0.09
+2.05 ± 0.06
+1.32 ± 0.10
+-1.55 ± 0.03
+-2.41 ± 0.02
+-1.70 ± 0.03
+0
+2000
+4000
+Iteration
+0.5
+1.0
+1.5
+2.0
+Test log2loss
+M = 1, S = 1
+0
+2000
+4000
+Iteration
+0.5
+1.0
+1.5
+2.0
+Test log2loss
+M = 1, S = 16
+0
+2000
+4000
+Iteration
+0.5
+1.0
+1.5
+2.0
+Test log2loss
+M = 128, S = 16
+BBVI
+Vadam
+VOGN
+0
+500
+1000
+1500
+2000
+2500
+3000
+Time step (x1000)
+−1000
+0
+1000
+2000
+3000
+4000
+5000
+Cumulative rewards
+Vadam
+VadaGrad
+SGD-Plain
+SGD-Explore
+Figure 3. The ﬁrst 3 ﬁgures in the left show results on the Australian-Scale dataset using a neural network with a hidden layer of 64 units
+for different minibatch sizes M and number of MC samples S. We see that VOGN converges the fastest, and Vadam too performs well
+for M = 1. The rightmost ﬁgure shows results for exploration in deep RL where Vadam and VadaGrad outperform SGD-based methods.
+We have observed similar trends on other datasets.
+6.3. Exploration in Deep Reinforcement Learning
+A good exploration strategy is crucial in reinforcement learn-
+ing (RL) since the data is sequentially collected. We show
+that weight-perturbation in Vadam improves exploration
+in RL. Due to space constraints, we only provide a brief
+summary of our results, and give details in Appendix K.
+We consider the deep deterministic policy gradient (DDPG)
+method for the Half-Cheetah task using a two-layer neural
+networks with 400 and 300 ReLU hidden units (Lillicrap
+et al., 2015). We compare Vadam and VadaGrad to two
+SGD methods, one of which does exploration (referred to
+as ‘SGD-Explore’), and the other does not (referred to as
+‘SGD-plain’). The rightmost plot in Figure 3 shows the
+cumulative rewards (higher is better) of each method against
+training iterations. VadaGrad and Vadam clearly learn faster
+than both SGD-Plain and SGD-Explore. We also compare
+the performances against Adam variants of SGD-Plain and
+SGD-Explore. Their results, given in the Appendix K, show
+that Vadam and VadaGrad still learn faster, but only in the
+beginning and Adam based methods can catch up quickly.
+This suggests that the exploration strategy has a high impact
+on the early learning performance in the Half-Cheetah task,
+and the effect of good exploration decreases over time as
+the agent collect more informative training samples.
+7. Discussion
+In this paper, we present new VI algorithms which are as
+simple to implement and execute as algorithms for MLE.
+We obtain them by using a series of approximations and a
+natural momentum method for a natural-gradient VI method.
+The resulting algorithms can be implemented within Adam
+with minimal changes. Our empirical ﬁndings conﬁrm that
+our proposed algorithms obtain comparable uncertainty esti-
+mates to existing VI methods, but require less computational
+and implementation effort6.
+An interesting direction we hope to pursue in the future is
+to generalize our natural-gradient approach to other types
+of approximation, e.g., exponetial-family distributions and
+their mixtures. We would also like to further explore the
+application to areas such as RL and stochastic optimization.
+6We made many new changes in this camera-ready version of
+the paper. A list of the changes is given in Appendix A.
+
+================================================================================
+PAGE 9
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+Acknowledgements
+We thank the anonymous reviewers for their feedback. We
+greatly appreciate many insightful discussions with Aaron
+Mishkin (UBC) and Frederik Kunstner (EPFL), and also
+thank them for their help on carrying out experiments and re-
+viewing the manuscript. We would also like to thank Roger
+Grosse and David Duvenaud from the University of Toronto
+for useful discussions. We would like to thank Zuozhu Liu
+(SUTD, Singapore) for his help with the experiment on deep
+RL and logistic regression. Finally, we are thankful for the
+RAIDEN computing system at the RIKEN Center for AI
+Project, which we extensively used for our experiments.
+References
+Amari, S. Information geometry and its applications. Springer,
+2016.
+Anderson, J. R. and Peterson, C. A mean ﬁeld theory learning
+algorithm for neural networks. Complex Systems, 1:995–1019,
+1987.
+Balan, A. K., Rathod, V., Murphy, K. P., and Welling, M. Bayesian
+dark knowledge. In Advances in Neural Information Processing
+Systems, pp. 3438–3446, 2015.
+Barber, D. and Bishop, C. M. Ensemble learning in Bayesian neu-
+ral networks. Generalization in Neural Networks and Machine
+Learning, 168:215–238, 1998.
+Bishop, C. M. Pattern Recognition and Machine Learning. 2006.
+Blundell, C., Cornebise, J., Kavukcuoglu, K., and Wierstra, D.
+Weight uncertainty in neural networks. In International Confer-
+ence on Machine Learning, pp. 1613–1622, 2015.
+Bottou, L., Curtis, F. E., and Nocedal, J. Optimization methods for
+large-scale machine learning. arXiv preprint arXiv:1606.04838,
+2016.
+Brockman, G., Cheung, V., Pettersson, L., Schneider, J., Schulman,
+J., Tang, J., and Zaremba, W. OpenAI Gym, 2016.
+Chaudhari, P., Choromanska, A., Soatto, S., LeCun, Y., Bal-
+dassi, C., Borgs, C., Chayes, J. T., Sagun, L., and Zecchina, R.
+Entropy-sgd: Biasing gradient descent into wide valleys. In
+International Conference on Learning Representations, 2016.
+Cochran, W. G. Sampling Techniques, 3rd Edition. John Wiley,
+1977. ISBN 0-471-16240-X.
+Denker, J. S. and Lecun, Y. Transforming neural-net output levels
+to probability distributions. In Advances in Neural Information
+Processing Systems, pp. 853–859, 1991.
+Duchi, J., Hazan, E., and Singer, Y. Adaptive subgradient methods
+for online learning and stochastic optimization. Journal of
+Machine Learning Research, 12:2121–2159, 2011.
+Fortunato, M., Azar, M. G., Piot, B., Menick, J., Osband, I., Graves,
+A., Mnih, V., Munos, R., Hassabis, D., Pietquin, O., et al.
+Noisy networks for exploration. In International Conference on
+Learning Representations, 2018.
+Gal, Y. Uncertainty in Deep Learning. PhD thesis, University of
+Cambridge, 2016.
+Gal, Y. and Ghahramani, Z. Dropout as a Bayesian approximation:
+Representing model uncertainty in deep learning. In Interna-
+tional Conference on Machine Learning, pp. 1050–1059, 2016.
+Goodfellow, I. Efﬁcient Per-Example Gradient Computations.
+ArXiv e-prints, October 2015.
+Graves, A. Practical variational inference for neural networks.
+In Advances in Neural Information Processing Systems, pp.
+2348–2356, 2011.
+Hasenclever, L., Webb, S., Lienart, T., Vollmer, S., Lakshmi-
+narayanan, B., Blundell, C., and Teh, Y. W.
+Distributed
+Bayesian learning with stochastic natural gradient expectation
+propagation and the posterior server. Journal of Machine Learn-
+ing Research, 18:1–37, 2017.
+Hazan, E., Levy, K. Y., and Shalev-Shwartz, S. On graduated opti-
+mization for stochastic non-convex problems. In International
+Conference on Machine Learning, pp. 1833–1841, 2016.
+Hensman, J., Rattray, M., and Lawrence, N. D. Fast variational
+inference in the conjugate exponential family. In Advances in
+Neural Information Processing Systems, pp. 2888–2896, 2012.
+Hernandez-Lobato, J. M. and Adams, R. Probabilistic backprop-
+agation for scalable learning of Bayesian neural networks. In
+International Conference on Machine Learning, pp. 1861–1869,
+2015.
+Higgins, I., Matthey, L., Pal, A., Burgess, C., Glorot, X., Botvinick,
+M., Mohamed, S., and Lerchner, A. beta-VAE: Learning basic
+visual concepts with a constrained variational framework. In
+International Conference on Learning Representations, 2016.
+Hinton, G. E. and Van Camp, D. Keeping the neural networks
+simple by minimizing the description length of the weights.
+In Annual Conference on Computational Learning Theory, pp.
+5–13, 1993.
+Khan, M. E. and Lin, W. Conjugate-computation variational infer-
+ence: converting variational inference in non-conjugate models
+to inferences in conjugate models. In International Conference
+on Artiﬁcial Intelligence and Statistics, pp. 878–887, 2017.
+Khan, M. E., Babanezhad, R., Lin, W., Schmidt, M., and Sugiyama,
+M.
+Faster stochastic variational inference using proximal-
+gradient methods with general divergence functions. In Proceed-
+ings of the Conference on Uncertainty in Artiﬁcial Intelligence,
+2016.
+Khan, M. E., Lin, W., Tangkaratt, V., Liu, Z., and Nielsen, D.
+Variational Adaptive-Newton Method for Explorative Learning.
+ArXiv e-prints, November 2017.
+Kingma, D. and Ba, J. Adam: A method for stochastic optimiza-
+tion. In International Conference on Learning Representations,
+2015.
+Leordeanu, M. and Hebert, M. Smoothing-based optimization. In
+Computer Vision and Pattern Recognition, pp. 1–8, 2008.
+Li, C., Chen, C., Carlson, D. E., and Carin, L. Preconditioned
+stochastic gradient langevin dynamics for deep neural networks.
+In AAAI Conference on Artiﬁcial Intelligence, pp. 4–10, 2016.
+
+================================================================================
+PAGE 10
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+Lillicrap, T. P., Hunt, J. J., Pritzel, A., Heess, N., Erez, T., Tassa,
+Y., Silver, D., and Wierstra, D. Continuous control with deep
+reinforcement learning. CoRR, abs/1509.02971, 2015.
+Louizos, C. and Welling, M. Structured and efﬁcient variational
+deep learning with matrix gaussian posteriors. In International
+Conference on Machine Learning, pp. 1708–1716, 2016.
+MacKay, D. J. Information theory, inference and learning algo-
+rithms. Cambridge university press, 2003.
+Mandt, S., Hoffman, M. D., and Blei, D. M. Stochastic gradient
+descent as approximate Bayesian inference. Journal of Machine
+Learning Research, 18:1–35, 2017.
+Marlin, B., Khan, M., and Murphy, K. Piecewise bounds for
+estimating Bernoulli-logistic latent Gaussian models. In Inter-
+national Conference on Machine Learning, 2011.
+Martens, J. New insights and perspectives on the natural gradient
+method. arXiv preprint arXiv:1412.1193, 2014.
+Mobahi, H. and Fisher III, J. W. A theoretical analysis of optimiza-
+tion by Gaussian continuation. In AAAI Conference on Artiﬁcial
+Intelligence, pp. 1205–1211, 2015.
+Murphy, K. P. Machine Learning: A Probabilistic Perspective.
+The MIT Press, 2012. ISBN 0262018020, 9780262018029.
+Neal, R. M. Bayesian learning for neural networks. PhD thesis,
+University of Toronto, 1995.
+Opper, M. and Archambeau, C. The variational Gaussian approxi-
+mation revisited. Neural Computation, 21(3):786–792, 2009.
+Plappert, M., Houthooft, R., Dhariwal, P., Sidor, S., Chen, R. Y.,
+Chen, X., Asfour, T., Abbeel, P., and Andrychowicz, M. Param-
+eter space noise for exploration. In International Conference
+on Learning Representations, 2018.
+Ranganath, R., Gerrish, S., and Blei, D. M. Black box variational
+inference. In International conference on Artiﬁcial Intelligence
+and Statistics, pp. 814–822, 2014.
+Raskutti, G. and Mukherjee, S. The information geometry of
+mirror descent. IEEE Transactions on Information Theory, 61
+(3):1451–1457, 2015.
+Rezende, D. J., Mohamed, S., and Wierstra, D. Stochastic back-
+propagation and approximate inference in deep generative mod-
+els. In International Conference on Machine Learning, pp.
+1278–1286, 2014.
+Ritter, H., Botev, A., and Barber, D. A scalable laplace approx-
+imation for neural networks. In International Conference on
+Learning Representations, 2018.
+Robert, C. P. and Casella, G. Monte Carlo Statistical Methods
+(Springer Texts in Statistics). Springer-Verlag New York, Inc.,
+Secaucus, NJ, USA, 2005. ISBN 0387212396.
+R¨uckstieß, T., Sehnke, F., Schaul, T., Wierstra, D., Sun, Y.,
+and Schmidhuber, J. Exploring parameter space in reinforce-
+ment learning.
+Paladyn, 1(1):14–24, 2010.
+doi: 10.2478/
+s13230-010-0002-4.
+Salimans, T., Knowles, D. A., et al.
+Fixed-form variational
+posterior approximation through stochastic linear regression.
+Bayesian Analysis, 8(4):837–882, 2013.
+Saul, L. K., Jaakkola, T., and Jordan, M. I. Mean ﬁeld theory
+for sigmoid belief networks. Journal of Artiﬁcial Intelligence
+Research, 4:61–76, 1996.
+Schraudolph, N. N. Fast curvature matrix-vector products for
+second-order gradient descent. Neural computation, 14(7):1723–
+1738, 2002.
+Silver, D., Lever, G., Heess, N., Degris, T., Wierstra, D., and
+Riedmiller, M. A. Deterministic policy gradient algorithms. In
+Proceedings of the 31th International Conference on Machine
+Learning, ICML 2014, Beijing, China, 21-26 June 2014, pp.
+387–395, 2014.
+Staines, J. and Barber, D. Optimization by variational bounding.
+In European Symposium on Artiﬁcial Neural Networks, 2013.
+Sun, S., Chen, C., and Carin, L. Learning structured weight uncer-
+tainty in Bayesian neural networks. In International Conference
+on Artiﬁcial Intelligence and Statistics, pp. 1283–1292, 2017.
+Tieleman, T. and Hinton, G. Lecture 6.5-RMSprop: Divide the gra-
+dient by a running average of its recent magnitude. COURSERA:
+Neural Networks for Machine Learning 4, 2012.
+Wierstra, D., Schaul, T., Glasmachers, T., Sun, Y., Peters, J., and
+Schmidhuber, J. Natural evolution strategies. Journal of Ma-
+chine Learning Research, 15(1):949–980, 2014.
+Williams, R. J. Simple statistical gradient-following algorithms
+for connectionist reinforcement learning. Machine learning, 8
+(3-4):229–256, 1992.
+Wilson, A. C., Roelofs, R., Stern, M., Srebro, N., and Recht, B.
+The marginal value of adaptive gradient methods in machine
+learning. In Advances in Neural Information Processing Sys-
+tems, pp. 4151–4161, 2017.
+Zhang, G., Sun, S., Duvenaud, D. K., and Grosse, R. B. Noisy
+natural gradient as variational inference.
+arXiv preprint
+arXiv:1712.02390, 2018.
+Zhou, E. and Hu, J. Gradient-based adaptive stochastic search for
+non-differentiable optimization. IEEE Transactions on Auto-
+matic Control, 59(7):1818–1832, 2014.
+
+================================================================================
+PAGE 11
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+A. Changes in the Camera-Ready Version Compared to the Submitted Version
+• Taking reviewer’s suggestions into account, we changed the title of our paper. The title of our submitted version was
+“Vadam: Fast and Scalable Variational Inference by Perturbing Adam”.
+• In the submitted version, we motivated our approach based on its ease of implementation. In the new version, we
+changed the motivation to make VI as easy to implement and execute as MLE.
+• In the new version, we have added a separate section on related work.
+• We improved the discussion of our approximation methods, and added an error analysis.
+• Overall conclusions of our paper have also slightly changed in the new version. The new conclusions suggest that there
+is a trade-off between the ease-of-implementation and quality of uncertainty approximation.
+• As per reviewers suggestions, we also made major improvements in our experiment results.
+– We added test log-likelihood in the BNN results. We changed the hyperparameter selection from grid search
+to Bayesian optimization. We removed two methods from the table, namely PBP and VIG, since they use
+different splits compared to our setting. We improved the performance of BBVI by using better initialization and
+learning rates. We corrected a scaling problem with our Vadam method. The new method gives a slightly worse
+performance than the results present in the submitted version.
+– We added a logistic regression experiment where we evaluate the quality of uncertainty estimates.
+– We added the details of the RL experiments which we forgot to add in the submitted version. We also added a
+comparison to Adam-based methods in the appendix for the RL experiment.
+– We removed an unclear result about reducing overﬁtting.
+• We added an additional result comparing VOGN with Vadam and BBVI on Bayesian neural network.
+B. Review of Natural-Gradient Variational Inference
+Khan & Lin (2017) propose a natural-gradient method for variational inference. In this section, we brieﬂy discuss this
+method.
+Denote the variational objective by L(η) for the variational distribution qη(θ) which takes an exponential-family form with
+natural-parameter η. The objective is given as follows:
+L(η) :=
+N
+X
+i=1
+Eq [log p(Di|θ)] + Eq
+
+log p(θ)
+qη(θ)
+
+.
+(25)
+We assume that the exponential-family is in minimal representation, which ensures that there is a one-to-one mapping
+between the natural parameter η and the expectation parameter, denoted by m. Therefore, it is possible to express L(η) in
+terms of m. We denote this new objective by L∗(m) := L(η). We can also reparameterize qη in terms of m and denote it
+by qm.
+Natural-gradient methods exploit the Riemannian geometry of q(θ) by scaling the gradient by the inverse of the Fisher
+information matrix. The method of Khan & Lin (2017) simpliﬁes the update by avoiding a direct computation of the
+FIM. This is made possible due to a relationship between the natural parameter η and the expectation parameter m of an
+exponential-family distribution. The relationship dictates that the natural gradient with respect to η is equal to the gradient
+with respect to m. This is stated below where FIM is denoted by F(η),
+F(η)−1∇ηL(η) = ∇mL∗(m),
+(26)
+This relationship has been discussed in the earlier work of Hensman et al. (2012) and can also be found in Amari (2016).
+The method of Khan & Lin (2017) exploits this result within a mirror descent framework. They propose to use a mirror-
+descent update in the expectation- parameter space which is equivalent to the natural-gradient update in the natural-parameter
+space. Therefore, the natural-gradient update can be performed by using the gradient with respect to the expectation
+parameter. We give a formal statement below.
+
+================================================================================
+PAGE 12
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+Theorem 2. Consider the following mirror-descent step:
+mt+1 = arg min
+m
+⟨m, −∇mL∗(mt)⟩+ 1
+βt
+DKL[qm(θ) ∥qmt(θ)],
+(27)
+where DKL[· ∥·] is the Kullback-Leibler divergence and βt is the learning rate in iteration t. Each step of this mirror
+descent update is equivalent to the following natural-gradient descent in the natural-parameter space:
+ηt+1 = ηt + βtF(ηt)−1∇ηL(ηt)
+(28)
+A formal proof of this statement can be found in Raskutti & Mukherjee (2015).
+Using (26), the natural-gradient update above can be simply written as the following:
+ηt+1 = ηt + βt∇mL∗(mt)
+(29)
+which involves computing the gradient with respect to m but taking a step in the natural-parameter space.
+As we show in the next section, the above relationship enables us to derive a simple natural-gradient update because, for a
+Gaussian distribution, the gradient with respect to m leads to a simple update.
+C. Derivation of Natural-Gradient Updates for Gaussian Mean-Field Variational Inference
+In this section, we derive the natural-gradient update for the Gaussian approximation qη(θ) := N(θ|µ, Σ) with mean µ
+and covariance matrix Σ. In the end, we will make the mean-ﬁeld approximation: Σ = diag(σ2) to get the ﬁnal update.
+We start by deﬁning the natural and expectation parameters of a Gaussian:
+η(1) := Σ−1µ,
+η(2) = −1
+2Σ−1
+(30)
+m(1) := Eq(θ) = µ,
+M(2) = Eq(θθ⊤) = µµ⊤+ Σ.
+(31)
+Now we will express the gradient with respect to these expectation parameters in terms of the gradients with respect to µ
+and Σ using the chain rule (see Appendix B.1 in Khan & Lin (2017) for a derivation):
+∇m(1)L∗= ∇µL −2 [∇ΣL] µ,
+(32)
+∇M (2)L∗= ∇ΣL.
+(33)
+Next, using the deﬁnition of natural parameters, we can rewrite (29) in terms of µ and Σ (here ∇xLt implies that it is
+gradient of the variational objective with respect to a variable x at x = xt):
+Σ−1
+t+1 = Σ−1
+t
+−2βt [∇ΣLt]
+(34)
+µt+1 = Σt+1
+
+Σ−1
+t µt + βt (∇µLt −2 [∇ΣLt] µt)
+
+(35)
+= Σt+1
+
+Σ−1
+t µt + βt∇µLt −2βt [∇ΣLt] µt
+
+(36)
+= Σt+1
+ Σ−1
+t
+−2βt [∇ΣLt]
+
+µt + βt∇µLt
+
+(37)
+= Σt+1
+
+Σ−1
+t+1µt + βt∇µLt
+
+(38)
+= µt + βtΣt+1 [∇µLt] .
+(39)
+In summary, the natural-gradient update is
+Σ−1
+t+1 = Σ−1
+t
+−2βt [∇ΣLt] ,
+(40)
+µt+1 = µt + βtΣt+1 [∇µLt] .
+(41)
+By considering a Gaussian mean-ﬁeld VI with a diagonal covariance: Σ = diag(σ2), we obtain
+σ−2
+t+1 = σ−2
+t
+−2βt [∇σ2Lt] ,
+(42)
+µt+1 = µt + βtσ2
+t+1 ◦[∇µLt] .
+(43)
+
+================================================================================
+PAGE 13
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+In update (5), we use stochastic gradients instead of exact gradients.
+Note that there is an explicit constraint in the above update, i.e., the precision σ−2 needs to be positive at every step. The
+learning rate can be adapted to make sure that the constraint is always satisﬁed. We discuss this method in Appendix D.1.
+Another option is to make an approximation, such as a Gauss-Newton approximation, to make sure that this constraint is
+always satisﬁed. We make this assumption in one of our methods called Variational Online Gauss-Newton Method.
+D. Derivation of the Variational Online-Newton method (VON)
+In this section, we derive the variational online-Newton (VON) method proposed in Section 3. We will modify the NGVI
+update in (41).
+The variational lower-bound in (25) can be re-expressed as
+L(µ, Σ) := Eq [−Nf(θ) + log p(θ) −log q(θ)] ,
+(44)
+where f(θ) = −1
+N
+PN
+i=1 log p(Di|θ). To derive VON, we use the Bonnet’s and Price’s theorems (Opper & Archambeau,
+2009; Rezende et al., 2014) to express the gradients of the expectation of f(θ) with respect to µ and Σ in terms of the
+gradient and Hessian of f(θ), i.e.,
+∇µEq [f(θ)] = Eq [∇θf(θ)] := Eq [g(θ)] ,
+(45)
+∇ΣEq [f(θ)] = 1
+2Eq
+
+∇2
+θθf(θ)
+
+:= 1
+2Eq [H(θ)] ,
+(46)
+where g(θ) := ∇θf(θ) and H(θ) := ∇2
+θθf(θ) denote the gradient and Hessian of f(θ), respectively. Using these, we can
+rewrite the gradients of L required in the NGVI update in (41) as
+∇µL = ∇µEq [−Nf(θ) + log p(θ) −log q(θ)]
+(47)
+= −(Eq [N∇θf(θ)] + λµ)
+(48)
+= −(Eq [Ng(θ)] + λµ) ,
+(49)
+∇ΣL = 1
+2Eq
+
+−N∇2
+θθf(θ)
+
+−1
+2λI + 1
+2Σ−1
+(50)
+= 1
+2Eq [−NH(θ)] −1
+2λI + 1
+2Σ−1,
+(51)
+By substituting these into the NGVI update of (41) and then approximating the expectation by one Monte-Carlo sample
+θt ∼N(θ|µt, Σt), we get the following update:
+µt+1 = µt −βt Σt+1 [Ng(θt) + λµt] ,
+(52)
+Σ−1
+t+1 = (1 −βt)Σ−1
+t
++ βt [NH(θt) + λI] .
+(53)
+By deﬁning a matrix St := (Σ−1
+t
+−λI)/N, we get the following:
+VON (Full-covariance): µt+1 = µt −βt (St+1 + λI/N)−1 (g(θt) + λµt/N) ,
+St+1 = (1 −βt)St + βt H(θt),
+(54)
+where θt ∼N(θ|µt, Σt) with Σt = [N(St + λI/N)]−1. We refer to this update as the Variational Online-Newton (VON)
+method because it resembles a regularized version of online Newton’s method where the scaling matrix is estimated online
+using the Hessians.
+For the mean-ﬁeld variant, we can use a diagonal Hessian:
+VON: µt+1 = µt −βt
+
+g(θt) + ˜λµt
+
+/
+
+st+1 + ˜λ
+
+,
+st+1 = (1 −βt)st + βt diag(H(θt)),
+(55)
+where a/b denote the element-wise division operation between vectors a and b, and we have deﬁned ˜λ = λ/N, and
+θt ∼N(θ|µt, diag(σ2
+t)) with σ2
+t = 1/[N(st + ˜λ)].
+By replacing g and H by their stochastic estimates, we obtain the VON update shown in (8) of the main text.
+
+================================================================================
+PAGE 14
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+D.1. Hessian Approximation Using the Reparameterization Trick
+In this section we brieﬂy discuss an alternative Hessian approximation approach for mean-ﬁeld VI beside the generalized
+Gauss-Newton and gradient magnitude which are discussed in the main paper. This approach is based on the reparameteriza-
+tion trick for the expectation of function over a Gaussian distribution. By using the identity in (45) for the mean-ﬁeld case,
+we can derive a Hessian approximation using this:
+Eq
+
+∇2
+θθf(θ)
+
+= 2∇σ2Eq[f(θ)],
+(56)
+= 2∇σ2EN(ϵ|0,I) [f(µ + σϵ)]
+(57)
+= 2EN(ϵ|0,I) [∇σ2f(µ + σϵ)]
+(58)
+= EN(ϵ|0,I) [∇θf(θ)ϵ/σ]
+(59)
+≈ˆg(θ) (ϵ/σ) ,
+(60)
+where ϵ ∼N(ϵ|0, I) and θ = µ+σϵ. By deﬁning st := σ−2
+t
+−λ, we can write the VON update using the reparameterization
+trick Hessian approximation as
+VON (Reparam): µt+1 = µt −αt
+
+ˆg(θt) + ˜λµt
+
+/
+
+st+1 + ˜λ
+
+(61)
+st+1 = (1 −βt)st + βt [ˆg(θt)(ϵt/σt)] ,
+(62)
+where ϵt ∼N(ϵ|0, I) and θt = µt + ϵt/
+q
+N(st + ˜λ).
+One major issue with this approximation is that it might have a high variance and st may be negative. To make sure that
+st > 0 for all t, we can use a simple back-tracking method described below. Denote element d of s as sd and simplify
+notation by denoting hd to be the d’th element of ˆg(θ) (ϵ/σ). For s to remain positive, we need sd + βthd > 0, ∀d. As hd
+can become negative, a too large value for βt will move s out of the feasible set. We thus have to ﬁnd the largest value we
+can set βt to such that s is still in the feasible set. Let I denote the indices d for which sd + βthd ≤0. We can ensure that s
+stays in the feasible set by setting
+βt = min
+
+β0, δ min
+d∈I
+sd
+|hd|
+
+,
+(63)
+where β0 is the maximum learning rate and 0 < δ < 1 is a constant to keep s strictly within the feasible set (away from the
+borders). However, this back-tracking method may be computationally expensive and is not trivial to implement within the
+RMSProp and Adam optimizers.
+E. Derivation of Vadam
+E.1. Adam as an Adaptive Heavy-Ball Method
+Consider the following update of Adam (in the pseudocode in the main text, we used γ2 = 1 −β):
+Adam: ut+1 = γ1ut + (1 −γ1)ˆg(θt)
+st+1 = (1 −β)st + β [ˆg(θt)]2
+ˆut+1 = ut+1/(1 −γt
+1)
+ˆst+1 = st+1/(1 −(1 −β)t)
+θt+1 = θt −α ˆut+1/(
+p
+ˆst+1 + δ),
+(64)
+This update can be expressed as the following adaptive version of the Polyak’s heavy ball7 method as shown in Wilson et al.
+(2017),
+θt+1 = θt −¯αt
+"
+1
+p
+ˆst+1 + δ
+#
+ˆg(θt) + ¯γt
+" √ˆst + δ
+p
+ˆst+1 + δ
+#
+(θt −θt−1),
+(65)
+7Wilson et al. (2017) do not add the constant δ in √st but in Adam a small constant is added.
+
+================================================================================
+PAGE 15
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+where ¯αt, ¯γt are appropriately deﬁned in terms of γ1 as shown below:
+¯αt := α1 −γ1
+1 −γt
+1
+,
+¯γt := γ1
+1 −γt−1
+1
+1 −γt
+1
+(66)
+We will now show that, by using natural gradients in the Polyak’s heavy ball, we get an update that is similar to (65). This
+allows us to implement our approximated NGVI methods by using Adam.
+E.2. Natural Momentum for Natural Gradient VI
+We propose the following update:
+ηt+1 = ηt + ¯αt e∇ηLt + ¯γt(ηt −ηt−1),
+(67)
+We can show that (67) can be written as the following mirror descent extension of (27),
+mt+1 = arg min
+m
+⟨m, −∇mL∗(mt)⟩+ 1
+βt
+DKL[qm(θ) ∥qmt(θ)] −αt
+βt
+DKL[qm(θ) ∥qmt−1(θ)],
+(68)
+where L∗refers to the variational lower-bound deﬁned in Appendix B, and αt and βt are two learning rates deﬁned in terms
+of ¯αt and ¯γt. The last term here is a natural momentum term, which is very similar to the momentum term in the heavy-ball
+methods. For example, (16) can be written as the following optimization problem:
+min
+θ
+θT ∇θf1(θt) + 1
+βt
+∥θ −θt∥2 −αt
+βt
+∥θ −θt−1∥2.
+(69)
+In our natural-momentum method, the Euclidean distance is replaced by a KL divergence, which explains the name
+natural-momentum.
+Equivalence between (68) to (67) can be established by directly taking the derivative, setting it to zero, and simplifying:
+−∇mL∗(mt) + 1
+βt
+(ηt+1 −ηt) −αt
+βt
+(ηt+1 −ηt−1) = 0
+(70)
+⇒ηt+1 =
+1
+1 −αt
+ηt +
+βt
+1 −αt
+∇mL∗(mt) −
+αt
+1 −αt
+ηt−1,
+(71)
+= ηt +
+βt
+1 −αt
+∇mL∗(mt) +
+αt
+1 −αt
+(ηt −ηt−1),
+(72)
+where we use the fact that gradient of the KL divergence with respect to m is qual to the difference between the natural
+parameters of the distributions (Raskutti & Mukherjee, 2015; Khan & Lin, 2017). Noting that the gradient with respect to m
+is the natural-gradient with respect to η. Therefore, deﬁning ¯αt := βt/(1 −αt) and ¯γt := αt/(1 −αt), we establish that
+mirror-descent is equivalent to the natural-momentum approach we proposed.
+E.3. NGVI with Natural Momentum for Gaussian Approximations
+We will now derive the update for a Gaussian approximation q(θ) := N(θ|µ, Σ).
+Recalling that the mean parameters of a Gaussian q(θ) = N(θ|µ, Σ) are m(1) = µ and M(2) = Σ + µµT . Similarly to
+Appendix C, By using the chain rule, we can express the gradient ∇mL∗in terms of µ and Σ as
+∇m(1)L∗= ∇µL −2 [∇ΣL] µ,
+(73)
+∇M (2)L∗= ∇ΣL.
+(74)
+Using the natural parameters of a Gaussian deﬁned as η(1) = Σ−1µ and η(2) = −1
+2Σ−1, we can rewrite the update (72) in
+terms of the update for µ and Σ. First, the update for Σ is obtained by plugging η(2) = −1
+2Σ−1 into (72):
+Σ−1
+t+1 =
+1
+1 −αt
+Σ−1
+t
+−
+αt
+1 −αt
+Σ−1
+t−1 −
+2βt
+1 −αt
+[∇ΣLt] .
+(75)
+
+================================================================================
+PAGE 16
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+Now, for µ, we ﬁrst plugging η(1) = Σ−1µ into (72) and then rearrange the update to express some of the terms as Σt+1:
+Σ−1
+t+1µt+1 =
+1
+1 −αt
+Σ−1
+t µt −
+αt
+1 −αt
+Σ−1
+t−1µt−1 +
+βt
+1 −αt
+(∇µLt −2 [∇ΣLt] µt)
+(76)
+=
+1
+1 −αt
+Σ−1
+t µt −
+αt
+1 −αt
+Σ−1
+t−1µt−1 +
+βt
+1 −αt
+(∇µLt −2 [∇ΣLt] µt) +
+αt
+1 −αt
+ Σ−1
+t−1µt −Σ−1
+t−1µt
+
+(77)
+=
+
+1
+1 −αt
+Σ−1
+t
+−
+αt
+1 −αt
+Σ−1
+t−1 −
+2βt
+1 −αt
+[∇ΣLt]
+
+µt +
+βt
+1 −αt
+∇µLt +
+αt
+1 −αt
+Σ−1
+t−1(µt −µt−1)
+(78)
+⇒µt+1 = µt +
+βt
+1 −αt
+Σt+1 [∇µLt] +
+αt
+1 −αt
+Σt+1Σ−1
+t−1(µt −µt−1),
+(79)
+where in the ﬁnal step, we substitute the deﬁnition of Σ−1
+t+1 from (75).
+To express these updates similar to VON, we make an approximation where we replace the instances of Σt−1 by Σt in both
+(75) and (79). With this approximation, we get the following:
+µt+1 = µt +
+βt
+1 −αt
+Σt+1 [∇µLt] +
+αt
+1 −αt
+Σt+1Σ−1
+t (µt −µt−1),
+(80)
+Σ−1
+t+1 = Σ−1
+t
+−
+2βt
+1 −αt
+[∇ΣLt] .
+(81)
+We build upon this update to express it as VON update with momentum.
+E.4. Variational Online Newton with Natural Momentum
+Now, we derive VON with natural momentum. To do so, we follow the same procedure used to derive the VON update in
+Section D. That is, we ﬁrst use Bonnet’s and Price’s theorem to express the gradients with respect to µ and Σ in terms of
+the expectations of gradients and Hessian of f(θ). Then, we substitute the expectation with a sample θt ∼N(θ|µt, Σt).
+Finally, we redeﬁne the matrix St := (Σ−1
+t
+−λI)/N. With this we get the following update which is a momentum version
+of VON:
+µt+1 = µt −
+βt
+1 −αt
+
+St+1 + ˜λI
+−1 
+g(θt) + ˜λµt
+
++
+αt
+1 −αt
+(St+1 + ˜λI)−1(St + ˜λI)(µt −µt−1),
+(82)
+St+1 =
+
+1 −
+βt
+1 −αt
+
+St +
+βt
+1 −αt
+H(θt),
+(83)
+where θt ∼N(θ|µt, Σt) with Σt = [N(St + ˜λI)]−1.
+To get a momentum version of Vprop, we follow a similar method to Section 3. That is, we ﬁrst employ a mean-ﬁeld
+approximation, and then replace the Hessian by the gradient-magnitude approximation. Doing so gives us
+µt+1 = µt −
+βt
+1 −αt
+
+1
+st+1 + ˜λ
+ 
+g(θt) + ˜λµt
+
++
+αt
+1 −αt
+"
+st + ˜λ
+st+1 + ˜λ
+#
+(µt −µt−1),
+(84)
+st+1 =
+
+1 −
+βt
+1 −αt
+
+st +
+βt
+1 −αt
+[g(θt)]2 ,
+(85)
+where θt ∼N(θ|µt, σ2
+t) with σ2
+t = 1/[N(st + ˜λ)]. Finally, we use an unbiased gradient estimate ˆg(θ), introduce the
+square-root for the scaling vector in the mean update, and deﬁne step-sizes ¯αt := βt/(1 −αt) and ¯γt := αt/(1 −αt). The
+result is a Vprop with momentum update:
+µt+1 = µt −¯αt
+"
+1
+√st+1 + ˜λ
+# 
+ˆg(θt) + ˜λµt
+
++ ¯γt
+" √st + ˜λ
+√st+1 + ˜λ
+#
+(µt −µt−1),
+(86)
+st+1 = (1 −¯αt) st + ¯αt [ˆg(θt)]2 ,
+(87)
+
+================================================================================
+PAGE 17
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+where θt ∼N(θ|µt, σ2
+t) with σ2
+t = 1/[N(st + ˜λ)]. This is very similar to the update (65) of Adam expressed in the
+momentum form. By introducing the bias correction term for m and s, we can implement this update by using Adam’s
+update shown in Fig. 1. The ﬁnal update of Vadam is shown below, where we highlight the differences from Adam in red.
+θt∼N(θ|µt, 1/[N(st + ˜λ)]),
+(88)
+ut+1 = γ1ut + (1 −γ1)
+
+ˆg(θt) + ˜λµt
+
+(89)
+st+1 = (1 −β)st + β [ˆg(θt)]2
+(90)
+ˆut+1 = ut+1/(1 −γt
+1)
+(91)
+ˆst+1 = st+1/(1 −(1 −β)t)
+(92)
+µt+1 = µt −α ˆut+1/(
+p
+ˆst+1 + ˜λ).
+(93)
+Note that we do not use the same step-size ¯αt for st and µt, but rather choose the step-sizes according to the Adam update.
+In the pseudocode, we deﬁne γ2 = 1 −β.
+F. The VadaGrad Update
+By setting τ = 0 in (23), we get the following update:
+µt+1 = µt −αt
+h
+b∇θF(θ)/st+1
+i
+,
+(94)
+st+1 = st + βt b∇2
+θθF(θ),
+(95)
+where θt ∼N(θ|µt, σ2
+t) with σ2
+t := 1/st. By replacing the Hessian by a GM approximation, and taking the square-root
+as in Vprop, we get the following update we call VadaGrad:
+µt+1 = µt −αt
+h
+b∇θF(θ)/√st+1
+i
+,
+st+1 = st + βt
+h
+b∇θF(θ) ◦b∇θF(θ)
+i
+,
+(96)
+where θt ∼N(θ|µt, σ2
+t) with σ2
+t := 1/st.
+G. Proof of Theorem 1
+Let gi := ∇θfi(θ) denote the gradient for an individual data point, gM :=
+1
+M
+P
+i∈M ∇θfi(θ) denote the average gradient
+over a minibatch of size M and g = 1
+N
+PN
+i=1 ∇θfi(θ) denote the average full-batch gradient. Let p(i) denote a uniform
+distribution over the data samples {1, 2, ..., N} and p(M) a uniform distribution over the
+ N
+M
+
+possible minibatches of size
+M. Let further G denote the average GGN matrix,
+G = 1
+N
+N
+X
+i=1
+gigT
+i = Ep(i)[gigT
+i ].
+(97)
+Using the following two results,
+Covp(i)[gi] = Ep(i)[gigT
+i ] −Ep(i)[gi]Ep(i)[gi]T = G −ggT ,
+(98)
+Covp(M)[gM] = Ep(M)[gMgT
+M] −Ep(M)[gM]Ep(M)[gM]T = Ep(M)[gMgT
+M] −ggT ,
+(99)
+along with Theorem 2.2 of Cochran (1977) which states that
+Covp(M)[gM] = 1 −M
+N
+M
+N
+N −1Covp(i)[gi],
+(100)
+we get the following:
+Ep(M)[gMgT
+M] = wG + (1 −w)ggT ,
+(101)
+where w =
+1
+M (N −M)/(N −1).
+Denoting dimension j of the full-batch gradient by gj(θ), dimension j of the average gradient over a minibatch by ˆgj(θ; M)
+and dimension j of the diagonal of the average GGN, we get the stated result.
+
+================================================================================
+PAGE 18
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+H. Proof to Show That Fixed-Point of Vprop Do Not Change with Square-root
+We now show that the ﬁxed-points do not change when we take the square root of st+1. Denote the variational distribution
+at iteration t by qt := N(θ|µt, σ2
+t). Assume no stochasticity, i.e., we compute the full-batch gradients and also can exactly
+compute the expectation with respect to q.
+A ﬁxed point q∗(θ) := N(θ|µ∗, σ2
+∗) of the variational objective satisﬁes the following:
+NEq∗[∇θf(θ)] + λµ∗= 0,
+NEq∗
+
+diag
+ ∇2
+θθf(θ)
+
++ λ −σ2
+∗= 0,
+(102)
+If we replace the Hessian by the GM approximation, we get the following ﬁxed-point:
+NEq∗[∇θf(θ)] + λµ∗= 0,
+NEq∗
+h
+(∇θf(θ))2i
++ λ −σ2
+∗= 0,
+(103)
+This ﬁxed-point does not depend on the fact whether we scale by using the square-root or not. However, the iterations do
+depend on it and the scaling is expected to affect the convergence and also the path that we take to approach the solution.
+I. Details for the Logistic Regression Experiments
+I.1. Toy Example
+We used the toy example given in Murphy (2012) (see Fig. 8.6 in the book). The data is generated from a mixture of two
+Gaussians (details are given in the book). We used the generating mechansim desribed in the book to generate N = 60
+examples. For all methods, a prior precision of λ = 0.01 and 1 MC sample is used. The initial settings of all methods are
+α0 = 0.1 and β0 = 0.9. For every iteration t, the learning rates are decayed as
+αt =
+α0
+1 + t0.55 ,
+βt = 1 −1 −β0
+1 + t0.55 .
+(104)
+Vadam and VOGN are run for 83,333 epochs using a minibatch size of M = 10 (corresponding to 500,000 iterations). For
+Vadam, γ1 is set to βt. VOGN-1 is run for 8000 epochs with a minibatch size of M = 1 (also corresponding to 500,000
+iterations).
+I.2. Real-Data Experiments
+Datasets for logistic regression are available at https://www.csie.ntu.edu.tw/˜cjlin/libsvmtools/datasets/
+binary.html. For the Breast Cancer dataset, we use the hyper-parameters found by Khan & Lin (2017). For USPS, we
+used the procedure of Khan & Lin (2017) to ﬁnd the hyperparameter. All details are given in Table 2. For all datasets we use
+20 random splits.
+Table 2. Datasets for logistic regression. NTrain is the number of training data.
+Dataset
+N
+D
+NTrain
+Hyperparameters
+M
+USPS3vs5
+1,781
+256
+884
+λ = 25
+64
+Breast-cancer-scale
+683
+10
+341
+λ = 1.0
+32
+Performance comparison of MF-Exact, VOGN-1, Vadam: We used 20 random 50-50 splits of the USPS 3vs5 dataset.
+For all methods, a prior precision of λ = 25 is used. MF-Exact and Vadam are run for 10000 epochs with a minibatch
+size of M = 64. The learning rates for both methods are decayed according to (104) with initial settings α0 = 0.01 and
+β0 = 0.99. For Vadam, 1 MC sample is used. VOGN-1, on the other hand, is run for 200 epochs with a minibatch size of
+M = 1, using 1 MC sample and learning rates α = 0.0005 and β = 0.9995.
+Minibatch experiment comparing VOGN-1 and Vadam: We use the Breast-Cancer dataset with 20 random initializations.
+For both VOGN-1 and Vadam, a prior precision of λ = 1 is used. For VOGN-1, the learning rates are set to α = 0.0005 and
+β = 0.9995. It is run for 2000 epochs using a minibatch size of M = 1 and 1 MC sample. For Vadam, the learning rates are
+decayed according to (104) with initial settings α0 = 0.01 and β0 = 0.99. The method is run with 1 MC sample for various
+minibatch sizes M ∈{1, 8, 16, 32, 64}.
+
+================================================================================
+PAGE 19
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+BBVI
+Vprop
+Vadam
+0
+10
+20
+30
+40
+Epochs
+0.3
+0.5
+0.7
+0.9
+1.1
+Test RMSE
+1e1
+boston
+0
+10
+20
+30
+40
+Epochs
+0.6
+0.7
+0.8
+0.9
+1.0
+Test RMSE
+1e1
+concrete
+0
+10
+20
+30
+40
+Epochs
+0.1
+0.4
+0.7
+1.0
+Test RMSE
+1e1
+energy
+0
+10
+20
+30
+40
+Epochs
+0.8
+1.1
+1.4
+1.7
+2.0
+Test RMSE
+1e
+1
+kin8nm
+0
+10
+20
+30
+40
+Epochs
+0.0
+0.5
+1.0
+1.5
+Test RMSE
+1e
+2
+naval
+0
+10
+20
+30
+40
+Epochs
+4.2
+4.4
+4.6
+4.8
+Test RMSE
+powerplant
+0
+10
+20
+30
+40
+Epochs
+6.4
+6.8
+7.2
+7.6
+Test RMSE
+1e
+1
+wine
+0
+10
+20
+30
+40
+Epochs
+0.1
+0.3
+0.5
+0.7
+0.9
+1.1
+Test RMSE
+1e1
+yacht
+Figure 4. The mean plus-minus one standard error of the Test RMSE (using 100 Monte Carlo samples) on the test sets of UCI experiments.
+The mean and standard errors are computed over the 20 data splits.
+J. Details for the Bayesian Neural Network Experiment
+J.1. UCI Regression Experiments
+The 8 datasets together with their sizes N and number of features D are listed in Table 1. For each of the datasets, we
+use the 20 random train-test splits provided by Gal & Ghahramani (2016)8. Following earlier work, we use 30 iterations
+of Bayesian Optimization (BO) to tune the prior precision λ and the noise precision τ. For each iteration of BO, 5-fold
+cross-validation is used to evaluate the considered hyperparameter setting. This is repeated for each of the 20 train-test splits
+for each dataset. The ﬁnal values reported in the table for each dataset are the mean and standard error from these 20 runs.
+The ﬁnal runs for the 8 datasets are shown in Figure 4.
+Following earlier work, we use neural networks with one hidden layer and 50 hidden units with ReLU activation functions.
+All networks were trained for 40 epochs. For the 4 smallest datasets, we use a minibatch size of 32, 10 MC samples for
+Vadam and 20 MC samples for BBVI. For the 4 larger datasets, we use a minibatch size of 128, 5 MC samples for Vadam
+and 10 MC samples for BBVI. For evaluation, 100 MC samples were used in all cases.
+For BBVI, we optimize the variational objective using the Adam optimizer. For both BBVI and Vadam we use a learning
+rate of α = 0.01 and set γ1 = 0.99 and γ2 = 0.9 to encourage convergence within 40 epochs. For both BBVI and Vadam,
+the initial precision of the variational distribution q was set to 10.
+J.2. VOGN Convergence Experiments
+We apply BBVI, Vadam, and VOGN to train a neural network with a single-hidden layer of 64 units and ReLU activations
+on a random train-test split of the Australian-Scale dataset (N = 690, D = 14). For VOGN, we do not use the natural-
+momentum term. The prior precision λ is set to 1. We run each method for 5000 iterations. For both Adam and Vadam,
+we set α = 0.001, γ1 = 0.9, and γ2 = 0.999. For VOGN, we set α = 0.001 and γ1 = 0.9. We run experiments for
+different minibatch sizes M and number of MC samples S. The left side of Figure 3 shows results for (M = 1, S = 1),
+(M = 1, S = 16) and (M = 128, S = 16).
+8The splits are publicly available from https://github.com/yaringal/DropoutUncertaintyExps
+
+================================================================================
+PAGE 20
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+K. Details for the Exploration for Deep Reinforcement Learning Experiment
+Reinforcement learning (RL) aims to solve the sequential decision making problem where at each discrete time step t an
+agent observes a state st and selects an action at using a policy π, i.e., at ∼π(a|st). The agent then receives an immediate
+reward rt = r(st, at) and observes a next state st ∼p(s′|st, at). The goal in RL is to learn the optimal policy π∗which
+maximizes the expected return E
+P∞
+t γt−1rt
+
+where γ is the discounted factor and the expectation is taken over a sequence
+of densities π(a|st) and p(s′|st, at).
+A central component of RL algorithms is the Q-function, Qπ(s, a), which denotes the expected return after executing
+an action a in a state s and following the policy π afterwards. Formally, the Q-function is deﬁned as Qπ(s, a) =
+E
+P∞
+t=1 γt−1rt|s1 = s, a1 = a
+
+. The Q-function also satisﬁes a recursive relation also known as the Bellman equation:
+Qπ(s, a) = r(s, a) + γEp(s′|s,a)π(a′|s′) [Qπ(s′, a′)]. Using the Q-function and a parameterized policy πθ, the goal of
+reinforcement learning can be simply stated as ﬁnding a policy parameter θ which maximizes the expected Q-function9:
+max
+θ
+Ep(s)πθ(a|s) [Qπ(s, a)] .
+(105)
+In practice, the Q-function is unknown and is commonly approximated by a parameterized function bQω(s, a) with parameter
+ω learned such that it satisﬁes the Bellman equation on average: minω Ep(s)β(a|s)[(r(s, a) + γEπθ(a′|s′)[ bQ˜ω(s′, a′)] −
+bQω(s, a))2], where β(a|s) is a behavior policy used to collect samples and ˜ω is either a copy or a slowly updated value of ω
+whose ∇ω bQ˜ω(s′, a′) = 0. By using an approximated Q-function, the goal of RL is to ﬁnd a policy parameter maximizing
+the expected value of bQω(s, a):
+max
+θ
+Ep(s)πθ(a|s)
+h
+bQω(s, a)
+i
+:= min
+θ −Ep(s)πθ(a|s)
+h
+bQω(s, a)
+i
+:= min
+θ F(θ).
+(106)
+In the remainder, we consider the minimization problem minθ F(θ) to be consistent with the variational optimization
+problem setting in the main text.
+K.1. Stochastic Policy Gradient and Deterministic Policy Gradient
+The RL objective in (106) is often minimized by gradient descent. The gradient computation depends on stochasticity of πθ.
+For a stochastic policy, πθ(a|s), policy gradient or REINFORCE can be computed using the likelihood ratio trick:
+F(θ) = −Ep(s)πθ(a|s)
+h
+bQω(s, a)
+i
+,
+∇θF(θ) = −Ep(s)πθ(a|s)
+h
+∇θ log πθ(a|s) bQω(s, a)
+i
+.
+(107)
+For a deterministic policy πθ(s), deterministic policy gradient (DPG) (Silver et al., 2014) can be computed using the
+chain-rule:
+F(θ) = −Ep(s)
+h
+bQω(s, πθ(s))
+i
+,
+∇θF(θ) = −Ep(s)
+h
+∇θπθ(s)∇a bQω(s, πθ(s))
+i
+.
+(108)
+As discussed by Silver et al. (2014), the deterministic policy gradient is more advantageous than the stochastic counter part
+due to its lower variance. However, the issue of a deterministic policy is that it does not perform exploration by itself. In
+practice, exploration is done by injecting a noise to the policy output, i.e., a = πθ(s) + ϵ where ϵ is a noise from some
+random process such as Gaussian noise. However, action-space noise may be insufﬁcient in some problems (R¨uckstieß
+et al., 2010). Next, we discussed parameter-based exploration approach where exploration is done in the parameter space.
+Then, we show that such exploration can be achieved by simply applying VadaGrad and Vadam to policy gradient methods.
+K.2. Parameter-based Exploration Policy Gradient
+Parameter-based exploration policy gradient (R¨uckstieß et al., 2010) relaxes the RL objective in (106) by assuming that the
+parameter θ is sampled from a Gaussian distribution q(θ) := N(θ|µ, σ2) with a diagonal covariance. Formally, it solves
+an optimization problem
+min
+µ,σ2 EN(θ|µ,σ2)[F(θ)],
+(109)
+9In this section, we omit a case where the state distribution p(s) depends on the policy. In practice many policy gradient methods
+(especially actor-critic type methods) also often ignore the dependency between the state distribution and the policy.
+
+================================================================================
+PAGE 21
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+where F(θ) is either the objective function for the stochastic policy in (107) or the deterministic policy in (108). In each
+time step, the agent samples a policy parameter θ ∼N(θ|µ, σ2) and uses it to determine an action10. This exploration
+strategy is advantageous since the stochasticity of θ allows the agent to exhibit much more richer explorative behaviors
+when compared with exploration by action noise injection.
+Notice that (109) is exactly the variational optimization problem discussed in the main text. As explained in the main text,
+this problem can be solved by our methods. In the next section, we apply VadaGrad and Vadam to the deep deterministic
+policy gradient and show that a parameter-exploration strategy induced by our methods allows the agent to achieve a better
+performance when compared to existing methods.
+K.3. Parameter-based Exploration Deep Deterministic Policy Gradient via VadaGrad and Vadam
+While parameter-based exploration strategy can be applied to both stochastic and deterministic policies, it is commonly
+applied to a deterministic policy. In our experiment, we adopt a variant of deterministic policy gradient called deep
+deterministic policy gradient (DDPG) (Lillicrap et al., 2015). In DDPG, the policy πθ(s) and the Q-function bQω(s, a) are
+represented by deep neural networks. To improve stability, DDPG introduces target networks, π˜θ(s) and bQ˜ω(s, a), whose
+weight parameters are updated by ˜θ ←(1 −τ)˜θ + τθ and ˜ω ←(1 −τ)˜ω + τω for 0 < τ < 1. The target network are
+used to update the Q-function by solving
+min
+ω Ep(s)β(a|s)
+
+r(s, a) + γ bQ˜ω(s′, π˜θ(s′)) −bQω(s, a)
+2
+.
+(110)
+Gradient descent on (110) yields an update: ω ←ω+κEp(s)β(a|s)
+h
+r(s, a) + γ bQ˜ω(s′, π˜θ(s′)) −bQω(s, a)
+
+∇ω bQω(s, a)
+i
+,
+where κ > 0 is the step-size. DDPG also uses a replay buffer which is a ﬁrst-in-ﬁrst-out queue that store past collected
+samples. In each update iteration, DDPG uniformly draws M minibatch training samples from the replay buffer to
+approximate the expectations.
+To apply VadaGrad to solve (109), in each update iteration we sample θt ∼N(θ|µt, σ2
+t) and then updates the mean and
+variance using the VadaGrad update in (96). The deterministic policy gradient ∇θF(θ) can be computed using the chain-rule
+as shown in (108). The computational complexity of DDPG with VadaGrad is almost identical to DDPG with Adagrad,
+except that we require gradient computation at sampled weight θt. Algorithm 1 below outlines our parameter-based
+exploration DPG via VadaGrad where the only difference from DDPG is the sampling procedure in line 3. Note that we use
+N = 1 in this case. Also note that the target policy network π˜µ does not performed parameter-exploration and it is updated
+by the mean µ instead of a sampled weight θ.
+In VadaGrad, the precision matrix always increases overtime and it guarantees that the policy eventually becomes determin-
+istic. This is beneﬁcial since it is known that there always exists a deterministic optimal policy for MDP. However, this
+behavior may not be desirable in practice since the policy may become deterministic too fast which leads to premature
+convergence. Moreover, for VadaGrad the effective gradient step-size,
+α
+√st+1 , will be close to zero for a nearly deterministic
+variational distribution q which leads to no policy improvement. This issue can be avoided by applying Vadam instead
+of VadaGrad. As will be shown in the experiment, Vadam allows the agent to keep explore and avoids the premature
+convergence issue. Note that parameter-based exploration RL is not a VI problem and we require some modiﬁcation to the
+Vadam update, as shown in line 3 of Algorithm 2 below.
+We perform experiment using the Half-Cheetah task from the OpenAI gym platform. We compare DDPG with VadaGrad
+and Vadam against four baseline methods.
+• SGD-Plain: the original DDPG without any noise injection optimized by SGD,
+• Adam-Plain: the original DDPG without any noise injection optimized by Adam,
+• SGD-Explore: a naive parameter exploration DDPG based on VO optimized by SGD, and
+• Adam-Explore: a naive parameter exploration DDPG based on VO optimized by Adam.
+10The original work of (R¨uckstieß et al., 2010) considers an episode-based method where the policy parameter is sampled only at the
+start of an episode. However, we consider DPG which is a step-based method. Therefore, we sample the policy parameter in every time
+step. Note that we may only sample the policy parameter at the start of the episode as well.
+
+================================================================================
+PAGE 22
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+Method
+α
+γ2
+γ1
+α(σ)
+γ(σ)
+2
+γ(σ)
+1
+VO/VI
+VadaGrad
+10−2
+0.99
+-
+-
+-
+-
+Vadam
+10−4
+0.999
+0.9
+-
+-
+-
+Plain
+SGD-Plain
+10−4
+-
+-
+-
+-
+-
+Adam-Plain
+10−4
+0.999
+0.9
+-
+-
+-
+Explore
+SGD-Explore
+10−4
+-
+-
+10−2
+-
+-
+Adam-Explore
+10−4
+0.999
+0.9
+10−2
+0.999
+0.9
+Table 3. Hyper-parameter setting for the deep reinforcement learning experiment. We refer to Algorithm 1 and 2 for the meaning of each
+hyper-parameter.
+In SGD-Explore and Adam-Explore, we separately optimizes the mean and variance of the Gaussian distribution:
+µt+1 = µt −α∇µEN(θ|µt,σ2
+t )[F(θ)],
+σ2
+t+1 = σ2
+t −α(σ)∇σ2EN(θ|µt,σ2
+t )[F(θ)],
+(111)
+where α > 0 is the mean step-size and α(σ) > 0 is the variance step-size. The gradients of EN(θ|µt,σ2
+t )[F(θ)] are computed
+by chain-rule and automatic-differentiation. For Adam-Explore, two Adam optimizers with different scaling vectors are
+used to independently update the mean and variance.
+All methods use the DDPG network architectures as described by Lillicrap et al. (2015); two-layer neural networks with 400
+and 300 ReLU hidden units. The output of the policy network is scaled by a hyperbolic tangent to bound the actions. The
+minibatch size is M = 64. All methods optimize the Q-network by Adam with step-size κ = 10−3. The target Q-network
+and target policy network use a moving average step-size τ = 10−3. The expectation over the variational distribution of all
+methods are approximated using one MC sample. For optimizing the policy network, we use the step-sizes given in Table 3.
+For Adam we use δ = 10−8. We also use the same value of λ = 10−8 for Vadam. The initial precision for SGD-Explore,
+Adam-Explore, and VadaGrad is σ−2
+t=1 = 10000.
+For Vadam we use st=1 = 0 for the initial second-order moment estimate and add a constant value of c = 10000 to the
+precision matrix σ−2
+t
+= st + λ + c for sampling (see line 3 of Algorithm 2). We do this for two reasons. First, we set
+st=1 = 0 so that the initial conditions and hyper-parameters of Vadam and Adam-Plain are exactly the same. Second, we
+add a constant c to prevent an ill-conditioned precision matrix during sampling. Without this constant, the initial precision
+value of σ−2
+t=1 = λ = 10−8 is highly ill-conditioned and sampled weights do not contain any information. This is highly
+problematic in RL since we do not have training samples at ﬁrst and the agent needs to collect training samples from scratch.
+Training samples collected initially using σ−2
+t=1 = 10−8 is highly uninformative (e.g., all actions are either the maximum or
+minimum action values) and the agent cannot correctly estimate uncertainty. We emphasize that the constant is only used for
+sampling and not used for gradient update. We expect that this numerical trick is not required for a large enough value of λ,
+but setting an appropriate value of λ is not trivial in deep learning and is not in the scope of this paper. As such, we leave
+ﬁnding a more appropriate approach to deal with this issue as a future work.
+We perform experiment using the Half-Cheetah task from the OpenAI gym platform (Brockman et al., 2016). We measure
+the performance of each method by computing cumulative rewards along 20 test episodes without exploration. The early
+learning performance of Vadam, Adam-Plain, and Adam-Explore in Figure 5 shows that Vadam learns faster than the other
+methods. We conjecture that exploration through a variational distribution allows Vadam agent to collect more information
+training samples when compare to Adam-Plain. While Adam-Explore also performs exploration through a variational
+distribution, its performance is quite unstable with high ﬂuctuations. This ﬂuctuation in Vadam-Explore is likely because the
+mean and variance of the variational distribution are optimized independently. In contrast, Vadam uses natural-gradient to
+optimizes the two quantities in a strongly correlated manner, yielding a more stable performance.
+Figure 6 shows the learning performance for a longer period of training for all methods. We can see that VadaGrad learns
+faster than SGD and Adam-based methods initially, but it suffers from a premature convergence and are outperformed
+by Adam-based methods. In contrast, Vadam does not suffer from the premature convergence. We can also observe that
+while Adam-based method learn slower than Vadam initially, they eventually catch up with Vadam and obtain a comparable
+performance at the 3 million time-steps. We conjecture that this is because exploration strategy is very important in the early
+stage of learning where the agent does not have sufﬁcient amount of informative training samples. As learning progress and
+there is a sufﬁcient amount of informative samples, exploration would not help much. Nonetheless, we can still see that
+Vadam and Adam-Explore give slightly better performance than Adam-Plain, showing that parameter-based exploration is
+
+================================================================================
+PAGE 23
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+still beneﬁcial for DDPG.
+L. Toy Example on Local-Minima Avoidance using Vadam
+Fig. 7 shows an illustration of variational optimization on a two-dimensional objective function. The objective function
+h(x, y) = exp{−(x sin(20y) + y sin(20x))2 −(x cos(10y) −y sin(10x))2} is taken from Fig. 5.2 in Robert & Casella
+(2005). Variational optimization is performed by gradually turning off the KL-term for Vadam, thus annealing Vadam
+towards VadaGrad. This is referred to as “Vadam to VadaGrad”. We show results for 4 multiple runs of each method started
+with a different initial values. The ﬁgure shows that variational optimization can better navigate the landscape to reach the
+ﬂat (and global) minimum than gradient descent.
+M. Experiment on Improving “Marginal Value of Adaptive-Gradient Methods”
+Recently, Wilson et al. (2017) show some examples where adaptive gradient methods, namely Adam and AdaGrad, generalize
+worse than SGD. We repeated their experiments to see whether weight-perturbation in VadaGrad improves the generalization
+performance of AdaGrad. We ﬁrstly consider an experiment on the character-level language modeling on the novel War
+and Peace dataset (shown in Fig. 2b in Wilson et al. (2017)). Figure 8 shows the test error of SGD, AdaGrad, Adam and
+VadaGrad. We can see that VadaGrad generalizes well and achieves the same performance as SGD unlike AdaGrad and
+Adam. We also repeated the CIFAR-10 experiment discussed in the paper, and found that the improvement using VadaGrad
+was minor. We believe that regularization techniques such as batch normalization, batch ﬂip, and dropout, play an important
+role for the CIFAR-10 dataset and that is why we did not see an improvement by using VadaGrad. Further investigation will
+be done in future works.
+We use the following hyper-parameter setting in this experiment. For all methods, we divide the step-size α by 10 once
+every K epochs, as described by Wilson et al. (2017). For VadaGrad, AdaGrad, and Adam, we ﬁxed the value of scaling
+vector step-size β and do not decay. For AdaGrad and Adam, the initial value of scaling vector is 0. For VadaGrad, we use
+the initial value s1 = 10−4 to avoid numerical issue of sampling from Gaussian with 0 precision. (Recall that VadaGrad
+does not have a prior λ). We perform grid search to ﬁnd the best value of initial α, K, and β for all methods except Adam
+which use the default value of β = 0.999 and γ = 0.9. The best hyper-parameter values which give the minimum test loss
+are given in Table 4.
+Method
+K
+α
+β
+VadaGrad
+40
+0.0075
+0.5
+SGD
+80
+0.5
+-
+AdaGrad
+80
+0.025
+0.5
+Adam
+40
+0.0012
+0.999
+Table 4. Hyper-parameter setting for the “Marginal Value of Adaptive-Gradient Methods” experiment.
+
+================================================================================
+PAGE 24
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+Algorithm 1 Parameter-based exploration DDPG via VadaGrad
+1: Initialize: Variational distribution N(θ|µ1, s−1
+1 ) with random initial mean and initial precision s1 = 10000.
+2: for Time step t = 1, ..., ∞do
+3:
+Sample policy parameter θt ∼N(θ|µt, s−1
+t ).
+4:
+Observe st, execute at = πθt(st) observe rt and transit to s′
+t. Then add (st, at, rt, s′
+t) to a replay buffer D.
+5:
+Drawn M minibatch samples {(si, ai, ri, s′
+i)}M
+i=1 from D.
+6:
+Update the Q-network weight ω by stochastic gradient descent or Adam:
+ωt+1 = ωt + κ PM
+i=1
+
+ri + γ bQ˜ωt(s′
+i, π˜µt(s′
+i)) −bQωt(si, ai)
+
+∇ω bQωt(si, ai)/M.
+7:
+Compute deterministic policy gradient using the sampled policy parameter:
+ˆ∇θF(θt) = −PM
+i=1 ∇θπθt(si)∇aQωt+1(si, πθt(si))/M.
+8:
+Update the mean µ and variance σ2 by VadaGrad:
+µt+1 = µt −α ˆ∇θF(θt)/√st+1,
+st+1 = st + (1 −γ2)[ ˆ∇θF(θt)]2.
+9:
+Update target network parameters ˜ωt+1 and ˜µt+1 by moving average:
+˜ωt+1 = (1 −τ)˜ωt + τωt+1,
+˜µt+1 = (1 −τ)˜µt + τµt+1.
+10: end for
+Algorithm 2 Parameter-based exploration DDPG via Vadam
+1: Initialize: Initial mean µ1, 1st-order moment m1 = 0, 2nd-order moment s1 = 0, prior λ = 10−8, constant c = 10000.
+2: for Time step t = 1, ..., ∞do
+3:
+Sample policy parameter θt ∼N(θ|µt, (st + λ + c)−1).
+4:
+Observe st, execute at = πθt(st) observe rt and transit to s′
+t. Then add (st, at, rt, s′
+t) to a replay buffer D.
+5:
+Drawn M minibatch samples {(si, ai, ri, s′
+i)}M
+i=1 from D.
+6:
+Update the Q-network weight ω by stochastic gradient descent or Adam:
+ωt+1 = ωt + κ PM
+i=1
+
+ri + γ bQ˜ωt(s′
+i, π˜µt(s′
+i)) −bQωt(si, ai)
+
+∇ω bQωt(si, ai)/M.
+7:
+Compute deterministic policy gradient using the sampled policy parameter:
+ˆ∇θF(θt) = −PM
+i=1 ∇θπθt(si)∇aQωt+1(si, πθt(si))/M.
+8:
+Update and correct the bias of the 1st-order moment m and the 2nd-order moment s by Vadam:
+mt+1 = γ1mt + (1 −γ1)( ˆ∇θF(θt) + λµt),
+st+1 = γ2st + (1 −γ2)[ ˆ∇θF(θt)]2,
+ˆmt+1 = mt/(1 −γt
+1),
+ˆst+1 = st+1/(1 −γt
+2).
+9:
+Update the mean µ using the moment estimates by Vadam:
+µt+1 = µt −α ˆmt+1/(
+p
+ˆst + λ).
+10:
+Update target network parameters ˜ωt+1 and ˜µt+1 by moving average:
+˜ωt+1 = (1 −τ)˜ωt + τωt+1,
+˜µt+1 = (1 −τ)˜µt + τµt+1.
+11: end for
+
+================================================================================
+PAGE 25
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+0
+500
+1000
+1500
+2000
+2500
+3000
+Time step (x1000)
+1000
+1500
+2000
+2500
+3000
+3500
+4000
+4500
+Cumulative rewards
+Vadam
+Adam-Plain
+Adam-Explore
+Figure 5. The early learning performance of Vadam, Adam-Plain and Adam-Explore, on the half-cheetah task in the reinforcement
+learning experiment. Vadam shows faster learning in this early stage of learning. The mean and standard error are computed over 5 trials.
+0
+500
+1000
+1500
+2000
+2500
+3000
+Time step (x1000)
+1000
+0
+1000
+2000
+3000
+4000
+5000
+Cumulative reward
+Vadam
+VadaGrad
+SGD-Plain
+SGD-Explore
+Adam-Plain
+Adam-Explore
+Figure 6. The performance of all evaluated methods on the half-cheetah task in the reinforcement learning experiment. Vadam and
+Adam-based methods perform well overall and give comparable ﬁnal performance. VadaGrad also learns well but shows sign of premature
+convergence. SGD-based method do not learn well throughout. The mean and standard error are computed over 5 trials.
+
+================================================================================
+PAGE 26
+================================================================================
+
+Bayesian Deep Learning by Weight-Perturbation in Adam
+Figure 7. Illustration of variational optimization on a complex 2D objective function. Variational optimization is performed from four
+different initial positions. The four runs are shown in solid lines in different colors. Gradient descent (shown in dotted, black lines) is also
+initialized at the same locations. ‘Vadam to VadaGrad’ shows ability to navigate the landscape to reach the ﬂat (and global) minimum,
+while gradient descent gets stuck in various locations.
+0
+50
+100
+150
+200
+Epoch
+1.25
+1.30
+1.35
+1.40
+1.45
+1.50
+Test Loss
+VadaGrad: 1.2551
+Adam: 1.2834
+AdaGrad: 1.2783
+SGD: 1.2575
+VadaGrad
+Adam
+AdaGrad
+SGD
+Figure 8. Results for character-level language modeling using the War and Peace dataset for the “Marginal Value of Adaptive-Gradient
+Methods” experiment. We repeat the results shown in Fig. 2 (b) of Wilson et al. (2017) and show that VadaGrad does not suffer from the
+issues pointed in that paper, and it performs comparable to SGD.

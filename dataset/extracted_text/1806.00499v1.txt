@@ -1,0 +1,779 @@
+PAPER ID: 1806.00499v1
+NUMBER OF PAGES: 13
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Backpropagation for Implicit Spectral Densities
+Aditya Ramesh
+Yann LeCun
+Department of Computer Science, New York University
+{ar2922,yann}@cs.nyu.edu
+Abstract
+Most successful machine intelligence systems rely on gradient-based learning,
+which is made possible by backpropagation. Some systems are designed to aid us
+in interpreting data when explicit goals cannot be provided. These unsupervised
+systems are commonly trained by backpropagating through a likelihood function.
+We introduce a tool that allows us to do this even when the likelihood is not
+explicitly set, by instead using the implicit likelihood of the model. Explicitly
+deﬁning the likelihood often entails making heavy-handed assumptions that impede
+our ability to solve challenging tasks. On the other hand, the implicit likelihood of
+the model is accessible without the need for such assumptions. Our tool, which we
+call spectral backpropagation, allows us to optimize it in much greater generality
+than what has been attempted before. GANs can also be viewed as a technique for
+optimizing implicit likelihoods. We study them using spectral backpropagation in
+order to demonstrate robustness for high-dimensional problems, and identify two
+novel properties of the generator G: (1) there exist aberrant, nonsensical outputs to
+which G assigns very high likelihood, and (2) the eigenvectors of the metric induced
+by G over latent space correspond to quasi-disentangled explanatory factors.
+1
+Introduction
+Density estimation is an important component of unsupervised learning. In a typical scenario, we are
+given a ﬁnite sample D := {x1, . . . , xn}, and must make decisions based on information about the
+hypothetical process that generated D. Suppose that D ∼P, where P is a distribution over some
+sample space X. We can model this generating process by learning a probabilistic model f : Z →X
+that transforms a simple distribution PZ over a latent space Z into a distribution Q over X. When Q is
+a good approximation to P, we can use it to generate samples and perform inference. Both operations
+are integral to the design of intelligent systems.
+One common approach is to use gradient-based learning to maximize the likelihood of D under
+the model distribution Q. We typically place two important constraints on f in order to make this
+possible: (1) existence of an explicit inverse f −1 : X →Z, and (2) existence of a simple procedure
+by which we can evaluate Q. Often times, f is instead constructed as a map from X to Z in order to
+make it convenient to evaluate Q(x) for a given observation x ∈X. This is the operation on which
+we place the greatest demand for throughput during training. Each choice corresponds to making one
+of the two operations – generating samples or evaluating Q – convenient, and the other inconvenient.
+Regardless of the choice, both operations are required, and so both constraints are made to hold in
+practice. We regard f as a map from Z to X in this presentation for sake of simplicity.
+Much of the work in deep probabilistic modeling is concerned with allowing f to be ﬂexible enough
+to capture intricate latent structure, while simultaneously ensuring that both conditions hold. We can
+dichotomize current approaches based on how the second constraint – existence of a simple procedure
+to evaluate Q – is satisﬁed. The ﬁrst approach involves making f autoregressive by appropriately
+masking the weights of each layer. This induces a lower-triangular structure in the Jacobian, since
+each component of the model’s output is made to depend only on the previous ones. We can then
+32nd Conference on Neural Information Processing Systems (NIPS 2018), Montréal, Canada.
+arXiv:1806.00499v1  [cs.LG]  1 Jun 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+rapidly evaluate the log-determinant term involved in likelihood computation, by accumulating the
+diagonal elements of the Jacobian.
+Research into autoregressive modeling dates back several decades, and we only note some recent
+developments. Germain et al. [2015] describe an autoregressive autoencoder for density estimation.
+Kingma et al. [2016] synthesize autogressive modeling with normalizing ﬂows [Rezende and Mo-
+hamed, 2015] for variational inference, and Papamakarios et al. [2017] make further improvements.
+van den Oord et al. [2016c] apply this idea to image generation, with follow-up work (Dinh et al.
+[2016], van den Oord et al. [2016b]) that exploits parallelism using masked convolutions. van den
+Oord et al. [2016a] do the same for audio generation, and van den Oord et al. [2017] introduce
+strategies to improve efﬁciency. We refer the reader to Jang [2018] for an excellent overview of these
+works in more detail.
+The second approach involves choosing the layers of f to be transformations, not necessarily autore-
+gressive, for which explicit expressions for the Jacobian are still available. We can then evaluate the
+log-determinant term for f by accumulating the layerwise contributions in accordance with the chain
+rule, using a procedure analogous to backpropagation. Rezende and Mohamed [2015] introduced
+this idea to variational inference, and recent work, including [Berg et al., 2018] and [Tomczak and
+Welling, 2016], describe new types of such transformations.
+Both approaches must invariably compromise on model ﬂexibility. An efﬁcient method for differ-
+entiating implicit densities that do not fulﬁll these constraints would enrich the current toolset for
+probabilistic modeling. Wu et al. [2016] advocate using annealed importance sampling [Neal, 2001]
+for evaluating implicit densities, but it is not clear how this approach could be used to obtain gradients.
+Very recent work [Li and Turner, 2017] uses Stein’s identity to cast gradient computation for implicit
+densities as a sparse recovery problem. Our approach, which we call spectral backpropagation,
+harnesses the capabilities of modern automatic differentiation (Abadi et al. [2016], Paszke et al.
+[2017]) by directly backpropagating through an approximation for the spectral density of f.
+We make the ﬁrst steps toward demonstrating the viability of this approach by minimizing dKL(Q, PX)
+and dKL(PX, Q), where Q is the implicit density of a non-invertible Wide ResNet [Zagoruyko and
+Komodakis, 2016] f, on a set of test problems. Having done so, we then turn our attention to
+characterizing the behavior of the generator G in GANs [Goodfellow et al., 2014], using a series of
+computational studies made possible by spectral backpropagation. Our purpose in conducting these
+studies is twofold. Firstly, we show that our approach is suitable for application to high-dimensional
+problems. Secondly, we identify two novel properties of generators:
+• The existence of adversarial perturbations for classiﬁcation models [Szegedy et al., 2013] is
+paralleled by the existence of aberrant, nonsensical outputs to which G assigns very high
+likelihood.
+• The eigenvectors of the metric induced by the G over latent space correspond to meaningful,
+quasi-disentangled explanatory factors. Perturbing latent variables along these eigenvectors
+allows us to quantify the extent to which G makes use of latent space.
+We hope that these observations will contribute to an improved understanding of how well generators
+are able to capture the latent structure of the underlying data-generating process.
+2
+Background
+2.1
+Generalizing the Change of Variable Theorem
+We begin by revisiting the geometric intuition behind the usual change of variable theorem. First,
+we consider a rectangle in R2 with vertices x0, x1, x3, x2 given in clockwise order, starting from the
+bottom-left vertex. To determine its area, we compute its side lengths v1 := x1 −x0, v2 := x2 −x0
+and write V2 = v1v2. Now suppose we are given a parallelepiped in R3 whose sides are described
+by the vectors v1 := x1 −x0, v2 := x2 −x0, and v3 := x3 −x0. Its volume is given by the triple
+product V3 = ⟨v1 × v2, v3⟩, where × and ⟨·, ·⟩denote cross product and inner product, respectively.
+This triple product can be rewritten as
+V3 = det (v1
+v2
+v3) ,
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+which we can generalize to compute the volume of a parallelepiped in RN:
+VN = det (v1
+· · ·
+vN) .
+If we regard the vertices x0, . . . , xN as observations in X, the change of variable theorem can be
+understood as the differential analog of this formula. To wit, we suppose that f : RN →RN is
+a diffeomorphism, and denote by Jf the Jacobian of its output with respect to its input. Now, VN
+becomes the inﬁnitesimal volume element determined by Jf. For an observation x ∈X, the change
+of variable theorem says that we can compute
+Q(x) = PZ(f −1(x)) |det Jf(f −1(x)))|−1 =: PZ(z) |det(Jf(z))|−1,
+where we set z := f −1(x).
+An n-dimensional parallelepiped in RN requires n vectors to specify its sides. When n < N, its
+volume is given by the more general formula [Hanson, 1994],
+V 2
+n = det
+
+
+
+⟨v1, v1⟩
+· · ·
+⟨v1, vn⟩
+...
+...
+...
+⟨vn, v1⟩
+· · ·
+⟨vn, vn⟩
+
+
+.
+The corresponding analog of the change of variable theorem is known in the context of geometric
+measure theory as the smooth coarea formula [Krantz and Parks, 2008]. When f is a diffeomorphism
+between manifolds, it says that
+Q(x) = PZ(f −1(x)) det(Jf(f −1(x))tJf(f −1(x)))−1/2 =: PZ(z) det Mf(z)−1/2,
+(1)
+where we set z := f −1(x) as before, and deﬁne Mf := (Jf)tJf to be the metric induced by f over
+the latent manifold Z. In many cases of interest, such as in GANs, the function f is not necessarily
+injective. Application of the coarea formula would then require us to evaluate an inner integral
+over {z ∈Z : f(z) = x}, rather than over the singleton {f −1(x)}. We ignore this technicality and
+apply Equation 1 anyway.
+The change of variable theorem gives us access to the implicit density Q in the form of the spectral
+density of Mf. Indeed, the Lie identity ln det = tr ln allows us to express the log-likelihood
+corresponding to Equation 1 as
+ln Q(x) = ln P(z) −1
+2 ln det Mf(z) = ln P(z) −1
+2 tr ln Mf(z).
+(2)
+We focus on the factor involving Mf on the RHS, which can be written as
+tr ln Mf(z) =
+X
+λ∈Sp(Mf (z))
+ln λ = Eλ∼Pλ ln λ,
+where Sp denotes the spectrum, and Pλ the delta distribution over the eigenvalues in the spectrum.
+We let θ denote the parameters of f, and assume that PZ is independent of θ. Now, differentiating
+Equation 2 with respect to θ gives
+Dθ ln Q(x) = −Dθ Eλ∼Pλ ln λ.
+(3)
+Equation 3 allows us to formulate gradient computation for implicit densities as a variant of stochastic
+backpropagation (Kingma and Welling [2013], Rezende et al. [2014]), in which the base distribution
+for the expectation is the spectral density of Mf rather than a normal distribution.
+2.2
+An Estimator for Spectral Backpropagation
+To obtain an estimator for Equation 3, we turn to the thriving literature on stochastic approximation of
+spectral sums. These methods estimate quantities of the form ΣS(A) := tr S(A), where A is a large
+or implicitly-deﬁned matrix, by accessing A using only matrix-vector products. In our case, S = ln,
+and the products involving A = Mf can be evaluated rapidly using automatic differentiation. We
+make no attempt to conduct a comprehensive survey, but note that among the most promising recent
+approaches are those described by Han et al. [2017], Boutsidis et al. [2017], Ubaru et al. [2017],
+and Fitzsimons et al. [2017].
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+Algorithm 1 Procedure to estimate ln det using the Chebyshev approximation.
+Require: A ∈Rn×n is the implicit matrix; m the desired order; p the number of probe vectors for
+the trace estimator; t the number of power iterations; g ≥1 a multiplier for the estimate returned
+by the power method; and ϵ the stipulated lower bound on Sp(A).
+procedure S T O C H A S T I CL O GD E T(A, m, p, t, g, ϵ)
+ˆλmax ←P O W E RM E T H O D(A, t)
+µ, ν ←ϵ, g ˆλmax
+a, b ←µ/(µ + ν), ν/(µ + ν)
+Deﬁne ϕ and ϕ−1 using Equation 6.
+{ci}i∈[0,m] ←C H E B Y S H E VC O E F F I C I E N T S(ln ◦ϕ)
+¯A ←A/(µ + ν)
+Γ ←S T O C H A S T I CC H E B Y S H E VT R AC E(ϕ−1( ¯A), {ci}, p)
+return n ln(a + b) + Γ
+procedure S T O C H A S T I CC H E B Y S H E VT R AC E(A, {ci}i∈[0,m], p)
+r ←0
+for j ∈[1, p] do
+v ←R A N D O MR A D E M AC H E R(n)
+w0, w1 ←v, Av
+s ←c0w0 + c1w1
+for i ∈[2, m] do
+wi ←2Awi−1 −wi−2
+s ←s + ciwi
+r ←r + ⟨v, s⟩
+return r/p
+We brieﬂy describe the approaches of Han et al. [2017] and Boutsidis et al. [2017], which work on
+the basis of polynomial interpolation. Given a function ¯S : [−1, 1] →R, these methods construct an
+order-m approximating polynomial ¯pm to ¯S, given by
+¯S ≈¯pm :=
+X
+i∈[0,m]
+ciTi,
+where ci ∈R and Ti : [−1, 1] →R. The main difference between the two approaches is the choice
+of approximating polynomial. Boutsidis et al. [2017] use Taylor polynomials, for which
+ci :=
+¯S(i)
+i!
+and
+Ti : x 7→xi,
+where we use superscript (i) to denote iterated differentiation. On the other hand, Han et al. [2017]
+use Chebyshev polynomials. These are deﬁned by the recurrence relation
+T0 = 1,
+T1 : x 7→x,
+and
+Ti : x 7→2xTi−1(x) −Ti−2(x),
+i ≥2.
+(4)
+The coefﬁcients {ci} for the Chebyshev polynomials are called the Chebyshev nodes, and are deﬁned
+by
+ci :=
+
+
+
+
+
+
+
+
+
+
+
+1
+m + 1
+X
+j∈[0,m]
+¯S(xj)T0(xj),
+i = 0,
+2
+m + 1
+X
+j∈[0,m]
+¯S(xj)Ti(xj),
+i ≥1.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+Now suppose that we are given a matrix ¯A ∈Rn×n such that Sp( ¯A) ⊂[−1, 1]. After having made a
+choice for the construction of ¯pm, we can use the approximation
+Σ ¯S( ¯A) = tr ¯S( ¯A) =
+X
+λ∈Sp( ¯
+A)
+¯S(λ) ≈
+X
+λ∈Sp( ¯
+A)
+¯pm(λ)
+=
+X
+λ∈Sp( ¯
+A)
+X
+i∈[0,m]
+ciTi(λ) =
+X
+i∈[0,m]
+ci
+X
+λ∈Sp( ¯
+A)
+Ti(λ)
+=
+X
+i∈[0,m]
+ci tr Ti( ¯A).
+(5)
+This reduces the problem of estimating the spectral sum Σ ¯S( ¯A) to computing the traces tr Ti( ¯A) for
+all i ∈[0, m].
+Two issues remain in applying this approximation. The ﬁrst is that both dom( ¯S) and Sp( ¯A) are
+restricted to [−1, 1]. In our case, ln : (0, ∞) →R, and Mf(z) can be an arbitrary positive deﬁnite
+matrix. To address this issue, we deﬁne ϕ : [−1, 1] →[a, b], where
+ϕ : x 7→b −a
+2
+x + b + a
+2
+and
+ϕ−1 : x 7→
+2
+b −ax −b + a
+b −a.
+(6)
+Now we set ¯S := S ◦ϕ, so that
+S = ¯S ◦ϕ−1 ≈¯pm ◦ϕ−1 =
+X
+i∈[0,m]
+ci(Ti ◦ϕ−1) =: pm.
+We stress that while pm is deﬁned using ϕ−1, the coefﬁcients ci are computed using ¯S := S ◦ϕ.
+With these deﬁnitions in hand, we can write
+ΣS( ¯A) = Σ ¯S◦ϕ−1( ¯A) ≈tr pm( ¯A).
+(7)
+Han et al. [2017] require spectral bounds µ and ν, so that Sp(A) ⊂[µ, ν], and set
+a :=
+µ
+µ + ν ,
+b :=
+ν
+µ + ν ,
+and
+¯A :=
+A
+a + b.
+After using Equation 7 with a Chebyshev approximation for S = ln to obtain Γ ≈ln det( ¯A), we
+compute
+ln det(A) = n ln(a + b) + ln det( ¯A) ≈n ln(a + b) + Γ.
+Boutsidis et al. [2017] instead deﬁne B := A/ν, and write
+ln det(B) = tr ln(B) = tr ln(I −(I −B)).
+This time, we set ¯A = I −B and use Equation 7 with a Taylor approximation for S = ln(1 −x) to
+obtain Γ ≈ln det(B). Then, we compute
+ln det(A) = n ln ν + ln det( ¯A) ≈n ln ν + Γ.
+We can easily obtain an accurate upper bound ν using the power method. The lower bound µ is ﬁxed
+to a small, predetermined constant in our work.
+The second issue is that deterministically evaluating the terms tr Ti( ¯A) in Equation 5 requires us
+to compute matrix powers of ¯A. Thankfully, we can drastically reduce the computational cost and
+approximate these terms using only matrix-vector products. This is made possible by the stochastic
+trace estimator introduced by Hutchinson [1990]:
+tr ¯A = Ev∼PV ⟨v, ¯Av⟩≈1
+p
+X
+j∈[1,p]
+⟨vj, ¯Avj⟩.
+When the distribution PV for the probe vectors v has expectation zero, the estimate is unbiased. We
+use the Rademacher distribution, which samples the components of v uniformly from {−1, 1}. We
+refer the reader to Avron and Toledo [2011] for a detailed study on the variance of this estimator.
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+(a) Plots of the loss and relative error for minimizing dKL(Q, P).
+(b) Samples from f for
+the four test energies at
+epochs 5, 10, 9, and 4, re-
+spectively.
+(c) Samples from f for the
+last two test energies, both at
+epoch 26.
+Figure 1: Results for minimizing dKL(Q, PX) for the four test energies described in Rezende and
+Mohamed [2015]. Subﬁgures (b) and (c) show the model samples superimposed over contour plots
+of the corresponding ground-truth test energies. Each epoch corresponds to 5000 iterations. We see
+in (a) that the relative error for the approximation to the log determinant typically stays below 30%,
+except toward the end of training for the last two test energies. At this point, samples from these two
+models begin to drift away from the origin, as shown in (c).
+We ﬁrst describe how the trace estimator is applied when a Taylor approximation is used to con-
+struct ¯pm. In this case, we have
+tr ¯pm( ¯A) =
+X
+i∈[0,m]
+ci tr ¯Ai ≈1
+p
+X
+i∈[0,m]
+ci
+X
+j∈[1,p]
+⟨vj, ¯Aivj⟩= 1
+p
+X
+j∈[1,p]
+ci
+*
+vj,
+X
+i∈[0,m]
+¯Aivj
++
+.
+The inner summands ¯Aivj are evaluated using the recursion w0 := vj and wi := ¯Awi−1 for i ≥1. It
+follows that the number of matrix-vector products involved in the approximation increases linearly
+with respect to the order m of the approximating polynomial ¯pm. The same idea allows us to
+accumulate the traces for the Chebyshev approximation, based on Equation 4. The resulting procedure
+is given in Algorithm 1; it is our computational workhorse for evaluating the log-likelihood in
+Equation 2 and estimating the gradient in Equation 3.
+3
+Learning Implicit Densities
+Suppose that we are tasked with matching a given data distribution PX with the implicit density Q of
+the model f. Two approaches for learning f are available, and the choice of which to use depends on
+the type of access we have to the data distribution PX. The ﬁrst approach – minimizing dKL(Q, PX) –
+is applicable when we know how to evaluate the likelihood of PX, but are not necessarily able to
+sample from it. The second approach – minimizing dKL(PX, Q) – is applicable when we are able
+to sample from PX, but are not necessarily able to evaluate its likelihood. We show that spectral
+backpropagation can be used in both cases, when neither of the two conditions described in Section 1
+holds.
+All of the examples considered here are densities over R2. We match them by transforming a prior PZ
+given by a spherical normal distribution. Our choice for the architecture of f is a Wide ResNet
+comprised of four residual blocks. Each block is a three-layer bottleneck from R2 to R2 whose hidden
+layer size is 32. All layers are equipped with biases, and use LeakyReLU activations. We compute
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+(a) Plots for the loss and relative error for minimizing dKL(P, Q).
+(b) Contour plots of the log-
+likelihood of f for the two
+test distributions, at the end of
+training.
+Figure 2: Results for minimizing dKL(PX, Q) for the crescent and circular mixture densities whose
+deﬁnitions are given in the supplementary material. The relative error for the approximation to the log
+determinant typically stays below 5%. In (b), we show samples from PX superimposed over contour
+plots of the log-likelihood of f.
+the gradient updates using a batch size of 64, and apply the updates using Adam [Kingma and Ba,
+2014] with a step size of 1 × 10−4, and all other parameters kept at their the default values.
+To compute the gradient update given by Equation 3, we use Algorithm 1 with (m, p, t, g) :=
+(10, 20, 20, 1.2) for all experiments. For minimizing dKL(Q, PX), we use ϵ := 0.1, and for mini-
+mizing dKL(PX, Q), ϵ := 1 × 10−2. In order to monitor the accuracy of the approximation for the
+likelihood, we compute Mf at each iteration, and evaluate the ground-truth likelihood in accordance
+with Equation 2. We deﬁne the relative error of the approximation ln ˆℓwith respect to the ground-truth
+log-likelihood ln ℓby
+ln ˆℓ−ln ℓ= ln
+ˆℓ
+ℓ= ln
+ 
+1 +
+ˆℓ−ℓ
+ℓ
+!
+≈
+ˆℓ−ℓ
+ℓ
+,
+provided that the quotient is not too large. This deﬁnition of relative error avoids numerical problems
+when ℓ≈0.
+We begin by considering the ﬁrst approach, in which we seek to minimize dKL(Q, PX). This objective
+requires that we be able to sample from Q, so we choose f : Z →X to be a map from latent space to
+observation space. The results are shown in Figure 1. To prevent f from making Q collapse to model
+the inﬁnite support of PX, we found it helpful to incorporate the regularizer
+R(Mf) := ρ∥Mf∥2
+(8)
+into the objectives for the third and fourth test energies. Here, ∥·∥2 denotes the spectral norm. To
+implement this regularizer, we simply backpropagate through the estimate of λmax that is already
+produced by Algorithm 1. We use ρ := 8 × 10−2 in both cases. Despite the use of this regularizer, we
+ﬁnd that continuing to train the models for these last two test energies causes the samples to drift away
+from the origin (see Figure 1(c)). We have not made any attempt to address this behavior. Finally, we
+note that since dKL(Q, PX) is bounded from below by the negative log-normalization constant of Q,
+it can become negative when Q is unnormalized. We see that this happens for all four examples.
+In the second approach, we seek to minimize dKL(PX, Q). This objective requires that we be able to
+evaluate the likelihood of Q, so we choose f : X →Z to be a map from observation space to latent
+space. The results are shown in Figure 2. We note that minimizing dKL(PX, Q) is ill-posed when Q
+is unnormalized. In this scenario, the model distribution Q can match PX while also assigning mass
+outside the support of PX. We see that this expected behavior manifests in both examples.
+4
+Evaluating GAN Likelihoods
+For our explorations involving GANs, we train a series of DCGAN [Radford et al., 2015] models
+on 64 × 64 rescaled versions of the CelebA [Liu et al., 2015] and LSUN Bedroom datasets. We vary
+model capacity in terms of the base feature map count multiplier nf for the DCGAN architecture. The
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+(a) Samples from the CelebA model with nz = 128, nf = 64 (left) and the
+LSUN Bedroom model with nz = 256, nf = 64 (right).
+(b) Contour plots of the log-
+likelihoods evaluated over the
+image grids to the left.
+Figure 3: Samples from two models evaluated at ﬁxed grids in latent space (left), and contour plots of
+the model log-likelihood evaluated over the same grids (right).
+(a) Trajectory at iterations 0, 100, 500, 1000, 2000,
+and 3000 (3500 total).
+(b) Trajectory at iterations 0, 50, 100, 250, 500, 1000
+(1000 total).
+(c) Trajectory at iterations 0, 100, 500, 1000, 2500,
+5000 (5000 total).
+(d) Trajectory at iterations 0, 250, 500, 1000, 2500,
+5000 (5000 total).
+Trial
+log(pﬁnal/pinit)
+Initial (λmin, λmax)
+Final (λmin, λmax)
+(m, p, t, g, ϵ)
+(a)
+161.40
+(2.31 × 10−1, 2.91 × 103)
+(8.11 × 10−3, 1.06 × 103)
+(5, 20, 20, 1.1, 1 × 10−4)
+(b)
+667.43
+(2.71 × 10−1, 2.23 × 103)
+(2.51 × 10−6, 2.57 × 10−1)
+(5, 20, 20, 1.1, 1 × 10−5)
+(c)
+90.83
+(1.87 × 10−2, 2.00 × 103)
+(8.58 × 10−3, 5.62 × 102)
+(5, 10, 10, 1.2, 1 × 10−2)
+(d)
+336.07
+(2.29 × 10−2, 1.24 × 103)
+(6.12 × 10−4, 4.04 × 102)
+(5, 10, 10, 1.2, 1 × 10−2)
+Figure 4: Trajectories of four latent variables as they are perturbed to optimize likelihood under
+the generator. Trajectories (a) and (b) correspond to the CelebA model with nz = 128, nf = 64,
+and trajectories (c) and (d) to the LSUN Bedroom model with nz = 256, nf = 64. Statistics from
+these trajectories are tabulated above. The last column of the table speciﬁes the parameters used for
+Algorithm 1 to compute the gradient estimates.
+generator and discriminator have ﬁve layers each, and use translated LeakyReLU activations [Xiang
+and Li, 2017]. To stabilize training, we use weight normalization with ﬁxed scale factors in the
+discriminator [Salimans et al., 2016]. Our prior is deﬁned by PZ := unif([−1, 1])nz, where nz is the
+size of the embedding space. All models were trained for 750 000 iterations with a batch size of 32,
+using RMSProp with step size 1 × 10−4 and decay factor 0.9. We present results from two of these
+models in Figure 3.
+We apply spectral backpropagation to explore the effect of perturbing a given latent variable z ∈Z
+to maximize likelihood under the generator distribution Q. This is readily accomplished by noting
+that the same procedure to evaluate Equation 3 can also be used to obtain gradients with respect to z.
+The results are shown in Figure 4. Intuitively, we might expect the outputs to be transformed in such
+a way that they gravitate towards modes of the dataset. But this is not what happens. Instead, the
+outputs are transformed into highly aberrant, out-of-distribution examples while nonetheless attaining
+very high likelihood. As optimization proceeds, Mf also becomes increasingly ill-conditioned. This
+shows that likelihood for generators need not correspond to intuitive notions of visual plausibility.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+(a) Log spectra for CelebA models with nf = 64 and nz varied.
+(b) Log spectra for LSUN Bedroom models with nf = 256 and nz varied.
+(c) CelebA (nz = 32, nf = 64), trials 10 and 11.
+Step size: 0.40.
+(d) LSUN Bedroom (nz = 128, nf = 64), trials
+5 and 12. Step size: 0.80.
+(e) CelebA (nz = 64, nf = 64), trials 6 and 12.
+Step size: 0.65.
+(f) LSUN Bedroom (nz = 256, nf = 64), trials 6
+and 8. Step size: 0.80.
+(g) Trials 7 and 9 (nz = 128, nf = 64).
+Step size: 0.80.
+(h) Trials 8 and 10 (nz = 512, nf = 64).
+Step size: 0.80.
+Figure 5: Result of perturbing latent variables along the eigenvectors of Mf. In (a) and (b), we show
+the top eigenvalues of Sp(Mf) evaluated at 12 trial latent variables. Small eigenvalues are not shown.
+The leftmost images of each grid both contain duplicates of the original, each corresponding one
+of the 12 latent variables. The top row shows the effect of applying perturbations along random
+directions, and the bottom row the result of applying perturbations with the same step size along the
+eigenvectors.
+5
+Uncovering Latent Explanatory Factors
+The generator in GANs is well-known for organizing latent space such that semantic features can be
+transferred by means of algebraic operations over latent variables [Radford et al., 2015]. This suggests
+the existence of a systematic organization of latent space, but perhaps one that cannot be globally
+characterized in terms of a handful of simple explanatory factors. We instead explore whether local
+changes in latent space can be characterized in this way. Since the metric Mf describes local change
+in the generator’s output, it is natural to consider the effect of perturbations along its eigenvectors. To
+this end, we ﬁx 12 trial embeddings in latent space, and compare the effect of perturbations along
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+(a) CelebA
+(nf = 64, nz varied).
+(b) LSUN Bedroom
+(nf = 64, nz varied).
+(c) CelebA
+(nz = 128, nf varied).
+(d) LSUN Bedroom
+(nz = 256, nf varied).
+Dataset
+veff(τ = 1) for nf ﬁxed, nz varied
+veff(τ = 1) for nz ﬁxed, nf varied
+(nz/2, nf )
+(nz, nf )
+(2nz, nf )
+(nz, nf /2)
+(nz, nf )
+(nz, 2nf )
+CelebA (nz = 64, nf = 64)
+6.95
+10.49
+16.55
+16.14
+16.55
+17.29
+LSUN Bedroom (nz = 64, nf = 128)
+25.23
+34.93
+53.60
+28.37
+34.93
+40.04
+(e) Effect of varying nz and nf on veff(τ = 1).
+Figure 6: Effect of varying nz and nf on veff(τ). Plots (a)–(d) show veff as a function of τ. Larger
+values for veff suggest increased utilization of latent space. Table (e) shows that doubling nz roughly
+doubles veff. On the other hand, doubling nf does not result in noticeable change for CelebA, and
+only results in a modest increase in veff for LSUN Bedroom. The step sizes used for the perturbations
+are the same as those reported in Figure 5.
+random directions to perturbations along these eigenvectors. The random directions are obtained by
+sampling from a spherical normal distribution. We show the results in Figure 5.
+We can see that dominant eigenvalues, especially the principal eigenvalue, often result in the most
+drastic changes. Furthermore, these changes are not only semantically meaningful, but also tend
+to make modiﬁcations to distinct attributes of the image. To see this more clearly, we consider the
+top two rows of Figure 5(g). Movement along the ﬁrst two eigenvectors changes hair length and
+facial orientation; movement along the third eigenvector decreases the length of the bangs; movement
+along the fourth and ﬁfth eigenvectors changes background color; and movement along the sixth and
+seventh eigenvectors changes hair color.
+Inspecting the two columns (c), (e), (g), and (d), (f), (h) in Figure 5 suggests that larger values of nz
+may encourage the generator to capture more explanatory factors, possibly at the price of decreased
+sample quality. We would like to explore the effect of varying nz and nf on the number of such
+factors. To do this, we ﬁx a sample of latent variables S := {zj}j∈[1,M] ∼PZ. For each zj ∈S, we
+deﬁne
+δ(j, 0) := Eϵ∼N(0,I)∥G(zj + αϵ) −G(zj)∥2
+and
+δ(j, i) := ∥G(zj + αv(j)
+i ) −G(zj)∥2
+δ(j, 0)
+,
+for every eigenvector v(j)
+1 , . . . , v(j)
+nz of Mf(zj). The quantity δ(j, i) measures the pixelwise change
+resulting from a perturbation along an eigenvector, relative to the change we expect from a random
+perturbation. Finally, we deﬁne
+veff(τ) := 1
+M
+X
+j∈[1,M]
+X
+i∈[1,nz]
+1{δ(j, i) > τ},
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+where 1{·} is the indicator function. This quantity measures the average number of eigenvectors for
+which the relative change is greater than the threshold τ. As such, it can be regarded as an effective
+measure of dimensionality for latent space. We explore the effect of varying nz and nf on veff in
+Figure 6.
+6
+Conclusion
+Current approaches for probabilistic modeling attempt to satisfy two goals that are fundamentally at
+odds with one another: fulﬁllment of the two constraints described in Section 1, and model ﬂexibility.
+In this work, we develop a computational tool that aims to expand the scope of probabilistic modeling
+to functions that do not satisfy these constraints. We make the ﬁrst steps toward demonstrating
+feasibility of this approach by minimizing divergences in far greater generality than what has been
+attempted before. Finally, we uncover surprising facts about the organization of latent space for GANs
+that we hope will contribute to an improved understanding of how effectively they capture underlying
+latent structure.
+References
+Martín Abadi, Paul Barham, Jianmin Chen, Zhifeng Chen, Andy Davis, Jeffrey Dean, Matthieu Devin,
+Sanjay Ghemawat, Geoffrey Irving, Michael Isard, et al. Tensorﬂow: A system for large-scale
+machine learning. In OSDI, volume 16, pages 265–283, 2016.
+Haim Avron and Sivan Toledo. Randomized algorithms for estimating the trace of an implicit
+symmetric positive semi-deﬁnite matrix. Journal of the ACM (JACM), 58(2):8, 2011.
+Rianne van den Berg, Leonard Hasenclever, Jakub M Tomczak, and Max Welling. Sylvester normal-
+izing ﬂows for variational inference. arXiv preprint arXiv:1803.05649, 2018.
+Christos Boutsidis, Petros Drineas, Prabhanjan Kambadur, Eugenia-Maria Kontopoulou, and Anas-
+tasios Zouzias. A randomized algorithm for approximating the log determinant of a symmetric
+positive deﬁnite matrix. Linear Algebra and its Applications, 533:95–117, 2017.
+Laurent Dinh, Jascha Sohl-Dickstein, and Samy Bengio. Density estimation using real nvp. arXiv
+preprint arXiv:1605.08803, 2016.
+Jack Fitzsimons, Diego Granziol, Kurt Cutajar, Michael Osborne, Maurizio Filippone, and Stephen
+Roberts. Entropic trace estimates for log determinants. In Joint European Conference on Machine
+Learning and Knowledge Discovery in Databases, pages 323–338. Springer, 2017.
+Mathieu Germain, Karol Gregor, Iain Murray, and Hugo Larochelle. Made: Masked autoencoder for
+distribution estimation. In International Conference on Machine Learning, pages 881–889, 2015.
+Ian Goodfellow, Jean Pouget-Abadie, Mehdi Mirza, Bing Xu, David Warde-Farley, Sherjil Ozair,
+Aaron Courville, and Yoshua Bengio. Generative adversarial nets. In Advances in neural informa-
+tion processing systems, pages 2672–2680, 2014.
+Insu Han, Dmitry Malioutov, Haim Avron, and Jinwoo Shin. Approximating spectral sums of large-
+scale matrices using stochastic chebyshev approximations. SIAM Journal on Scientiﬁc Computing,
+39(4):A1558–A1585, 2017.
+Andrew J. Hanson. Graphics gems iv. chapter Geometry for N-dimensional Graphics, pages 149–170.
+Academic Press Professional, Inc., San Diego, CA, USA, 1994. ISBN 0-12-336155-9. URL
+http://dl.acm.org/citation.cfm?id=180895.180909.
+Michael F Hutchinson. A stochastic estimator of the trace of the inﬂuence matrix for laplacian
+smoothing splines. Communications in Statistics-Simulation and Computation, 19(2):433–450,
+1990.
+Eric Jang. Normalizing ﬂows tutorial, part 2: Modern normalizing ﬂows, 2018. URL https:
+//blog.evjang.com/2018/01/nf2.html.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+Diederik P Kingma and Jimmy Ba. Adam: A method for stochastic optimization. arXiv preprint
+arXiv:1412.6980, 2014.
+Diederik P Kingma and Max Welling.
+Auto-encoding variational bayes.
+arXiv preprint
+arXiv:1312.6114, 2013.
+Diederik P Kingma, Tim Salimans, Rafal Jozefowicz, Xi Chen, Ilya Sutskever, and Max Welling.
+Improved variational inference with inverse autoregressive ﬂow. In Advances in Neural Information
+Processing Systems, pages 4743–4751, 2016.
+Steven Krantz and Harold Parks. Analytical tools: The area formula, the coarea formula, and poincaré
+inequalities. Geometric Integration Theory, pages 1–33, 2008.
+Yingzhen Li and Richard E Turner.
+Gradient estimators for implicit models.
+arXiv preprint
+arXiv:1705.07107, 2017.
+Ziwei Liu, Ping Luo, Xiaogang Wang, and Xiaoou Tang. Deep learning face attributes in the wild. In
+Proceedings of International Conference on Computer Vision (ICCV), 2015.
+Radford M Neal. Annealed importance sampling. Statistics and computing, 11(2):125–139, 2001.
+George Papamakarios, Iain Murray, and Theo Pavlakou. Masked autoregressive ﬂow for density
+estimation. In Advances in Neural Information Processing Systems, pages 2335–2344, 2017.
+Adam Paszke, Sam Gross, Soumith Chintala, Gregory Chanan, Edward Yang, Zachary DeVito, Zeming
+Lin, Alban Desmaison, Luca Antiga, and Adam Lerer. Automatic differentiation in pytorch. 2017.
+Alec Radford, Luke Metz, and Soumith Chintala. Unsupervised representation learning with deep
+convolutional generative adversarial networks. arXiv preprint arXiv:1511.06434, 2015.
+Danilo Jimenez Rezende and Shakir Mohamed. Variational inference with normalizing ﬂows. arXiv
+preprint arXiv:1505.05770, 2015.
+Danilo Jimenez Rezende, Shakir Mohamed, and Daan Wierstra. Stochastic backpropagation and
+approximate inference in deep generative models. arXiv preprint arXiv:1401.4082, 2014.
+Tim Salimans, Ian Goodfellow, Wojciech Zaremba, Vicki Cheung, Alec Radford, and Xi Chen.
+Improved techniques for training gans. In Advances in Neural Information Processing Systems,
+pages 2234–2242, 2016.
+Christian Szegedy, Wojciech Zaremba, Ilya Sutskever, Joan Bruna, Dumitru Erhan, Ian Goodfellow,
+and Rob Fergus. Intriguing properties of neural networks. arXiv preprint arXiv:1312.6199, 2013.
+Jakub M Tomczak and Max Welling. Improving variational auto-encoders using householder ﬂow.
+arXiv preprint arXiv:1611.09630, 2016.
+Shashanka Ubaru, Jie Chen, and Yousef Saad. Fast estimation of tr(f(a)) via stochastic lanczos
+quadrature. SIAM Journal on Matrix Analysis and Applications, 38(4):1075–1099, 2017.
+Aaron van den Oord, Sander Dieleman, Heiga Zen, Karen Simonyan, Oriol Vinyals, Alex Graves,
+Nal Kalchbrenner, Andrew Senior, and Koray Kavukcuoglu. Wavenet: A generative model for raw
+audio. arXiv preprint arXiv:1609.03499, 2016a.
+Aaron van den Oord, Nal Kalchbrenner, Lasse Espeholt, Oriol Vinyals, Alex Graves, et al. Conditional
+image generation with pixelcnn decoders. In Advances in Neural Information Processing Systems,
+pages 4790–4798, 2016b.
+Aaron van den Oord, Nal Kalchbrenner, and Koray Kavukcuoglu. Pixel recurrent neural networks.
+arXiv preprint arXiv:1601.06759, 2016c.
+Aaron van den Oord, Yazhe Li, Igor Babuschkin, Karen Simonyan, Oriol Vinyals, Koray Kavukcuoglu,
+George van den Driessche, Edward Lockhart, Luis C Cobo, Florian Stimberg, et al. Parallel wavenet:
+Fast high-ﬁdelity speech synthesis. arXiv preprint arXiv:1711.10433, 2017.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+Yuhuai Wu, Yuri Burda, Ruslan Salakhutdinov, and Roger Grosse. On the quantitative analysis of
+decoder-based generative models. arXiv preprint arXiv:1611.04273, 2016.
+Sitao Xiang and Hao Li. On the effects of batch and weight normalization in generative adversarial
+networks. stat, 1050:22, 2017.
+Sergey Zagoruyko and Nikos Komodakis. Wide residual networks. arXiv preprint arXiv:1605.07146,
+2016.
+13

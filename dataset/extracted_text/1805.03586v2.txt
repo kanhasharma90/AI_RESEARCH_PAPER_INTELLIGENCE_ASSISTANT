@@ -1,0 +1,705 @@
+PAPER ID: 1805.03586v2
+NUMBER OF PAGES: 10
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Policy Optimization with Second-Order Advantage Information
+Jiajin Li∗
+jjli@se.cuhk.edu.hk
+The Chinese University of Hong Kong
+Baoxiang Wang∗
+bxwang@cse.cuhk.edu.hk
+The Chinese University of Hong Kong
+Abstract
+Policy optimization on high-dimensional continuous control tasks exhibits its difﬁculty caused by the large
+variance of the policy gradient estimators. We present the action subspace dependent gradient (ASDG) estima-
+tor which incorporates the Rao-Blackwell theorem (RB) and Control Variates (CV) into a uniﬁed framework to
+reduce the variance. To invoke RB, our proposed algorithm (POSA) learns the underlying factorization struc-
+ture among the action space based on the second-order advantage information. POSA captures the quadratic
+information explicitly and efﬁciently by utilizing the wide & deep architecture. Empirical studies show that
+our proposed approach demonstrates the performance improvements on high-dimensional synthetic settings and
+OpenAI Gym’s MuJoCo continuous control tasks.
+1
+Introduction
+Deep reinforcement learning (RL) algorithms have been widely applied in various challenging problems, including
+video games [15], board games [21], robotics [9], dynamic routing [24, 10], and continuous control tasks [20,
+12]. An important approach among these methods is policy gradient (PG). Since its inception [23], PG has been
+continuously improved by the Control Variates (CV) [16] theory. Examples are REINFORCE [23], Advantage
+actor-critic (A2C) [14], Q-prop [7], and action-dependent baselines [13, 6, 22]. However, when dealing with high-
+dimensional action spaces, CV has limited effects regarding the sample efﬁciency. Rao-Blackwell theorem (RB)
+[1], though not heavily adopted in policy gradient, is commonly used with CV to address high-dimensional spaces
+[17].
+Motivated by the success of RB in high-dimensional spaces [17], we incorporate both RB and CV into a uniﬁed
+framework. We present the action subspace dependent gradient (ASDG) estimator. ASDG ﬁrst breaks the original
+high dimensional action space into several low dimensional action subspaces and replace the expectation (i.e.,
+policy gradient) with its conditional expectation over subspaces (RB step) to reduce the sample space. A baseline
+function associated with each of the corresponding action subspaces is used to further reduce the variance (CV
+step). While ASDG is beneﬁted from both RB and CV’s ability to reduce the variance, we show that ASDG is
+unbiased under relatively weak assumptions over the advantage function.
+The major difﬁculty to invoke RB is to ﬁnd a satisfying action domain partition. Novel trials such as [25] utilize
+RB under the conditional independence assumption which assumes that the policy distribution is fully factorized
+with respect to the action. Whilst it dramatically reduces the estimation variance, such a strong assumption limits
+the policy distribution ﬂexibility and [25] is conducting the optimization in a restricted domain. In our works,
+we show that Hessian of the advantage with respect to the action is theoretically connected with the action space
+structure. Speciﬁcally, the block-diagonal structure of Hessian is corresponding to the partition of the action space.
+We exploit such second-order information with the evolutionary clustering algorithm [2] to learn the underlying
+factorization structure in the action space. Instead of the vanilla multilayer perceptron, we utilize the wide & deep
+architecture [3] to capture such information explicitly and efﬁciently. With the second-order advantage informa-
+tion, ASDG ﬁnds the partition that approximates the underlying structure of the action space.
+We evaluate our method on a variety of reinforcement learning tasks, including a high-dimensional synthetic
+environment and several OpenAI Gym’s MuJoCo continuous control environments. We build ASDG and POSA
+on top of proximal policy optimization (PPO), and demonstrate that ASDG consistently obtains the ideal balance:
+while improving the sample efﬁciency introduced by RB [25], it keeps the accuracy of the feasible solution [13].
+In environments where the model assumptions are satisﬁed or minimally violated empirically, while not trivially
+∗These authors contribute equally to this work.
+1
+arXiv:1805.03586v2  [cs.LG]  29 May 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+satisﬁed by [25], POSA outperforms previous studies with the overall cumulated rewards it achieves. In the
+continuous control tasks, POSA is either competitive or superior, depending on whether the action space exhibits
+its structure under the environment settings.
+2
+Background
+2.1
+Notation
+We present the canonical reinforcement learning (RL) formalism in this section. Consider policy learning in the
+discrete-time Markov decision process (MDP) deﬁned by the tuple (S, A, T , r, ρ0, γ) where S ∈Rn is the n
+dimensional state space, A ∈Rm is the m dimensional action space, T : S × A × S →R+ is the environment
+transition probability function, r : S × A →R is the reward function, ρ0 is the initial state distribution and
+γ ∈(0, 1] is the unnormalized discount factor. RL learns a stochastic policy πθ : S × A →R+, which is
+parameterized by θ, to maximize the expected cumulative reward
+J(θ) = Es∼ρπ,a∼π[
+∞
+X
+t=0
+γtr(st, at)].
+In the above equation, ρπ(s) = P∞
+t=1 γt−1P(st = s) is the discounted state visitation distribution. Deﬁne the
+value function
+V π(st) = Eπ[
+∞
+X
+t′≥t
+γt′−tr(st′, at′)|st, π]
+to be the expected return of policy π at state st. Deﬁne the state-action function
+Qπ(st, at) = Eπ[
+∞
+X
+t′≥t
+γt′−tr(st′, at′)|st, at, π]
+to be the expected return by policy π after taking the action at at the state st. We use ˆQπ(st, at) and ˆV π(st) to
+denote the empirical function approximator of Qπ(st, at) and V π(st), respectively. Deﬁne the advantage function
+to be the gap between the value function and the action-value, as Aπ(st, at) = Qπ(st, at)−V π(st). To simplify the
+notation, we focus on the time-independent formulation J(θ) = Eπ,ρπ[r(s, a)]. According to the policy gradient
+theorem [23], the gradient of the expected cumulative reward can be estimated as
+∇θJ(θ) = Eπ[∇θ log π(a|s)Qπ(s, a)].
+2.2
+Variance Reduction Methods
+In practice, the vanilla policy gradient estimator is commonly estimated using Monte Carlo samples. A signiﬁcant
+obstacle to the estimator is the sample efﬁciency. We review three prevailing variance reduction techniques in
+Monte Carlo estimation methods, including Control Variates, Rao-Blackwellization, and Reparameterization Trick.
+Control Variates - Consider the case we estimate the expectation Ep(x)[h(x)] with Monte Carlo samples {xi}B
+i=1
+from the underlying distribution p(x). Usually, the original Monte Carlo estimator has high variance, and the main
+idea of Control Variates is to ﬁnd the proper baseline function g(x) to partially cancel out the variance. A baseline
+function g(x) with its known expectation over the distribution p(x) is used to construct a new estimator
+ˆh(x) = h(x) −η(g(x) −Ep[g(x)]),
+where η is a constant determined by the empirical Monte Carlo samples. The Control Variates method is unbiased
+but with a smaller variance V ar(ˆh(x)) ≤V ar(h(x)) at the optimal value η∗= Cov(h,g)
+V ar(g) .
+Rao-Blackwellization - Though most of the recent policy gradient studies reduce the variance by Control Vari-
+ates, the Rao-Blackwell theorem [1] decreases the variance signiﬁcantly more than CV do, especially in high-
+dimensional spaces [17]. The motivation behind RB is to replace the expectation with its conditional expectation
+over a subset of random variables. In this way, RB transforms the original high-dimensional integration computa-
+tion problem into estimating the conditional expectation on several low-dimensional subspaces separately.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+Consider a simple setting with two random variable sets A and B and the objective is to compute the expectation
+E[h(A, B)]. Denote that the conditional expectation ˆB as ˆB = E[h(A, B)|A]. The variance inequality
+V ar( ˆB) ≤V ar(h(A, B))
+holds as shown in the Rao-blackwell theorem. In practical, when A and B are in high dimensional spaces, the
+conditioning is very useful and it reduces the variance signiﬁcantly. The case of multiple random variables is
+hosted in a similar way.
+Reparameterization Trick - One of the recent advances in variance reduction is the reparameterization trick.
+It provides an estimator with lower empirical variance compared with the score function based estimators, as
+demonstrated in [8, 18]. Using the same notation as is in the Control Variates section, we assume that the random
+variable x is reparameterized by x = f(θ, ξ), ξ ∼q(ξ), where q(ξ) is the base distribution (e.g., the standard
+normal distribution or the uniform distribution). Under this assumption, the gradient of the expectation Ep(x)[h(x)]
+can be written as two identical forms i.e., the score function based form and reparameterization trick based form
+Ep[∇θ log p(x)h(x)] = Eq[∇θf(θ, ξ)∇xh(x)].
+(1)
+The reparameterization trick based estimator (the right-hand side term) has relatively lower variance. Intuitively,
+the reparameterization trick provides more informative gradients by exposing the dependency of the random vari-
+able x on the parameter θ.
+2.3
+Policy Gradient Methods
+Previous attempts to reduce the variance mainly focus on the Control Variates method in the policy gradient frame-
+work (i.e., REINFORCE, A2C, Q-prop). A proper choice of the baseline function is vital to reduce the variance.
+The vanilla policy gradient estimator, REINFORCE [23], subtracts the constant baseline from the action-value
+function,
+∇θJ(θ)RF = Eπ[∇θ log π(a|s)(Qπ(s, a) −b)].
+The estimator in REINFORCE is unbiased. The key point to conclude the unbiasedness is that the constant baseline
+function has a zero expectation with the score function. Motivated by this, the baseline function is set to be the
+value function V π(s) in the advantage actor-critic (A2C) method [14], as the value function can also be regarded
+as a constant under the policy distribution π(a|s) with respect to the action a. Thus the A2C gradient estimator is
+∇θJ(θ)A2C = Eπ[∇θ log π(a|s)(Qπ(s, a) −V π(s))]
+= Eπ[∇θ log π(a|s)Aπ(s, a)].
+To further reduce the gradient estimate variance to acquire a zero-asymptotic variance estimator, [13] and [6] pro-
+pose a general action dependent baseline function b(s, a) based on the identity (1). Note that the stochastic policy
+distribution πθ(a|s) is reparametrized as a = f(θ, s, ξ), ξ ∼q(ξ), we rewrite Eq. (1) to get a zero-expectation
+baseline function as below
+E[∇θ log π(a|s)b(s, a) −∇θf(θ, s, ξ)∇ab(s, a)] = 0.
+(2)
+Incorporating with the zero-expectation baseline (2), the general action dependent baseline (GADB) estimator is
+formulated as
+∇θJ(θ)GADB =Eπ[∇θ log π(a|s)(Qπ(s, a) −b(s, a)) + ∇θf(θ, s, ξ)∇ab(s, a)].
+(3)
+3
+Methods
+3.1
+Construct the ASDG Estimator
+We present our action subspace dependent gradient (ASDG) estimator by applying RB on top of the GADB esti-
+mator. Starting with Eq. (3), we rewrite the baseline function in the form of b(s, a) = V π(s)+c(s, a). The GADB
+estimator in Eq. (3) is then formulated as
+∇θJ(θ)GADB = Eπ[∇θ log π(a|s)(Aπ(s, a) −c(s, a)) + ∇θf(θ, s, ξ)∇ac(s, a)].
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+Assumption 1 (Advantage Quadratic Approximation) Assume that the advantage function Aπ(s, a) can be lo-
+cally second-order Taylor expanded with respect to a at some point a∗, that is,
+Aπ(a, s) ≈Aπ(a∗, s) + ∇aAπ(a, s)|T
+a=a∗(a −a∗)
++ 1
+2(a −a∗)T ∇aaAπ(a, s)|a=a∗(a −a∗).
+(4)
+The baseline function c(s, a) is chosen from the same family.
+Assumption 2 (Block Diagonal Assumption) Assume that the row-switching transform of Hessian ∇aaAπ(a, s)|a=a∗
+is a block diagonal matrix diag(M1, . . . , Mk), where PK
+k=1 dim(Mk) = m.
+Based on Assumption (1) and (2), the advantage function Aπ(s, a) can be divided into K independent components
+Aπ(s, a) =
+K
+X
+k=1
+Aπ
+k(s, a(k)),
+where a(k) denotes the projection of the action a to the k-th action subspace corresponding to Mk. The baseline
+function c(s, a) is divided in the same way.
+Theorem 3 (ASDG Estimator) If the advantage function Aπ(s, a) and the baseline function c(s, a) satisfy As-
+sumption (1) and (2), the ASDG estimator ∇θJ(θ)ASDG is
+∇θJ(θ)ASDG =
+K
+X
+k=1
+Eπ(a(k)|s)[∇θ log π(a(k)|s)(Aπ(s, a(k)) −c(s, (a(k), ˜a(−k)))) −∇θfk(θ, s, ξ)∇a(k)ck(s, a(k))],
+where ∇θf(θ, s, ξ) ∈RNθ×m is divided into K parts as ∇θf = [∇θf1, ..., ∇θfK] and Nθ is the dimension of θ.
+Proof 3.1 Using the fact that
+Eπ(a|s)[.] = Eπ(a(k)|s)Eπ(a(−k)|a(k),s)[.],
+where a(−k) represents the elements within a that are complementary to a(k). With the assumptions we have
+∇J(θ)ASDG =Eπ(a(k)|s)Eπ(a(−k)|a(k),s)[(∇θ log π(a(k)|s) + ∇θ log π(a(−k)|a(k), s))
+(Aπ
+k(s, a(k)) +
+X
+i̸=k
+Aπ
+i (s, a(i)) −ck(s, a(k)) −
+X
+i̸=k
+ci(s, a(i)))
++
+K
+X
+k=1
+∇θfk(s, a(k))∇a(k)ck(s, a(k))]
+=Eπ(a(k)|s)Eπ(a(−k)|a(k),s)[∇θ log π(a(k)|s)(Aπ
+k −ck) −∇θfk∇a(k)ck]
++ Eπ(a(k)|s)Eπ(a(−k)|a(k),s)[∇θ log π(a(k)|s)(
+X
+i̸=k
+Aπ
+i −
+X
+i̸=k
+ci)]
+(5)
++ Eπ(a(k)|s)Eπ(a(−k)|a(k),s)[∇θ log π(a(−k)|a(k), s)(Aπ
+k −ck)]
+(6)
++ Eπ(a(k)|s)Eπ(a(−k)|a(k),s)[∇θ log π(a(−k)|a(k), s)((
+X
+i̸=k
+Aπ
+i −
+X
+i̸=k
+ci)) −
+X
+i̸=k
+∇θfi∇a(i)ci]
+(♣)
+= Eπ(a(k)|s)[∇θ log π(a(k)|s)(Aπ
+k −ck) −∇θfk∇a(k)ck]
++ Eπ(a(−k)|a(k),s)[∇θ log π(a(−k)|a(k), s)((
+X
+i̸=k
+Aπ
+i −
+X
+i̸=k
+ci)) −
+X
+i̸=k
+∇θfi∇a(i)ci]
+(♥)
+=
+K
+X
+k=1
+Eπ(a(k)|s)[∇θ log π(a(k)|s)(Aπ
+k −ck) −∇θfk∇a(k)ck]
+=
+K
+X
+k=1
+Eπ(a(k)|s)[∇θ log π(a(k)|s)(Aπ
+k +
+X
+i̸=k
+Aπ
+i −ck −
+X
+i̸=k
+ci) −∇θfk∇a(k)ck]
+=
+K
+X
+k=1
+Eπ(a(k)|s)[∇θ log π(a(k)|s)(Aπ(s, a) −c(s, a(k), ˜a(−k))) −∇θfk∇a(k)ck],
+(7)
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+where (♣) holds as term (5) and term (6) equal to zero (using the property that the expectation of the score function
+is zero) and (♥) is expanded by induction.
+■
+Our assumptions are relatively weak compared with previous studies on variance reduction for policy optimization.
+Different from the fully factorization policy distribution assumed in [25], our method relaxes the assumption to the
+constraints on the advantage function Aπ(s, a) with respect to the action space instead. Similar to that, we just use
+this assumption to obtain the structured factorization action subspaces to invoke the Rao-Blackwellization and our
+estimator does not introduce additional bias.
+Connection with other works - If we assume the Hessian matrix of the advantage function has no block diagonal
+structure under any row switching transformation (i.e., K = 1), ASDG in Theorem. 3 is the one inducted in [13]
+and [6]. If we otherwise assume that Hessian is diagonal (i.e., K = m), the baseline function c(s, a(k), ˜a(−k))
+equals to P
+i̸=k ci(s, a(i)), which means that each action dimension is independent with its baseline function.
+Thus, the estimator in [25] is obtained.
+Selection of the baseline functions c(s, a) - Two approaches exist to ﬁnd the baseline function, including min-
+imizing the variance of the PG estimator or minimizing the square error between the advantage function and the
+baseline function [13, 6]. Minimizing the variance is hard to implement in general, as it involves the gradient of
+the score function with respect to the baseline function parameter. In our work, we use a neural network advantage
+approximation as our baseline function by minimizing the square error. Under the assumption that the variance of
+reparametrization term ∇θfk(θ, s, ξ)∇a(k)ck(s, a(k)) is closed to zero, the two methods yield the same result.
+3.2
+Action Domain Partition with Second-Order Advantage Information
+When implementing the ASDG estimator, Temporal Difference (TD) learning methods such as Generalized Ad-
+vantage Estimation (GAE) [4, 19] allow us to obtain the estimation ˆA(s, a) based on the value function V w(s)
+via
+ˆA(st, at) =
+T
+X
+t′≥t
+(λγ)t′−tδt′,
+(8)
+where
+δt = E[rt + γV w(st+1) −V w(st)]
+(9)
+and λ is the discount factor of the λ-return in GAE. GAE further reduces the variance and avoids the action gap at
+the cost of a small bias.
+Obviously, we cannot obtain the second-order information ∇aaA(s, a) with the advantage estimation in GAE
+identity (8). Hence, apart from the value network V w(s), we train a separate advantage network to learn the
+advantage information. The neural network approximation Aµ(s, a) is used to smoothly interpolate the realization
+values ˆA(s, a), by minimizing the square error
+min
+µ || ˆA(s, a) −Aµ(s, a)||2.
+(10)
+As shown in assumption (2), we use the block diagonal matrix to approximate the Hessian matrix and subsequently
+obtain the structure information in the action space. In the above advantage approximation setting, the Hessian
+computation is done by ﬁrst approximating the advantage realization value and then differentiating the advantage
+approximation to obtain an approximate Hessian. However, for any ﬁnite number of data points there exists an
+inﬁnite number of functions, with arbitrarily satisﬁed Hessian and gradients, which can perfectly approximate the
+advantage realization values [11]. Optimizing such a square error objective leads to unstable training and is prone
+to yield poor results. To alleviate this issue, we propose a novel wide & deep architecture [3] based advantage
+net. In this way, we divide the advantage approximator into two parts, including the quadratic term and the deep
+component, as
+Aµ(s, a) = β1 · Awide + β2 · Adeep,
+where β1 and β2 are the importance weights. Subsequently, we make use of Factorization Machine (FM) model as
+our wide component
+Awide(s, a) = w0(s) + w1(s)T a + w2(s)w2(s)T ⊙aaT ,
+where w0(s) ∈R, w1(s) ∈Rm and w2(s) ∈Rm×m′ are the coefﬁcients associated with the action. Also, m′ is
+the dimension of latent feature space in the FM model. Note that the Hadamard product A ⊙B = P
+i,j AijBij.
+To increase the signal-to-noise ratio of the second-order information, we make use of wide components Hessian
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+w2(s)w2(s)T as our Hessian approximator in POSA. The beneﬁts are two-fold. On the one hand, we can compute
+the Hessian via the forward propagation with low computational costs. On the other hand, the deep component
+involves large noise and uncertainties and we obtain stable and robust Hessian by excluding the deep component
+from calculating Hessian.
+The Hessian matrix contains both positive and negative values. However, we concern only the pairwise dependency
+between the action dimensions, which can be directly represented by the absolute value of Hessian. For instance,
+considering a quadratic function f(x) = a + bT x + xT Cx, x ∈Rm, it can be written as f(x) = a + P
+i bixi +
+P
+i,j Cijxixj. The elements in the Hessian matrix satisfy ∂2f(x)
+∂xi∂xj = Cij. When Cij is close to zero, xi and xj
+are close to be independent. Thus we can decompose the function f(x) accordingly optimize the components
+separately.
+We modify the evolutionary clustering algorithm in [2] by using the absolute approximating Hessian |w2(s)w2(s)T |
+as the afﬁnity matrix in the clustering task. In other words, each row in the absolute Hessian is regarded as a feature
+vector of that action dimension when running the clustering algorithm. With the evolutionary clustering algorithm,
+our policy optimization with second-order advantage information algorithm (POSA) is described in Alg.(1).
+Algorithm 1: Policy Optimization with Second-Order Advantage Information (POSA)
+Input: number of iterations N, number of value iterations Mw, batch size B, number of subspaces K, initial
+policy parameter θ, initial value and advantage parameters w and µ;
+Output: Policy optimal parameter θ
+for each iteration n in [N] do
+Collect a batch of trajectory data {s(i)
+t , a(i)
+t , r(i)
+t }B
+i=1 ;
+for Mθ iterations do
+Update θ by one SGD step using PPO with ASDG in Theorem (3);
+end
+for Mw iterations do
+Update w and µ by minimizing ||V w(st) −Rt||2
+2 and || ˆA(st, at) −Aµ(st, at)||2
+2 in one SGD step ;
+end
+Estimate ˆA(st, at) using V w(st) by GAE (8);
+Calculate the action subspace partition a(k) based on the absolute Hessian |w2(s)w2(s)T | by the evolutionary
+clustering algorithm;
+end
+4
+Experiments and Results
+We demonstrate the sample efﬁciency and the accuracy of ASDG and Alg.(1) in terms of both performance and
+variance. ASDG is compared with several of the state-of-the-art gradient estimators.
+• Action dependent factorized baselines (ADFB) [25] assumes fully factorized policy distributions, and
+uses A(s, (¯a(k), a(−k))) as the k-th dimensional baseline. The subspace a(k) is restricted to contain only one
+dimension, which is the special case of ASDG with K = m.
+• Generalized advantage dependent baselines (GADB) [13, 6] uses a general baseline function c(s, a)
+which depends on the action. It does not utilize Rao-Blackwellization and is our special case when K = 1.
+4.1
+Implementation Details
+Our algorithm is built on top of PPO where the advantage realization value is estimated by GAE. Our code is
+available at https://github.com/wangbx66/Action-Subspace-Dependent. We use a policy network for PPO and a
+value network for GAE that have the same architecture as is in [14, 20]. We utilize a third network which estimates
+the advantage Aµ(s, a) smoothly by solving Eq. (10) to be our baseline function c(s, a). The network computes
+the advantage and the Hessian matrix approximator w2(s)w2(s)T by a forward propagation. It uses the wide &
+deep architecture. For the wide component, the state is mapped to w1(s) and w2(s) through two-layer MLPs, both
+with size 128 and tanh(·) activation. The deep component Adeep is a three-layer MLPs with size 128 and tanh(·)
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+activation. Our other parameters are consistent with those in [20] except that we reduce the learning rate by ten
+times (i.e., 3 · 10−4) for more stable comparisons.
+4.2
+Synthetic High-Dimensional Action Spaces
+We design a synthetic environment with a wide range of action space dimensions and explicit action subspace
+structures to test the performance of Alg.(1) and compare that with previous studies. The environment is a one-
+step MDP where the reward r(s, a) = PK
+k=1 aT
+(k)Mka(k) + ϵ does not depend on the state s (e.g., ϵ is a random
+noise). In the environment, the action is partitioned into K independent subspaces with a stationary Hessian of the
+advantage function. Each of the subspace can be regarded as an individual agent. The environment setting satisﬁes
+both Assumption (1) and (2).
+100k
+200k
+300k
+400k
+500k
+600k
+350000
+300000
+250000
+200000
+150000
+100000
+50000
+0
+Synthetic Dim=4
+GADB
+ASDG_2
+ASDG_3
+ADFB
+(a) Dim=4, K=2
+0k
+100k
+200k
+300k
+400k
+500k
+600k
+700k
+800k
+175000
+150000
+125000
+100000
+75000
+50000
+25000
+0
+Synthetic Dim=10
+GADB
+ASDG_2
+ADFB
+(b) Dim=10, K=2
+0k
+200k
+400k
+600k
+800k
+1000k
+350000
+300000
+250000
+200000
+150000
+100000
+50000
+0
+Synthetic Dim=20
+GADB
+ASDG_4
+ADFB
+(c) Dim=20, K=4
+200k
+300k
+400k
+500k
+600k
+600000
+500000
+400000
+300000
+200000
+100000
+Synthetic Dim=40
+GADB
+ASDG_4
+ADFB
+(d) Dim=40, K=4
+Figure 1: Learning curve for synthetic high-dimensional continuous control tasks, varying from 4 to 40 dimensions. At high
+dimensions, our ASDG estimator provides an ideal balance between the accuracy (i.e., GADB) and efﬁciency (i.e., ADFB).
+Fig. 1 shows the results on the synthetic environment for ASDG with different dimensions m and number of
+subspaces K. The legend ASDG K stands for our ASDG estimator with K blocks assumption. For environments
+with relatively low dimensions such as (a) and (b), all of the algorithms converge to the same point because of
+the simplicity of the settings. Both ASDG and ADFB (that incorporates RB) outperform GADB signiﬁcantly in
+terms of sample efﬁciency while ADFB is marginally better ASDG. For high dimensional settings such as (c)
+and (d), both ASDG and GADB converge to the same point with high accuracy. Meanwhile, ASDG achieves the
+convergence signiﬁcantly faster because of its efﬁciency. ADFB, though having better efﬁciency, fails to achieve
+the competitive accuracy.
+We observe an ideal balance between accuracy and efﬁciency. On the one hand, ASDG trades marginal accuracy
+for efﬁciency when efﬁciency is the bottleneck of the training, as is in (a) and (b). On the other hand, ASDG trades
+marginal efﬁciency for accuracy when accuracy is relatively hard to achieve, as is in (c) and (d). ASDG’s tradeoff
+results in the combination of both the merits of its extreme cases.
+We also demonstrate that the performance is robust to the assumed K value in (a) when accuracy is not the
+major difﬁculty. As is shown in (a), the performance of ASDG is only decided by its sample efﬁciency, which is
+monotonically increased with K. However in complicated environments, an improper selection of K may result
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+in the loss of accuracy. Hence, in general, ASDG performs best overall when the K value is set to the right value
+instead of the maximum.
+4.3
+OpenAI Gym’s MuJoCo Environments
+We present the results of the proposed POSA algorithm with ASDG estimator on common benchmark tasks.
+These tasks and experiment settings have been widely studied in the deep reinforcement learning community
+[5, 7, 25, 13]. We test POSA on several environments with high action dimensions, namely Walker2d, Hopper,
+HalfCheetah, and Ant, shown in Fig. 2 and Fig. 3. In general, ASDG outperforms ADFB and GADB consistently
+but performs extraordinarily well for HalfCheetah. Empirically, we ﬁnd the block diagonal assumption (2) for the
+advantage function is minimally violated, and that may be one of the reasons behind its good performance.
+0k
+1000k
+2000k
+3000k
+4000k
+0
+500
+1000
+1500
+2000
+Hopper-V1
+ADFB
+GADB
+ASDG_2
+0k
+2000k
+4000k
+6000k
+8000k
+10000k
+0
+1000
+2000
+3000
+4000
+HalfCheetah-V1
+GADB
+ASDG_2
+ADFB
+0k
+1000k2000k3000k4000k5000k6000k7000k8000k
+1000
+0
+1000
+2000
+3000
+4000
+Ant-V1
+ADFB
+GADB
+ASDG_4
+ASDG_2
+Figure 2: Comparison between two baselines (ADFB, GADB) and our ASDG estimator on various OpenAI Gym Mujoco
+continuous control tasks, including Hopper-V1 (Dim=3), HalfCheetah-V1 (Dim=6) and Ant-V1 (Dim=8). Our ASDG estimator
+performs consistently the best across all these tasks.
+0k
+2000k
+4000k
+6000k
+8000k
+10000k
+0
+1000
+2000
+3000
+4000
+5000
+6000
+Walker2d-V1
+ASDG_2
+ASDG_5
+ADFB
+GADB
+ASDG_3
+ASDG_4
+Figure 3: The choices of action subspace number K in the Walker2d-V1 environment.
+To investigate the choice of K, we test all the possible K values in Walker2d. The optimal K value is supposed to
+be between its extreme K = 1 and K = m cases. Empirically, we ﬁnd it effective to conduct a grid search. We
+consider the automatically approach to ﬁnding the optimal K value an interesting future work.
+5
+Conclusion
+We propose action subspace dependent gradient (ASDG) estimator, which combines Rao-Blackwell theorem and
+Control Variates theory into a uniﬁed framework to cope with the high dimensional action space. We present pol-
+icy optimization with second-order advantage information (POSA), which captures the second-order information
+of the advantage function via the wide & deep architecture and exploits the information to ﬁnd the dependency
+structure for ASDG. ASDG reduces the variance from the original policy gradient estimator while keeping it un-
+biasedness under relatively weaker assumptions than previous studies [25]. POSA with ASDG estimator performs
+well on a variety of environments including high-dimensional synthetic environment and OpenAI Gym’s MuJoCo
+continuous control tasks. It ideally balances the two extreme cases and demonstrates the merit of both the methods.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+References
+[1] George Casella and Christian P Robert. Rao-blackwellisation of sampling schemes. Biometrika, 83(1):81–94,
+1996.
+[2] Deepayan Chakrabarti, Ravi Kumar, and Andrew Tomkins. Evolutionary clustering. In Proceedings of the
+12th ACM SIGKDD international conference on Knowledge discovery and data mining, pages 554–560.
+ACM, 2006.
+[3] Heng-Tze Cheng, Levent Koc, Jeremiah Harmsen, Tal Shaked, Tushar Chandra, Hrishi Aradhye, Glen An-
+derson, Greg Corrado, Wei Chai, Mustafa Ispir, et al. Wide & deep learning for recommender systems. In
+Proceedings of the 1st Workshop on Deep Learning for Recommender Systems, pages 7–10. ACM, 2016.
+[4] Thomas Degris, Martha White, and Richard S Sutton.
+Off-policy actor-critic.
+arXiv preprint
+arXiv:1205.4839, 2012.
+[5] Yan Duan, Xi Chen, Rein Houthooft, John Schulman, and Pieter Abbeel. Benchmarking deep reinforcement
+learning for continuous control. In International Conference on Machine Learning, pages 1329–1338, 2016.
+[6] Will Grathwohl, Dami Choi, Yuhuai Wu, Geoff Roeder, and David Duvenaud. Backpropagation through the
+void: Optimizing control variates for black-box gradient estimation. In International Conference on Learning
+Representations, 2018.
+[7] Shixiang Gu, Timothy Lillicrap, Zoubin Ghahramani, Richard E Turner, and Sergey Levine. Q-prop: Sample-
+efﬁcient policy gradient with an off-policy critic. arXiv preprint arXiv:1611.02247, 2016.
+[8] Diederik P Kingma and Max Welling. Auto-encoding variational bayes. arXiv preprint arXiv:1312.6114,
+2013.
+[9] Sergey Levine, Chelsea Finn, Trevor Darrell, and Pieter Abbeel. End-to-end training of deep visuomotor
+policies. Journal of Machine Learning Research, 17(39):1–40, 2016.
+[10] Shuai Li, Baoxiang Wang, Shengyu Zhang, and Wei Chen. Contextual combinatorial cascading bandits. In
+International Conference on Machine Learning, pages 1245–1253, 2016.
+[11] Yingzhen Li and Richard E Turner.
+Gradient estimators for implicit models.
+arXiv preprint
+arXiv:1705.07107, 2017.
+[12] Timothy P Lillicrap, Jonathan J Hunt, Alexander Pritzel, Nicolas Heess, Tom Erez, Yuval Tassa, David Silver,
+and Daan Wierstra. Continuous control with deep reinforcement learning. arXiv preprint arXiv:1509.02971,
+2015.
+[13] Hao Liu, Yihao Feng, Yi Mao, Dengyong Zhou, Jian Peng, and Qiang Liu. Action-dependent control variates
+for policy optimization via stein identity. In International Conference on Learning Representations, 2018.
+[14] Volodymyr Mnih, Adria Puigdomenech Badia, Mehdi Mirza, Alex Graves, Timothy P Lillicrap, Tim Harley,
+David Silver, and Koray Kavukcuoglu. Asynchronous methods for deep reinforcement learning. In Interna-
+tional Conference on Machine Learning, 2016.
+[15] Volodymyr Mnih, KoPieterray Kavukcuoglu, David Silver, Andrei A Rusu, Joel Veness, Marc G Bellemare,
+Alex Graves, Martin Riedmiller, Andreas K Fidjeland, Georg Ostrovski, et al. Human-level control through
+deep reinforcement learning. Nature, 518(7540):529, 2015.
+[16] Chris J Oates, Mark Girolami, and Nicolas Chopin. Control functionals for monte carlo integration. Journal
+of the Royal Statistical Society: Series B (Statistical Methodology), 79(3):695–718, 2017.
+[17] Rajesh Ranganath, Sean Gerrish, and David Blei. Black box variational inference. In Artiﬁcial Intelligence
+and Statistics, pages 814–822, 2014.
+[18] Rajesh Ranganath, Dustin Tran, and David Blei. Hierarchical variational models. In International Conference
+on Machine Learning, pages 324–333, 2016.
+[19] John Schulman, Philipp Moritz, Sergey Levine, Michael Jordan, and Pieter Abbeel. High-dimensional con-
+tinuous control using generalized advantage estimation. arXiv preprint arXiv:1506.02438, 2015.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+[20] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy optimiza-
+tion algorithms. arXiv preprint arXiv:1707.06347, 2017.
+[21] David Silver, Julian Schrittwieser, Karen Simonyan, Ioannis Antonoglou, Aja Huang, Arthur Guez, Thomas
+Hubert, Lucas Baker, Matthew Lai, Adrian Bolton, et al. Mastering the game of go without human knowledge.
+Nature, 550(7676):354, 2017.
+[22] George Tucker, Surya Bhupatiraju, Shixiang Gu, Richard E Turner, Zoubin Ghahramani, and Sergey Levine.
+The mirage of action-dependent baselines in reinforcement learning. arXiv preprint arXiv:1802.10031, 2018.
+[23] Ronald J Williams. Simple statistical gradient-following algorithms for connectionist reinforcement learning.
+Machine learning, 8(3-4):229–256, 1992.
+[24] Cathy Wu, Kanaad Parvate, Nishant Kheterpal, Leah Dickstein, Ankur Mehta, Eugene Vinitsky, and Alexan-
+dre Bayen. Framework for control and deep reinforcement learning in trafﬁc. In Intelligent Transportation
+Systems (ITSC), 2017 IEEE 20th International Conference on, pages 1–8. IEEE, 2017.
+[25] Cathy Wu, Aravind Rajeswaran, Yan Duan, Vikash Kumar, Alexandre M.Bayen, Sham Kakade, Igor Mor-
+datch, and Pieter Abbeel. Variance reduction for policy gradient with action-dependent factorized baselines.
+In International Conference on Learning Representations, 2018.
+10

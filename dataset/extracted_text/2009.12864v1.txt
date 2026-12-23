@@ -1,0 +1,880 @@
+PAPER ID: 2009.12864v1
+NUMBER OF PAGES: 8
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Predicting Sim-to-Real Transfer of RL Policies
+with Probabilistic Dynamics Models
+Lei M. Zhang 1 Matthias Plappert 2 Wojciech Zaremba 2
+Abstract
+We propose a method to predict the sim-to-real
+transfer performance of RL policies. Our transfer
+metric simpliﬁes the selection of training setups
+(such as algorithm, hyperparameters, randomiza-
+tions) and policies in simulation, without the need
+for extensive and time-consuming real-world roll-
+outs. A probabilistic dynamics model is trained
+alongside the policy and evaluated on a ﬁxed set
+of real-world trajectories to obtain the transfer
+metric. Experiments show that the transfer met-
+ric is highly correlated with policy performance
+in both simulated and real-world robotic environ-
+ments for complex manipulation tasks. We further
+show that the transfer metric can predict the effect
+of training setups on policy transfer performance.
+1. Introduction
+Many recent advances in deep reinforcement learning (RL)
+for robotics have been achieved by training in simulation
+and zero (or few) shot transfer to a real environment (Tan
+et al., 2018; Peng et al., 2018; Golemo et al., 2018; OpenAI
+et al., 2018; Hwangbo et al., 2019; OpenAI et al., 2019). The
+key advantage of this approach is the availability of efﬁcient
+and scalable environment interactions in simulation and
+is well-suited to powerful deep RL algorithms (Schulman
+et al., 2017; Haarnoja et al., 2018b). However, policies
+trained in simulation often do not achieve the same level of
+performance in the real environment. This is known as the
+sim-to-real transfer problem.
+Domain randomization (DR) (Tobin et al., 2017; Sadeghi &
+Levine, 2017; Peng et al., 2018) is a promising technique
+which helps to resolve the sim-to-real transfer problem. In
+DR, a policy is trained using data generated from a diverse
+set of environments. The environments are sampled from a
+distribution deﬁned by a set of manually tuned parameters
+1DeepMind, Montréal, QC, Canada. Work done while the
+author was a Fellow at OpenAI. 2OpenAI, San Francisco, CA,
+USA. Correspondence to: Lei M. Zhang <lmzhang@google.com>.
+(Tobin et al., 2017; Sadeghi & Levine, 2017; Peng et al.,
+2018; OpenAI et al., 2018). Success of DR depends on the
+parameter tuning, which involves iterating between policy
+training and real-world deployment. This iterative process
+is slow, prone to failures, and human dependent.
+Automatic domain randomization (ADR) (OpenAI et al.,
+2019) improves on DR by automatically adjusting the envi-
+ronment distribution based on policy performance. However,
+ADR suffers from a similar iterative process as DR, since
+it is difﬁcult to know when the environment distribution is
+sufﬁcient to produce good transfer.
+In this work, we introduce a method to predict the trans-
+fer performance of policies trained in simulation, using
+only a ﬁxed set of real-world trajectories. We show that
+the proposed transfer metric strongly correlates with policy
+transfer performance. For DR training, we show that the
+transfer metric can predict the transfer performance of poli-
+cies trained using different environment distribution param-
+eters. For ADR training, we show that the transfer metric
+can predict relative changes in transfer performance as train-
+ing progresses and can be used as an effective indicator for
+stopping ADR.
+2. Related Works
+A number of methods that use real-world data to improve
+sim-to-real performance have been proposed. Neural net-
+works were trained to predict and compensate for discrepan-
+cies between simulated and real-world trajectories (Golemo
+et al., 2018; Hwangbo et al., 2019). An inverse dynamics
+model was trained using real-world rollouts and used to
+adjust policy outputs during deployment (Christiano et al.,
+2016). A policy network was trained in simulation then
+progressively modiﬁed in the real-world environment to im-
+prove performance (Rusu et al., 2016). These methods rely
+on a large amount of real-world trajectories to train neural
+networks, limiting their scope of application.
+Works on predicting transfer performance have been sug-
+gested for evolution strategies (Koos et al., 2010) with eval-
+uation on a ﬁxed set of real-world trajectories (Farchy et al.,
+2013; Hanna & Stone, 2017). The grounded simulation
+learning (GSL) technique proposed in (Hanna & Stone,
+arXiv:2009.12864v1  [cs.LG]  27 Sep 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+Predicting Sim-to-Real Transfer with Probabilistic Dynamics Models
+2017) optimizes the simulator based on its predictions on
+real-world trajectories. Our work implements a similar
+idea by using a more ﬂexible (and differentiable) dynamics
+model.
+For deep RL policies trained under DR, (Muratore et al.,
+2018) proposed a method of assessing transfer performance
+based on upper-conﬁdence bounds with signiﬁcant com-
+putational requirements. (Chebotar et al., 2018) deﬁned a
+discrepancy between simulation and real-world trajectories
+then tuned DR probability distribution based on the discrep-
+ancy. In (Mehta et al., 2019), a discriminator was trained
+to distinguish between simulated and real trajectories and
+used to tune the DR probability distribution. Similar meth-
+ods have also been used to improve transfer performance of
+vision models (Prakash et al., 2018; Pashevich et al., 2019).
+More recently, (Irpan et al., 2019) used a learned value
+function and real-world trajectories to predict transfer per-
+formance of deterministic policies in binary reward, deter-
+ministic environments.
+3. Method
+3.1. Deﬁnitions
+We deﬁne a environment to be a Markov decision processes
+(MDP) speciﬁed by a tuple (S, A, R, p, p0, γ), where S is
+the state space, A is the action space, R : S × A 7→R is
+the reward function, p(st+1|st, at) : S × S × A 7→R+ are
+the state transition probabilities with initial state distribution
+p0 : S 7→R+, and γ ∈[0, 1] is the discount factor.
+If an MDP is partially-observable (POMDP), the above def-
+initions are modiﬁed by an additional observation function
+o : S 7→O used to map states to observations. Our method
+extends naturally to an POMDP and we refer to observations
+ot in a POMDP as states denoted by st to avoid unnecessary
+notation.
+A source environment is an environment that is used to
+train a policy. Under DR and ADR, a distribution of source
+environments is used. All source environments in this work
+are simulations based on the MuJoCo simulator (Todorov
+et al., 2012).
+A target environment is an environment in which a pol-
+icy is deployed after training. When a target environment
+is simulated and different from source environments, it is
+referred to as a held-out environment. We also consider
+real-world target environments, such as the Shadow robotic
+hand (OpenAI et al., 2018) in this work.
+A trajectory is a discrete-time sequence of states, actions,
+and rewards
+τ ≜(s0, a0, r0, . . . , sT −1, aT −1, rT −1, sT ),
+Source 
+Environment 
+(Simulator)
+Target 
+Environment 
+(Trajectories)
+Loss 
+Evaluate
+Transfer Metric
+Tied 
+weights
+Figure 1: Transfer metric architecture. A probabilistic dy-
+namics model is trained in the same source environment
+as the policy. The transfer metric is the average negative
+log-likelihood of the relative next state given by the model
+for trajectories from the target environment.
+where T is the terminal time step.
+3.2. Transfer Metric Deﬁnition
+We ﬁrst train a prediction model in the same source environ-
+ment (or environments) used to train our policy. We then
+evaluate its prediction accuracy on a ﬁxed set of trajectories
+from the target environment. The transfer metric is deﬁned
+as the resulting prediction accuracy.
+A key assumption is that the model prediction accuracy in
+the target environment correlates strongly with the perfor-
+mance of our policy in the same environment. To make this
+more likely, we enforced the same architecture, hyperpa-
+rameters, and training data when training both networks.
+Experiments in Sec. 4 show that such strong correlations
+indeed exist.
+A key beneﬁt of the transfer metric is that it does not require
+expensive rollouts of the trained policy in the target envi-
+ronment. It does require a set of pre-recorded trajectories
+from the target environment, which can be recorded using a
+sub-optimal behavioral policy.
+Several aspects of an environment may be predicted by
+the model: state, action1, reward, and return (Irpan et al.,
+2019). We chose to predict the relative next state ∆st ≜
+st+1 −st ∈S′ from current state and action. We found
+relative state prediction to work better than absolute state
+prediction, which is consistent with prior work on training
+forward dynamics models (Deisenroth et al., 2015; Chua
+1We also tried action prediction by using inverse dynamics
+models. We found that it had slightly worse correlation with
+transfer performance than state prediction.
+
+================================================================================
+PAGE 3
+================================================================================
+
+Predicting Sim-to-Real Transfer with Probabilistic Dynamics Models
+et al., 2018). A top-level diagram of the transfer metric is
+shown in Fig. 1.
+We
+used
+a
+probabilistic
+forward
+dynamics
+model
+fθ(∆st; st, at) = P(∆st|st, at), where θ were the model
+parameters. For POMDPs, the inputs to the model were
+sequences of states and actions.
+The prediction space S′ was quantized to a set of discrete
+values. We found this helped model training signiﬁcantly.
+The forward dynamics model was trained in the source
+environment using a negative log-likelihood (NLL) loss.
+The transfer metric is the average NLL of the forward dy-
+namics model evaluated on a set of pre-recorded trajectories
+from the target environment.
+4. Experiments
+4.1. Training Setup and Benchmark Tasks
+Our experiments used the same policy and value function
+architectures as in (OpenAI et al., 2019). Each consisted
+of input embeddings, feed-forward layers, an LSTM core,
+and an output layer. PPO (Schulman et al., 2017) or SAC
+(Haarnoja et al., 2018a) with hindsight experience replay
+(HER) (Andrychowicz et al., 2017) was used for policy
+training.
+We used the following benchmark dexterous in-hand manip-
+ulation tasks:
+Block reorientation task
+(OpenAI et al., 2018; 2019) re-
+quires the robot hand to orient a solid cube to match a goal
+orientation. Once the orientation matches, a successful rota-
+tion is declared and a new goal orientation is obtained. An
+episode continues until the robot hand either drops the cube
+or achieves 50 successful rotations.
+Rubik’s cube task
+(OpenAI et al., 2019) requires the
+robot to either rotate the top face of a Rubik’s cube by
+90 degrees to match a goal face orientation or orient the
+entire Rubik’s cube to match a goal cube orientation. Here,
+we do not distinguish between face and cube rotations and
+declare a successful rotation when either occurs. The same
+episode termination conditions apply.
+4.2. Simulator Randomizations
+Domain randomization was used for policy training in sim-
+ulation. The randomizations fall into two categories:
+We apply parameter randomizations to environment param-
+eters in the simulator. A calibration value is speciﬁed for a
+parameter, along with a ﬁxed (in DR) or adjusted (in ADR)
+range centered at the calibration value. At the start of an
+episode, every randomized parameter is sampled uniformly
+from its range.
+We additionally apply custom physics randomizations to
+incorporate real-world effects (such as motor backlash or ac-
+tion latency) into the simulation environment. We focus on
+ﬁve custom physics randomizations in particular: freezing
+cube, backlash, wind, action latency, and action noise.
+Freezing cube randomly prevents the cube from being
+moved and is intended to model the dynamics of a cube
+stuck in some parts of the hand. Backlash models the motor
+backlash effect, as described in detail in (OpenAI et al.,
+2018). Wind models air ﬂow around the cube. Action la-
+tency and noise are modiﬁes how an action command from
+a policy is executed in simulation.
+Each customs physics randomization involves some custom
+implementation of the physical dynamics with a set of pa-
+rameters. A subset of these parameters are then randomized
+in a similar fashion as parameter randomization. For more
+details, see (OpenAI et al., 2018; 2019).
+4.3. Sim-to-sim Transfer
+In these experiments:
+• Source Env: randomized simulation environments
+• Target Env: held-out simulation environments
+We used three parameter randomization methods in the held-
+out simulation environments:
+• cal: always use the calibration value
+• ext: uniformly sample the upper or lower limit of the
+parameter range
+• rand: uniformly sample within the parameter range
+We additionally used three different sets of custom physics
+randomizations in the held-out simulation environments:
+• none: no custom physics
+• partial: action latency, action noise
+• all: freezing cube, backlash, wind, action latency,
+action noise
+The set of all nine possible held-out environments given
+by is {cal, ext, rand} × {none, partial, all}. We
+focused on the block reorientation task in these experiments.
+The source environments used for policy training is (rand,
+partial). Policy optimization was based on SAC with
+HER. We evaluated the prediction model on held-out en-
+vironments directly to obtained the transfer metric. Fig. 2
+shows a plot of the transfer metric and held-out performance.
+The results show that the transfer metric predicts policy
+performance in a diverse set of held-out environments with
+strong linear correlation. It was also able to predict the
+effect of progressively adding more custom physics random-
+izations, for example the transfer metric increases quickly
+between (ext, none), (ext, partial), and (ext, all).
+
+================================================================================
+PAGE 4
+================================================================================
+
+Predicting Sim-to-Real Transfer with Probabilistic Dynamics Models
+0
+10
+20
+30
+40
+50
+60
+70
+80
+Mean Successful Rotations
+40.0
+42.5
+45.0
+47.5
+50.0
+52.5
+55.0
+57.5
+60.0
+Transfer Metric (NLL)
+(cal, all)
+(cal, none)
+(cal, partial)
+(ext, all)
+(ext, none)
+(ext, partial)
+(rand, all)
+(rand, none)
+(rand, partial)
+Figure 2: Transfer metric (NLL, lower is better) vs. perfor-
+mance in held-out environments. Training was performed
+in environments with (rand, partial) randomizations.
+The legend refers to the parameter and custom physics ran-
+domizations used in the held-out environment. The linear
+best-ﬁt line has coefﬁcient of determination of R2 = −0.99.
+Transfer metric strongly correlates with policy performance
+in held-out environments.
+4.4. Sim-to-Real Transfer
+In these experiments:
+• Source Env: randomized simulation environments
+• Target Env: physical Shadow robotic hand
+We performed real-world deployments of policies for both
+the block reorientation task and the Rubik’s cube task. For
+block reorientation, we evaluated transfer metrics on a ﬁxed
+set of trajectories recorded from Shadow robotic hands.
+They contains approximately 500 trajectories ranging from
+20 to 3000 time steps. See Sec. 4.4.2 for details of the
+recorded trajectories used to evaluate the transfer metrics
+for the Rubik’s cube task.
+4.4.1. BLOCK REORIENTATION POLICIES
+We picked three policies at different checkpoints of an ADR
+training run (‘Run 1’) for the block reorientation task. Fig. 3
+shows the transfer metric and ADR entropy throughout the
+ADR training run. ADR entropy is the differential entropy
+of the environment distribution normalized by the number
+of environment parameters. It has been shown to correlate
+with real-world performance, where a higher ADR entropy
+is associated with better performance (OpenAI et al., 2019).
+As we show below, this is not true in general.
+We picked the policies so that there is a large change in both
+transfer metric and ADR entropy between policies 1 and 2
+but a nearly constant transfer metric between policies 2 and
+3 while ADR entropy continues to increase.
+We deployed the policies on a robotic hand by interleav-
+ing 5 episodes of each policy until 20 episodes have been
+collected for every policy. This procedure ensures that the
+robot condition is consistent across all policies. The results
+0
+20
+40
+60
+80
+100
+120
+140
+Training Time [Hours]
+60.0
+62.5
+65.0
+67.5
+70.0
+72.5
+75.0
+77.5
+80.0
+Transfer Metric (NLL)
+1
+2
+3
+(a) Transfer Metric
+0
+20
+40
+60
+80
+100
+120
+140
+Training Time [Hours]
+−2.00
+−1.75
+−1.50
+−1.25
+−1.00
+−0.75
+−0.50
+−0.25
+ADR Entropy
+1
+2
+3
+(b) ADR Entropy
+Figure 3: Transfer metric and ADR entropy of ADR Run 1
+for block reorientation. Policies were taken at the marked
+training times and deployed on a real robot. Missing seg-
+ments in ADR entropy are due to an entropy value of -∞.
+Note the decrease and ﬂattening out of the transfer met-
+ric across the three policies in contrast to the constantly
+increasing ADR entropy.
+are shown in Table 1. For each ADR run (ﬁrst column),
+the p-value is calculated using the two-sided, two-sample
+unequal variance t-test between the means of consecutive
+policies (with wrap-around), with the null hypothesis being
+equal means.
+As expected, the results show a signiﬁcant improvement in
+performance between policies 1 and 2. This is not surprising
+since both the transfer metric and ADR entropy changed
+signiﬁcantly between these policies (not to mention the
+longer training time).
+More interesting result is the small change in performance
+between policies 2 and 3. This is surprising when judged
+by ADR entropy or training time, which both increased
+between policies 2 and 3 and at the same rate as between
+policies 1 and 2. The transfer metric correctly predicted that
+performance will not continue to improve.
+As shown in Table 1, we repeated the above experiment
+for two additional ADR training runs: ‘Run 2’ and ‘Run
+3’. The policies for ‘Run 2’ were picked to have essentially
+the same transfer metric (58.6 and 58.8) but different ADR
+entropy. They are also separated in training time by more
+
+================================================================================
+PAGE 5
+================================================================================
+
+Predicting Sim-to-Real Transfer with Probabilistic Dynamics Models
+Table 1: Performance of block reorientation policies on robotic hand. Policies were trained under ADR with SAC. An ADR
+entropy of −∞corresponds to one or more components of the environment distribution being set to zero, see (OpenAI et al.,
+2019). ADR entropy is in units of nats-per-dimension (npd). For run 1, policy checkpoints refer to the markers in Fig. 3
+Number of successful rotations
+Run
+Policy Checkpoint
+Time (days)
+Transfer metric
+ADR entropy
+Mean
+p-value
+1
+1
+0.74
+80.7
+−∞npd
+1.55
+0.022
+2
+3.8
+61.6
+−0.78 npd
+3.35
+0.54
+3
+5.4
+59.4
+−0.65 npd
+3.95
+0.006
+2
+1
+4.3
+58.6
+−∞npd
+3.75
+0.96
+2
+5.5
+58.8
+−0.51 npd
+3.70
+0.96
+3
+1
+2.5
+73.7
+−∞npd
+1.90
+0.094
+2
+5.2
+59.0
+−0.81 npd
+3.15
+0.43
+3
+5.8
+63.0
+−0.73 npd
+2.55
+0.26
+than a day. Performance of these policies on the robot were
+virtually identical.
+The policies for ‘Run 3’ selected with a similar intention
+as ‘Run 1’. The difference here is that the transfer metric
+between policies 2 and 3 predicts a performance decrease
+while ADR entropy continues to increase. The results show
+that indeed, performance decreased from 3.15 to 2.55 mean
+successful rotations.
+In summary, we showed in these experiments that the trans-
+fer metric is predictive of the block reorientation policy
+performance on a real-world robot. We further showed that
+the predictions cannot be explained by longer training times
+and are more accurate than ADR entropy.
+4.4.2. RUBIK’S CUBE POLICIES
+In these experiments, we study the sensitivity of the transfer
+metric to changes on the real-world robot. We performed 8
+deployments of the same policy for the Rubik’s cube task.
+The policy was trained under ADR with PPO.
+Deployments were performed on three different robotic
+hands, in two different state sensing setups (‘cages’) (Ope-
+nAI et al., 2019) and with varying amounts of mechanical
+and calibration degradation. The mean number of success-
+ful rotations of these deployments ranged from 4.3 to 20.3.
+Each deployment was recorded to be used for the transfer
+metric.
+We evaluated a transfer metric for each deployment using
+its recorded trajectory. The results are shown in Fig. 4. We
+see that the transfer metric is able to predict the ordering of
+the performance on the robot.
+In summary, we showed in these experiments that the trans-
+fer metric is sensitive to changes in the robotic hand. We
+have shown this for the Rubik’s cube task, a much harder
+5
+10
+15
+20
+25
+Mean Successful Rotations
+4
+6
+8
+10
+12
+14
+Transfer Metric (NLL)
+Figure 4: Performance and transfer metric of a single Ru-
+bik’s cube policy on different robotic hand setups (with
+different state-sensing setups and varying amounts of me-
+chanical and calibration degradation). Error bars mark the
+standard error of the mean.
+manipulation task than block reorientation.
+4.4.3. TRANSFER METRICS OF EXISTING POLICIES
+In these experiments, we evaluated the transfer metric for
+policies that were deployed on the robotic hand and have
+available performance data. For each existing policy, we
+added a prediction model and performed rollouts in simula-
+tion. We optimized only the prediction model parameters
+using the rollout data. If ADR was used to train the policy,
+we also froze the ADR updates.
+Table 2 shows the transfer metrics for existing block reori-
+entation policies. The policies were originally trained under
+ADR with PPO or SAC. The transfer metrics were evalu-
+ated on the same block reorientation recordings as in the
+previous sections.
+Good correlation is seen between the transfer metric and
+performance of existing block reorientation policies for the
+
+================================================================================
+PAGE 6
+================================================================================
+
+Predicting Sim-to-Real Transfer with Probabilistic Dynamics Models
+Table 2: Transfer metrics for existing block reorientation
+policies. The data contains a mix of policies trained with
+PPO or SAC under ADR. Different prediction architectures
+were used when training using PPO or SAC.
+Policy
+Algorithm
+Transfer
+metric
+Mean success-
+ful rotations
+1
+SAC
+59.5
+16.5
+2
+SAC
+68.8
+4.4
+3
+SAC
+68.5
+2.6
+4
+SAC
+55.4
+17.3
+5
+SAC
+59.4
+30.7
+1
+PPO
+46.3
+17.2
+2
+PPO
+43.6
+15.7
+3
+PPO
+42.3
+20.4
+Table 3: Transfer metrics for existing Rubik’s cube policies.
+ADR entropy is in units of nats-per-dimension (npd).
+Policy
+ADR
+entropy
+Transfer
+metric
+Mean success-
+ful rotations
+1
+−0.054 npd
+73.6
+3.8
+2
+0.467 npd
+68.0
+17.8
+3
+0.479 npd
+67.2
+26.8
+same algorithm.
+Table 3 shows the transfer metrics for existing Rubik’s cube
+policies (OpenAI et al., 2019). These policies were trained
+using PPO under ADR. The transfer metrics were evaluated
+on the same Rubik’s cube recordings as in the previous
+sections.
+Again, good correlation is seen between the transfer metric
+and performance of existing Rubik’s cube policies.
+In summary, we showed in these experiments that it is not
+necessary to train the prediction model alongside the policy
+and that the transfer metric can be evaluated for existing
+policies. We also showed good correlation between the eval-
+uate transfer metrics for existing both block reorientation
+and Rubik’s cube policies.
+4.5. Transfer Metric and Domain Randomization
+In these experiments:
+• Source Env: randomized simulation environments
+• Target Env: physical Shadow robotic hand2
+Here, we study the ability of the transfer metric to predict
+the effect of different levels of (ﬁxed or automatic) domain
+randomization on policy transfer performance.
+2No rollouts, only evaluation on recorded trajectories.
+0
+20
+40
+60
+80
+100
+120
+140
+160
+Training Time [Hours]
+55
+60
+65
+70
+75
+80
+85
+90
+Transfer Metric (NLL)
+ADR (30-point moving average)
+Cal (mean)
+DR (mean)
+Figure 5: Transfer metric (NLL, lower is better) of different
+source environments. Transfer metrics for Cal and DR are
+averaged over the entire training run. Transfer metrics for
+ADR are smoothed by 30-point moving average. The transfer
+metric predicts the correct ordering of transfer performance:
+ADR > DR > Cal.
+We trained block reorientation policies in Cal, DR, and ADR
+source environments. In the notation introduced in Sec. 4.3,
+the Cal source environment is (cal, full), where each
+parameter is ﬁxed to a calibration value and all custom
+physics randomization are applied. The DR source environ-
+ment is (rand, full), where each parameter is sampled
+uniformly from a ﬁxed distribution and all custom physics
+randomizations are applied. The ADR source environment
+is the same as introduced in (OpenAI et al., 2019).
+We evaluated the transfer metric on the set of trajectories
+given in Sec. 4.4. In these rollouts, the average performance
+of policies trained under Cal source environments is 2.5
+mean successful rotations. Average performance for policies
+trained under DR source environments is 5.6 and under ADR
+source environments is 25.0. Therefore, the rollout data
+indicate that training under ADR is much better in terms of
+transfer performance than DR, which is still better than Cal.
+Fig. 5 shows the transfer metric values for the three dif-
+ferent sets of source environments. The transfer metric
+accurately predicts the relative ordering of average transfer
+performance of the resulting policies: ADR > DR > Cal.
+We note that the initial dip in the ADR transfer metric is also
+present in the other two cases (only their time-averages are
+shown in Fig. 5). This is likely due to the initial randomly
+initialized policy does not change the observation state too
+much, hence the next state is trivial to predict.
+We also ﬁnd that the ADR transfer metric evolves to ﬁrst
+match the mean Cal transfer metric (after 18 hours of train-
+ing), followed by the mean DR transfer metric (after 40
+hours of training), then improves beyond both with addi-
+tional training time. An explanation of this behaviour is
+that the environment distribution for ADR is initialized at
+
+================================================================================
+PAGE 7
+================================================================================
+
+Predicting Sim-to-Real Transfer with Probabilistic Dynamics Models
+the calibration environment, then automatically expands to
+approximate the manual DR distribution and beyond.
+5. Conclusion
+In this work, we proposed a method of predicting the real-
+world performance of policies trained in simulation, using
+only a ﬁxed set of real-world trajectories. Our experiments
+showed that our transfer metric can successfully predict
+transfer performance in:
+• Held-out simulation environments
+• Real-world block reorientation with robotic hand
+• Real-world Rubik’s cube with robotic hand
+• Existing policies for block reorientation and Rubik’s
+cube
+We also showed that our transfer metric can be used to
+select levels of domain randomization for best transfer per-
+formance and is an effective criterion for stopping ADR
+training.
+References
+Andrychowicz, M., Wolski, F., Ray, A., Schneider, J.,
+Fong, R., Welinder, P., McGrew, B., Tobin, J., Abbeel,
+P., and Zaremba, W. Hindsight Experience Replay.
+(NeurIPS), 2017. URL http://arxiv.org/abs/
+1707.01495. 3
+Chebotar, Y., Handa, A., Makoviychuk, V., Macklin, M.,
+Issac, J., Ratliff, N., and Fox, D. Closing the Sim-to-Real
+Loop: Adapting Simulation Randomization with Real
+World Experience. CoRR, 2018. URL http://arxiv.
+org/abs/1810.05687. 2
+Christiano, P., Shah, Z., Mordatch, I., Schneider, J., Black-
+well, T., Tobin, J., Abbeel, P., and Zaremba, W. Transfer
+from Simulation to Real World through Learning Deep
+Inverse Dynamics Model. CoRR, 2016. URL https:
+//arxiv.org/pdf/1610.03518.pdf. 1
+Chua, K., Calandra, R., McAllister, R., and Levine, S. Deep
+Reinforcement Learning in a Handful of Trials using
+Probabilistic Dynamics Models. (NeurIPS), 2018. URL
+http://arxiv.org/abs/1805.12114. 2
+Deisenroth, M. P., Fox, D., and Rasmussen, C. E. Gaussian
+processes for data-efﬁcient learning in robotics and con-
+trol. IEEE Transactions on Pattern Analysis and Machine
+Intelligence, 37(2):408–423, 2015. ISSN 01628828. 2
+Farchy, A., Barrett, S., MacAlpine, P., and Stone, P. Hu-
+manoid robots learning to walk faster: From the real
+world to simulation and back. International Conference
+on Autonomous Agents and Multi-Agent Systems (AA-
+MAS’2013), (May):39–46, 2013. URL http://dl.
+acm.org/citation.cfm?id=2484930. 1
+Golemo, F., Taïga, A. A., Oudeyer, P.-Y., and Courville, A.
+Sim-to-Real Transfer with Neural-Augmented Robot Sim-
+ulation. In 2nd Conference on Robot Learning (CoRL18),
+Zurich, 2018.
+URL http://proceedings.mlr.
+press/v87/golemo18a/golemo18a.pdf. 1
+Haarnoja, T., Zhou, A., Abbeel, P., and Levine, S. Soft
+Actor-Critic: Off-Policy Maximum Entropy Deep Re-
+inforcement Learning with a Stochastic Actor. CoRR,
+2018a.
+URL http://arxiv.org/abs/1801.
+01290. 3
+Haarnoja, T., Zhou, A., Hartikainen, K., Tucker, G., Ha,
+S., Tan, J., Kumar, V., Zhu, H., Gupta, A., Abbeel, P.,
+and Levine, S. Soft Actor-Critic Algorithms and Appli-
+cations. CoRR, 2018b. URL http://arxiv.org/
+abs/1812.05905. 1
+Hanna, J. P. and Stone, P. Grounded Action Transformation
+for Robot Learning in Simulation. Conference on Arti-
+ﬁcial Intelligence (AAAI), (February):3834–3840, 2017.
+1
+Hwangbo, J., Koltun, V., Tsounis, V., Hutter, M., Bellicoso,
+D., Lee, J., and Dosovitskiy, A. Learning agile and dy-
+namic motor skills for legged robots. Science Robotics, 4
+(26), 2019. 1
+Irpan, A., Rao, K., Bousmalis, K., Harris, C., Ibarz, J., and
+Levine, S. Off-Policy Evaluation via Off-Policy Classiﬁ-
+cation. CoRR, Jun 2019. URL http://arxiv.org/
+abs/1906.01624. 2
+Koos, S., Mouret, J.-B., and Doncieux, S.
+Crossing
+the Reality Gap in Evolutionary Robotics by Promot-
+ing Transferable Controllers. In GECCO10, Portland,
+2010. ACM. URL http://www.isir.upmc.fr/
+files/2010ACTI1527.pdf. 1
+Mehta, B., Diaz, M., Golemo, F., Pal, C. J., and Paull,
+L. Active Domain Randomization. In 3rd Conference
+on Robot Learning (CoRL19), 2019. URL http://
+arxiv.org/abs/1904.04762. 2
+Muratore, F., Treede, F., Gienger, M., and Peters, J. Domain
+Randomization for Simulation-Based Policy Optimiza-
+tion with Transferability Assessment. In 2nd Conference
+on Robot Learning (CoRL 2018), Zurich, 2018. 2
+OpenAI, Andrychowicz, M., Baker, B., Chociej, M.,
+Józefowicz, R., McGrew, B., Pachocki, J., Petron,
+A., Plappert, M., Powell, G., Ray, A., Schneider,
+J., Sidor, S., Tobin, J., Welinder, P., Weng, L., and
+Zaremba, W. Learning Dexterous In-Hand Manipula-
+tion. CoRR, 2018. URL https://arxiv.org/pdf/
+1808.00177.pdf. 1, 2, 3
+
+================================================================================
+PAGE 8
+================================================================================
+
+Predicting Sim-to-Real Transfer with Probabilistic Dynamics Models
+OpenAI, Akkaya, I., Andrychowicz, M., Chociej, M.,
+Litwin, M., McGrew, B., Petron, A., Paino, A., Plap-
+pert, M., Powell, G., Ribas, R., Schneider, J., Tezak, N.,
+Tworek, J., Welinder, P., Weng, L., Yuan, Q., Zaremba,
+W., and Zhang, L. Solving Rubik’s Cube with a Robot
+Hand. CoRR, 2019. URL https://arxiv.org/
+pdf/1910.07113.pdf. 1, 3, 4, 5, 6
+Pashevich, A., Strudel, R. A. M., Kalevatykh, I., Laptev, I.,
+and Schmid, C. Learning to Augment Synthetic Images
+for Sim2Real Policy Transfer. CoRR, 2019. URL http:
+//arxiv.org/abs/1903.07740. 2
+Peng, X. B., Andrychowicz, M., Zaremba, W., and Abbeel,
+P. Sim-to-Real Transfer of Robotic Control with Dy-
+namics Randomization. 2018. URL https://arxiv.
+org/pdf/1710.06537.pdf. 1
+Prakash, A., Boochoon, S., Brophy, M., Acuna, D., Camer-
+acci, E., State, G., Shapira, O., and Birchﬁeld, S. Struc-
+tured Domain Randomization: Bridging the Reality Gap
+by Context-Aware Synthetic Data. CoRR, Oct 2018. URL
+http://arxiv.org/abs/1810.10093. 2
+Rusu, A. A., Vecerik, M., Rothörl, T., Heess, N., Pascanu,
+R., and Hadsell, R. Sim-to-Real Robot Learning from
+Pixels with Progressive Nets. CoRR, 2016. URL http:
+//arxiv.org/abs/1610.04286. 1
+Sadeghi, F. and Levine, S. CAD2RL: Real Single-Image
+Flight without a Single Real Image. CoRR, 2017. URL
+http://arxiv.org/abs/1611.04201. 1
+Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and
+Klimov, O. Proximal Policy Optimization Algorithms.
+CoRR, Jul 2017. URL https://arxiv.org/abs/
+1707.06347. 1, 3
+Tan, J., Zhang, T., Coumans, E., Iscen, A., Bai, Y., Hafner,
+D., Bohez, S., and Vanhoucke, V. Sim-to-Real: Learning
+Agile Locomotion For Quadruped Robots. CoRR, 2018.
+URL http://arxiv.org/abs/1804.10332. 1
+Tobin, J., Fong, R., Ray, A., Schneider, J., Zaremba, W.,
+and Abbeel, P.
+Domain Randomization for Transfer-
+ring Deep Neural Networks from Simulation to the Real
+World. CoRR, 2017. URL https://arxiv.org/
+pdf/1703.06907.pdf. 1
+Todorov, E., Erez, T., and Tassa, Y. MuJoCo: A physics
+engine for model-based control. 2012 IEEE/RSJ Interna-
+tional Conference on Intelligent Robots and Systems, pp.
+5026–5033, 2012. 2

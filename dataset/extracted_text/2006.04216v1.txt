@@ -1,0 +1,3054 @@
+PAPER ID: 2006.04216v1
+NUMBER OF PAGES: 20
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+1
+Efﬁcient AutoML Pipeline Search
+with Matrix and Tensor Factorization
+Chengrun Yang, Jicong Fan, Ziyang Wu, and Madeleine Udell
+This is an extended version of AutoML Pipeline Selection: Efﬁciently Navigating the Combinatorial
+Space (DOI: 10.1145/3394486.3403197) at the 26th ACM SIGKDD International Conference on
+Knowledge Discovery and Data Mining, 2020.
+Abstract—Data scientists seeking a good supervised learning model on a new dataset have many choices to make: they must
+preprocess the data, select features, possibly reduce the dimension, select an estimation algorithm, and choose hyperparameters for
+each of these pipeline components. With new pipeline components comes a combinatorial explosion in the number of choices! In this
+work, we design a new AutoML system to address this challenge: an automated system to design a supervised learning pipeline. Our
+system uses matrix and tensor factorization as surrogate models to model the combinatorial pipeline search space. Under these
+models, we develop greedy experiment design protocols to efﬁciently gather information about a new dataset. Experiments on large
+corpora of real-world classiﬁcation problems demonstrate the effectiveness of our approach.
+Index Terms—AutoML, meta-learning, pipeline search, tensor factorization, matrix completion, submodular optimization, experiment
+design, greedy algorithms.
+!
+1
+INTRODUCTION
+A
+MACHINE learning pipeline is a directed graph of
+learning components including imputation, encoding,
+standardization, dimensionality reduction, and estimation,
+that together deﬁne a function mapping input data to output
+predictions. Each components may also include hyperpa-
+rameters, such as the output dimension of PCA, or the num-
+ber of trees in a random forest. Simple pipelines may consist
+of sequences of these components; more complex pipelines
+may combine inputs to form pipelines with more complex
+topologies. An example pipeline is shown as Figure 1.
+impute missing entries
+by mean
+one-hot-encoder
+raw dataset
+imputer
+encoder
+0 mean and unit
+variance for
+each feature
+PCA
+ 25% components
+kNN 
+k=5
+standardizer
+dimensionality
+reducer
+estimator
+Predictions
+Pipeline
+Figure 1: An example pipeline.
+The job of a data scientist facing a new supervised learn-
+ing problem is to choose the pipeline that yields a low out of
+sample error from among all possible pipelines. This task is
+challenging. First, no component dominates all others: there
+is “no free lunch” [1]. Rather, each performs well on certain
+data distributions. For example, the PCA dimensionality
+reducer works well on data points in Rd that roughly lie
+in a low rank subspace Rk with k < d; the feature selector
+that keeps features with large variances works well on
+datasets if such features are more informative; the Gaussian
+naive Bayes classiﬁer works well on features with normally
+•
+C. Yang, J. Fan, Z.Wu and M. Udell are with Cornell University, Ithaca,
+NY, 14850.
+E-mail: {cy438, jf577, zw287, udell}@cornell.edu
+distributed values in each class. However, it is difﬁcult
+to check these distributional assumptions without running
+the component on the data: an expensive proposition! The
+second is the dependence of these choices: for example,
+standardizing the data may help some estimators, and
+harm others. Moreover, as the number of possible machine
+learning components grows, the number of possibilities
+grows exponentially, defying enumeration. Automating the
+selection of a pipeline is thus an important problem, which
+has received attention both from academia and industry [2],
+[3], [4], [5].
+Human experts tackle this difﬁculty by choosing the
+right combination according to their domain knowledge.
+However, ﬁnding the right combination takes substantial
+expertise, and still requires several model ﬁts to ﬁnd the
+right combination of components and hyperparameters. An
+automated pipeline construction system, like a human ex-
+pert, ﬁrst forms a surrogate model to predict which pipelines
+are likely to work well. Surrogate models are meta-models
+that map dataset and machine learning model properties to
+quantities that characterize performance or informativeness.
+A good surrogate model enables efﬁcient search through
+the space of pipelines. “All models are wrong, but some are
+useful [6]”: a good surrogate model makes predictions that
+guide the search for pipelines without the need for many
+model ﬁts, since it is expensive to evaluate the performance
+of a pipeline on a large dataset. Auto-sklearn [3] uses meta-
+learning [7], [8], [9], [10] to choose promising pipelines from
+those that performed best on neighboring datasets, and
+uses Bayesian optimization to ﬁne-tune hyperparameters.
+TPOT [2] uses genetic programming to search over pipeline
+topologies. Alpine Meadow [11] casts pipeline structure
+search as a multi-armed bandit problem and tunes model
+arXiv:2006.04216v1  [cs.LG]  7 Jun 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+2
+hyperparameters by Bayesian optimization. Our surrogate
+models in this paper are low rank matrices, tensors and
+kernelized matrices. This model makes explicit use of the
+combinatorial structure of the problem: as a result, the
+number of pipeline evaluations required to ﬁt the surrogate
+model on a new dataset is modest, and independent of the
+number of pipeline components.
+Our system learns a model for a new dataset by ﬁtting
+a few pipelines on the dataset. The problem of which
+pipelines to evaluate ﬁrst, in order to predict the effec-
+tiveness of others, is called the cold-start problem in the
+literature on recommender systems. This problem is also
+of great interest to the AutoML community. Proximity in
+meta-features, “simple, statistical or landmarking metrics
+to characterize datasets [12]”, are used by many AutoML
+systems [3], [13], [14], [15] to select models that work
+well on neighboring datasets, with the belief that models
+perform similarly on datasets with similar characteristics.
+Probabilistic matrix factorization has been used to extract
+dataset latent representations from pipeline performance
+[15]. Other dataset and pipeline embeddings have also been
+proposed: use pipeline performance or even textual dataset
+or algorithm descriptions to build surrogate models [12],
+[16], [17].
+The active learning subproblem is to gain the most infor-
+mation to guide further model selection. Some approaches
+choose a function class to capture the dependence of model
+performance on hyperparameters; examples are Gaussian
+processes [15], [18], [19], [20], [21], [22], [23], [24], sparse
+Boolean functions [25] and decision trees [26], [27]. In this
+paper, our OBOE 1 and its extensions choose the set of mul-
+tilinear models as its function class: predicted performance
+is linear in each of the model and dataset embeddings.
+In this work, we build pipeline embeddings by ﬁtting
+factorization models to the (sometimes incompletely ob-
+served) matrix or tensor of pipeline performance on a set
+of training datasets. These models are easy to extend to a
+single new dataset by ﬁtting a constant number of pipelines
+on the new dataset. We describe a simple rule to select which
+pipelines to observe by solving a constrained version of
+the classical experiment design [28], [29], [30], [31] problem,
+using a greedy heuristic [32].
+We consider the following concrete challenge: select sev-
+eral pipelines that perform the best within a given time
+limit for a new dataset, in the case that we already know
+or have time to collect pipeline performance on some ex-
+isting datasets. What we contribute as new ideas include
+greedy experiment design for OBOE, a sampling model
+for preprocessing that takes less time for meta-training, a
+tensor approach as a new pipeline search mechanism, and a
+kernelized method that further increases accuracy. We name
+the system we use to search across pipelines with the same
+preprocessors OBOE, the system that builds on the tensor
+surrogate model to search across different pipeline compo-
+nents TENSOROBOE, and the kernelized version we have
+to speed up meta-training KERNELOBOE. Together, these
+ideas yield a state-of-the-art system for AutoML pipeline
+selection.
+1. The eponymous musical instrument plays the initial note to tune
+an orchestra, which echoes our method that learn the entire space by
+using the knowledge from some initial evaluations.
+Training
+Validation 
+Test 
+Learning
+(a) Learning
+Training
+Validation 
+Test 
+Learning
+Training
+Meta­learning
+Validation 
+Test 
+Training
+Validation
+Test 
+Meta­training
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+Meta­
+validation
+Meta­
+test 
+(b) Meta-learning
+Figure 2: Standard learning vs meta-learning.
+This paper is organized as follows. Section 1.1 introduces
+notation and terminology. Section 2 describes the main ideas
+we use in OBOE. Section 3 describes TENSOROBOE. Section 4
+describes KERNELOBOE. Section 5 shows experimental re-
+sults.
+1.1
+Notation and Terminology
+Meta-learning.
+Meta-learning, also called “learning to
+learn”, uses results from past tasks to make predictions
+or decisions on a new task. In our setting, we learn from
+a corpus of datasets called meta-training datasets by ﬁt-
+ting pipelines to these datasets in an ofﬂine stage; the
+new dataset, which requires a fast recommendation for a
+pipeline, is called the meta-test dataset. There can also exist
+meta-validation datasets, which are the ones we use to evalu-
+ate our pipeline recommendation method. Each of the three
+phases in meta-learning — meta-training, meta-validation
+and meta-test — is a standard learning process that includes
+training, validation and test, as shown in Figure 2.
+Model. A model A is a speciﬁc combination of algorithm
+and hyperparameter settings, e.g. k-nearest neighbors with
+k = 3.
+Pipeline component. A pipeline component is a model
+or model type. Examples include missing entry imputers,
+dimensionality reducers, supervised learners, and data visu-
+alizers. We consider the following components in this paper:
+• Data imputer: A preprocessor that ﬁlls in missing entries.
+• Encoder: A transformer that converts categorical fea-
+tures to numerical codes. Here, we consider encoding
+categoricals as integers or with a one-hot encoder.
+• Standardizer: A standardizer centers and rescales data.
+• Dimensionality reducer: A transformer that reduces the
+dimensionality of the dataset by either creating new
+features (like PCA) or subsampling features.
+• Estimator: The supervised learner. For the classiﬁcation
+tasks in this paper, estimators are classiﬁers.
+Linear algebra. Our paper follows the notation of [12]
+and [33]. We denote vector, matrix, and tensor variables
+respectively by lowercase letters (x), capital letters (X)
+and Euler script letters (X). The order of a tensor is the
+number of dimensions; matrices are order-two tensors.
+Each dimension is called a mode. Throughout this paper,
+all vectors are column vectors. To denote a part of matrix
+or tensor, we use a colon to denote the dimension that is
+not ﬁxed: given a matrix A ∈Rm×n, Ai,: and A:,j denote
+the ith row and jth column of A, respectively. A ﬁber is
+a one-dimensional section of a tensor X, deﬁned by ﬁxing
+every index but one; for example, one ﬁber of the order-3
+
+================================================================================
+PAGE 3
+================================================================================
+
+3
+tensor X is X:jk. Fibers of a tensor are analogous to rows
+and columns of a matrix. A slice is an (N −1)-dimensional
+section of an order-N tensor X. The mode-n matricization
+of X, denoted as X(n), is a matrix whose columns are
+the mode-n ﬁbers of X. For example, given an order-3
+tensor X ∈RI×J×K, X(1) ∈RI×(J×K). We denote the
+n-mode product of a tensor X ∈RI1×I2×···IN with a matrix
+U
+∈
+RJ×In
+by X ×n U
+∈
+RI1×···In−1×J×In+1×···IN ;
+the
+(i1, i2, . . . , in−1, j, in+1, . . . , iN)-th
+entry
+is
+ΣIn
+in=1xi1i2···in−1inin+1···iN ujin.
+Given
+two
+tensors
+with
+the
+same
+shape,
+we
+use
+⊙
+to
+denote
+their
+entrywise
+product.
+We
+deﬁne [n]
+=
+{1, . . . , n}
+for
+n ∈Z. Given an ordered set S = {s1, . . . , sk} where
+s1 < . . . < sk ∈[n], we write A:S = [A:,s1, A:,s2, . . . , A:,sk];
+given an ordinary set S, we use A:S to denote A:S′,
+in
+which S′
+is
+the
+ordered
+version
+of
+set S.
+The
+Frobenius norm of a tensor a tensor X ∈RI1×I2×···IN
+is ∥X∥F =
+qP
+i1∈[I1],i2∈[I2],··· ,iN∈[IN] x2
+i1i2···iN .
+Pipeline performance.
+The performance of a machine
+learning
+pipeline
+is
+usually
+characterized
+by
+cross-
+validation error. Given a dataset D and a pipeline P, we
+denote the error of P on D as P(D). It is common practice
+to evaluate this error by cross-validating P on D with a
+certain number of folds (often 3, 5 or 10) and a ﬁxed dataset
+partition. We use P(D) to denote the cross-validation error
+we observe with a certain number of folds and a certain
+partition.
+Error tensor and error matrix. Pipeline errors on training
+datasets form an error tensor, which we denote as E. In
+our experiments, E is an order-6 tensor, with 6 modes cor-
+responding to datasets, imputers, encoders, standardizers,
+dimensionality reducers and estimators, respectively. The
+(i1, i2, . . . , i6)-th entry of E is the error of the pipeline
+formed by composing the i2-th imputer, i3-th encoder, i4-
+th standardizer, i5-th dimensionality reducer, and i6-th es-
+timator and evaluating this pipeline on the i1-th dataset. If
+a pipeline-dataset combination has been evaluated, we say
+the corresponding entry in the error tensor E is observed.
+The ﬁrst unfolding of the error tensor, E(1), is called the
+error matrix E, whose ijth entry Eij = Pj(Di) is the error of
+pipeline j on dataset i.
+Time target and time budget. The time target refers to
+the anticipated time spent running models to infer latent
+features of each ﬁxed dimension and can be exceeded.
+However, the runtime does not usually deviate much from
+the target since our model runtime prediction works well.
+The time budget refers to the total time limit for OBOE and
+is never exceeded.
+Ensemble. An ensemble [34], [35], [36], [37] combines a
+ﬁnite set of individual machine learning models into a single
+prediction model. For simplicity, the combination method
+we use is majority voting for classiﬁcation. We deﬁne the
+candidate learner to be individual machine learning pipelines
+that we select from to create the ensemble, and base learner to
+be pipelines that are included in the ensemble. An ensemble
+of pipelines is itself a pipeline, but not a simple linear
+pipeline. By creating ensembles of linear pipelines, our
+system can perform better than any linear pipeline.
+2
+OBOE
+OBOE selects among a set of machine learning estimators,
+and build pipelines with the same set of preprocessors.
+This is because the estimator is usually the most crucial
+part of a pipeline and is what practitioners usually spend a
+large amount of resources to choose. However, the method
+described here is not limited to choosing among estimators;
+it is able to choose among machine learning models in
+general.
+2.1
+Overview
+Shown in Figure 3, the meta-learning system for estimator
+selection, OBOE, has two phases. In the ofﬂine phase, we
+compute the performance of estimators on meta-training
+datasets and compute a surrogate model. In the online phase,
+we run a small number of estimators on the new meta-
+test dataset to help infer the performance of the rest. The
+ofﬂine phase is executed only once and explores the space
+of estimator performance on meta-training datasets. Time
+taken in this phase does not affect the runtime of OBOE on a
+new dataset; the runtime experienced by user is that of the
+online phase.
+One advantage of OBOE is that the vast majority of
+the time in the online phase is spent training standard
+machine learning models, while very little time is required
+to decide which models to sample. Training these standard
+machine learning models requires running algorithms on
+datasets with thousands of data points and features, while
+the meta-learning task — deciding which models to sample
+— requires only solving a small least-squares problem.
+2.1.1
+Ofﬂine Stage
+The (i, j)th entry of error matrix E ∈Rm×n in OBOE,
+denoted as Eij, records the performance of the jth estimator
+on the ith meta-training dataset. We collect the error matrix
+using the balanced error rate metric, the average of false
+positive and false negative rates across different classes. At
+the same time we record runtime of estimators on datasets.
+This is used to ﬁt runtime predictors that will be addressed
+in Section 2.3. Pseudocode for the ofﬂine phase is shown as
+Algorithm 1.
+Algorithm 1 Ofﬂine Stage
+Input: meta-training datasets {Di}m
+i=1, estimators {Aj}n
+j=1,
+algorithm performance metric M
+Output: error matrix E, runtime matrix T, ﬁtted runtime
+predictors {fj}n
+j=1
+1
+for i = 1, 2, . . . , m do
+2
+nDi, pDi ←number of data points and features in Di
+3
+for j = 1, 2, . . . , n do
+4
+Eij ←error of model Aj on dataset Di according
+to metric M
+5
+Tij ←observed runtime for model Aj on dataset
+Di
+6
+for j = 1, 2, . . . , n do
+7
+ﬁt fj = fit_runtime(n, p, Tj) (Section 2.3)
+
+================================================================================
+PAGE 4
+================================================================================
+
+4
+data
+preprocessing
+error matrix
+collection
+compute low
+dimensional
+embeddings
+time-constrained
+model selection
+infer
+performance of
+other models
+ensembling
+data
+preprocessing
+offline phase
+time target doubling
+                         time-constrained online phase
+training datasets
+test dataset
+predictions
+time
+remains?
+Yes
+No
+Figure 3: Diagram of data processing ﬂow in the OBOE system.
+2.1.2
+Online Stage
+We repeatly double the time target of each round until we
+use up the total time budget. Each round is a subroutine of
+the entire online stage and is shown as Algorithm 2.
+• Time-constrained model selection Our active learning
+procedure selects a fast and informative collection of
+estimators to run on the meta-test dataset. OBOE uses
+the results of these ﬁts to estimate the performance of all
+other models as accurately as possible. The procedure is
+as follows. First predict estimator runtime on the meta-test
+dataset using ﬁtted runtime predictors. Then use experi-
+ment design to select a subset S of entries of e, the perfor-
+mance vector of the test dataset, to observe. The observed
+entries are used to compute ˆx, an estimate of the latent
+meta-features of the test dataset, which in turn is used
+to predict every entry of e. We build an ensemble out of
+pipelines predicted to perform well within the time target
+˜τ. This subroutine ˜A =ensemble_selection(S, eS, zS)
+takes as input the set of base learners S with their cross-
+validation errors eS and predicted labels zS = {zs|s ∈S},
+and outputs ensemble learner ˜A. The hyperparameters
+used by models in the ensemble can be tuned further,
+but in our experiments we did not observe substantial
+improvements from further hyperparameter tuning.
+• Time target doubling To select rank k, OBOE starts with
+a small initial rank along with a small time target, and
+then doubles the time target for fit_one_round until
+the elapsed time reaches half of the total budget. The rank
+k increments by 1 if the validation error of the ensemble
+learner decreases after doubling the time target, and oth-
+erwise does not change. Since the matrices returned by
+PCA with rank k are submatrices of those returned by
+PCA with rank l for l > k, we can compute the factors
+as submatrices of the m-by-n matrices returned by PCA
+with full rank min(m, n) [38]. The pseudocode is shown
+as Algorithm 3.
+2.2
+Pipeline Performance Prediction
+It can be difﬁcult to determine a priori which meta-features
+to use so that algorithms perform similarly well on datasets
+Algorithm 2 Online phase, single round
+Input: model latent meta-features {yj}n
+j=1, ﬁtted runtime
+predictors {fj}n
+j=1, training fold of the meta-test dataset
+Dtr, number of best models N to select from the esti-
+mated performance vector, time target for this round ˜τ
+Output: ensemble learner ˜A
+1
+function FIT ONE ROUND
+2
+for j = 1, 2, . . . , n do
+3
+ˆtj ←fj(nDtr, pDtr)
+4
+S = min_variance_ED(ˆt, {yj}n
+j=1, ˜τ)
+5
+for k = 1, 2, . . . , |S| do
+6
+eSk ←cross-validation error of model ASk on Dtr
+7
+ˆx ←(
+yS1
+yS2
+· · ·
+yS|S|
+⊤)†eS
+8
+ˆe ←
+y1
+y2
+· · ·
+yn
+⊤ˆx
+9
+T ←the N models with lowest predicted errors in ˆe
+10
+for k = 1, 2, . . . , |T | do
+11
+eTk, zTk ←cross-validation error of model ATk
+on Dtr
+12
+˜A ←ensemble_selection(T , eT , zT )
+with similar meta-features. Also, the computation of some
+landmarking meta-features can be expensive. To infer model
+performance on a dataset without any expensive meta-
+feature calculations, we use collaborative ﬁltering to infer
+latent meta-features for datasets.
+As shown in Figure 4, we construct an empirical error
+matrix E ∈Rm×n, where every entry Eij records the cross-
+validated error of model j on dataset i. Empirically, E
+has approximately low rank: Figure 5 shows the singular
+values σi(E) decay rapidly as a function of the index i.
+This observation serves as foundation of our algorithm. The
+value Eij provides a noisy but unbiased estimate of the true
+performance of a model on the dataset: EEij = Aj(Di).
+To denoise this estimate, we approximate Eij ≈x⊤
+i yj
+where xi and yj minimize Pm
+i=1
+Pn
+j=1(Eij −x⊤
+i yj)2 with
+xi, yj ∈Rk for i ∈[M] and j ∈[N]; the solution is
+given by PCA. Thus xi and yj are the latent meta-features
+of dataset i and model j, respectively. The rank k controls
+model ﬁdelity: small ks give coarse approximations, while
+
+================================================================================
+PAGE 5
+================================================================================
+
+5
+Algorithm 3 Online Stage
+Input: error matrix E, runtime matrix T, meta-test dataset
+D, total time budget τ, ﬁtted runtime predictors
+{fj}n
+j=1, initial time target ˜τ0, initial approximate rank
+k0
+Output: ensemble learner ˜A
+1
+function ENSEMBLE SELECTION
+2
+xi, yj ←arg min Pm
+i=1
+Pn
+j=1(Eij −x⊤
+i yj)2, xi ∈
+Rmin(m,n) for i ∈[M] , yj ∈Rmin(m,n) for j ∈[N]
+3
+Dtr, Dval, Dte ←training, validation and test folds of
+D
+4
+˜τ ←˜τ0
+5
+k ←k0
+6
+while ˜τ ≤τ/2 do
+7
+{˜yj}n
+j=1 ←k-dimensional subvectors of {yj}n
+j=1
+8
+˜A ←fit_one_round({˜yj}n
+j=1, {fj}n
+j=1, Dtr, ˜τ)
+9
+e′
+˜
+A ←˜A(Dval)
+10
+if e′
+˜
+A < e ˜
+A then
+11
+k ←k + 1
+12
+˜τ ←2˜τ
+13
+e ˜
+A ←e′
+˜
+A
+14
+return ˜A
+PCA
+impute
+(white entries)
+models
+datasets
+dataset embeddings
+datasets
+models
+model embeddings
+XT
+Y
+E
+Figure 4: Model performance prediction by the error matrix
+E (yellow blocks only). Perform PCA on the error matrix
+(ofﬂine) to compute dataset (X) and model (Y ) embeddings
+(orange blocks). Given a new dataset (row with white and
+blue blocks), pick a subset of models to observe (blue
+blocks). Use Y together with the observed models to impute
+the performance of the unobserved models on the new
+dataset (white blocks).
+large ks may overﬁt. We use a doubling scheme to choose k
+within time budget; see Section 2.1.2 for details.
+Given a new meta-test dataset, we choose a subset
+S ⊆[N] of models and observe performance ej of model
+j for each j ∈S. A good choice of S balances information
+gain against time needed to run the models; we discuss
+how to choose S in Section 2.4. We then infer latent meta-
+features for the new dataset by solving the least squares
+problem: minimize P
+j∈S(ej −ˆx⊤yj)2 with ˆx ∈Rk. For
+all unobserved models, we predict their performance as
+ˆej = ˆx⊤yj for j /∈S.
+2.3
+Runtime Prediction
+Estimating model runtime allows us to trade off between
+running slow, informative models and fast, less informative
+models. We use a simple method to estimate runtimes,
+using polynomial regression on nD and pD, the numbers
+of data points and features in D, and their logarithms, since
+0
+10
+20
+30
+40
+50
+index i
+100
+101
+102
+103
+104
+105
+σi
+Figure 5: Singular value decay of an error matrix. The
+entries are calculated by 5-fold cross validation of machine
+pipelines (listed in Appendix A, Table 2) with ﬁxed compo-
+nents except estimators, on meta-training OpenML datasets
+(list in Appendix A.1).
+the theoretical complexities of machine learning algorithms
+we use are O
+ (nD)3, (pD)3, (log(nD))3
+. Hence we ﬁt an
+independent polynomial regression model for each model:
+fj = argminfj∈F
+M
+X
+i=1
+
+fj(nDi, pDi, log(nDi)) −tDi
+j
+2
+, j ∈[n]
+where tD
+j
+is the runtime of machine learning model j
+on dataset D, and F is the set of all polynomials of or-
+der no more than 3. We denote this procedure by fj =
+fit_runtime(n, p, t).
+We observe that this model predicts runtime within a
+factor of two for half of the machine learning models on
+more than 75% meta-training OpenML datasets, and within
+a factor of four for nearly all models, as shown in Section 5.4.
+2.4
+Fast and Accurate Resource-Constrained Active
+Learning
+The methodology we describe here applies to not only
+machine learning estimators but also other models and
+pipelines in general.
+Given a new dataset, our ﬁrst problem is to select a
+subset of pipelines to ﬁt, so that we may estimate the
+performance of other pipelines. We use ideas from linear
+experiment design, which picks a subset of low-cost statisti-
+cal trials to minimize the variance of the resulting estimator,
+to make this selection.
+Concretely, we estimate the embedding x of the new
+dataset by linear regression. Given the linear model as
+Equation 8, given known performance eS of a subset S ⊆[n]
+of pipelines on the new dataset, we have
+eS = (Y:S)⊤x + ϵ
+(1)
+in which Y
+collects the latent embeddings of pipeline
+performance, and ϵ is the error in this linear model. For
+example, the error may be due to misspeciﬁcation of the low
+Tucker factorization model for the error tensor. We estimate
+x by linear regression and denote the result as ˆx. Then
+we estimate the performance of pipelines in [n]\S by the
+corresponding entries in ˆe = Y ⊤ˆx.
+Now we consider which S to choose to accurately esti-
+mate x. Suppose the error ϵ ∼N(0, σ2I). Using the linear
+regression model, Equation 1, we want to minimize the
+expected ℓ2 error Eϵ∥ˆx−x∥2 = Eϵ∥ˆx−Eϵˆx∥2 +∥Eϵˆx−x∥2.
+
+================================================================================
+PAGE 6
+================================================================================
+
+6
+Here, the second term is 0 since linear regression is unbi-
+ased, and the ﬁrst term is the covariance σ2(Y Y ⊤)−1 of
+the estimated embedding ˆx, which is straightforward to
+compute.
+We will ﬁrst show how to constrain the number of
+sampled pipelines. Imagine we have enough time to run
+at most m pipelines (and all pipelines run equally slowly).
+Given pipeline embeddings {yj}n
+j=1 (which we call design
+vectors or designs), in which each yj ∈Rk, we minimize
+a scalarization of the covariance to obtain the (number-
+constrained) D-optimal experiment design problem
+maximize
+log det
+ P
+j∈S yjy⊤
+j
+
+subject to
+|S| ≤m
+S ⊆[n].
+(2)
+Here, P
+j∈S yjy⊤
+j , the inverse of (scaled) covariance matrix,
+is called the Fisher information matrix.
+Obtaining an exact solution for a mixed-integer nonlin-
+ear optimization problem like Problem 2 is prohibitively
+expensive. People have thus developed a variety of ap-
+proaches to solve Problem 2 to certain accuracy, including
+convexiﬁcation, greedy, local search, etc. We will show the
+convexiﬁcation approach in Section 2.4.1, the greedy ap-
+proach in Section 2.4.2, and then develop a time-constrained
+version that we use in practice in Section 2.4.3.
+2.4.1
+Convexiﬁcation method for size-constrained experi-
+ment design
+Convexiﬁcation is commonly used to solve a mixed-integer
+problem that can be easily transformed to a convex opti-
+mization by relaxation [12], [30], [31].
+Deﬁne an indicator vector v ∈{0, 1}n, where entry vj in-
+dicates whether to ﬁt model j. Problem 2 is thus equivalent
+to the following formulation with variable v ∈Rn:
+minimize
+log det
+ Pn
+j=1 vjyjy⊤
+j
+−1
+subject to
+nP
+j=1
+vj ≤m
+vj ∈{0, 1}, ∀j ∈[n]
+(3)
+Now relax to allow v ∈[0, 1]n to allow for non-Boolean
+values and get the convex version for Problem 3, and solve
+by a convex solver. To binarize the solution, we may either
+choose the set of m entries with largest values as S, or
+truncate at a certain threshold.
+2.4.2
+Greedy method for size-constrained experiment de-
+sign
+In practice, there may be a large number of models in
+our model selection problem, commonly at least tens of
+thousands. The convexiﬁcation method is too slow in that
+case. Also, the convexiﬁcation method does not have sub-
+optimality guarantee. Moreover, we can ﬁnd better solutions
+with the greedy heuristic we present next.
+Greedy methods form another popular approach to
+combinatorial optimization problems like Problem 2. Im-
+portantly, the objective function of Problem 2, f(S) =
+log det
+ P
+j∈S yjy⊤
+j
+
+, is submodular. (Recall a set function
+g : 2V →R deﬁned on a subset of V is submodular if for
+every A ⊆B ⊆V and every element s ∈V \B, we have
+g(A∪{s})−g(A) ≥g(B ∪{s})−g(B). This characterizes a
+“diminishing return” property.) Given a size constraint, the
+submodular function maximization problem
+maximize
+g(S)
+subject to
+S ⊆V
+|S| ≤m
+(4)
+can be solved with a 1 −1
+e approximation ratio [39] by the
+greedy approach: in every step, add the single element that
+maximizes the increase in function value [40], [41], [42]. In
+D-optimal experiment design, we can compute this increase
+efﬁciently using Lemma 2.1.
+Lemma 2.1 (Matrix Determinant Lemma [32], [43]). For any
+invertible matrix A ∈Rk×k and a, b ∈Rk,
+det(A + ab⊤) = det(A)(1 + b⊤A−1a)
+At the t-th step in our setting, with an already constructed
+Fisher information matrix Xt = P
+j∈S yjy⊤
+j , we have
+arg max
+j∈[n]\S
+det(Xt + yjy⊤
+j ) = arg max
+j∈[n]\S
+y⊤
+j X−1
+t
+yj.
+(5)
+Here, y⊤
+j X−1
+t
+yj can be seen as the payoff for adding
+pipeline j. From the t-th to the (t + 1)-th step, with the
+selected design vector at the t-th step as yi, we can update
+Xt to Xt+1 = (Xt + yty⊤
+t ) by Lemma 2.2:
+Lemma 2.2 (Sherman-Morrison formula [44], [45]). For any
+invertible matrix A ∈Rk×k and a, b ∈Rk,
+(A + ab⊤)−1 = A−1 −A−1ab⊤A−1
+1 + b⊤A−1a
+Pseudocode for the greedy algorithm for Problem 2 is
+shown as Algorithm 4, with per-iteration time complexity
+O(k3+nk2): it takes O(k3) (for a naive matrix multiplication
+algorithm) to update X−1
+t
+and O(nk2) to choose the best
+pipeline to add.
+Algorithm 4 Greedy algorithm for size-constrained D-
+design
+Input: design vectors {yj}n
+j=1, in which yj ∈Rk; maximum
+number of selected pipelines m; initial set of designs
+S0 ⊆[n], s.t. X0 = P
+j∈S0 yjy⊤
+j is non-singular
+Output: The selected set of designs S ⊆[n]
+1
+function GREEDY ED NUMBER
+2
+do
+3
+S ←S0
+4
+i ←argmaxj∈[n]\Sy⊤
+j X−1
+t
+yj
+5
+S ←S ∪{i}
+6
+Xt+1 ←Xt + yiy⊤
+i
+7
+X−1
+t+1 ←Sherman_Morrison(Xt, yi)
+8
+while |S| ≤m
+9
+return S
+There remains the problem of how to select an initial set
+of designs S to start from, such that X0 = P
+j∈S yjy⊤
+j
+=
+YSY ⊤
+S is non-singular. This is equivalent to the problem of
+ﬁnding a subset of vectors in {yj}n
+j=1 that can span Rk. We
+select this sized-k subset S0 to be the ﬁrst k pivot columns
+from QR factorization with column pivoting [38], [46] on Y ,
+with time complexity O((n + k)k2).
+
+================================================================================
+PAGE 7
+================================================================================
+
+7
+2.4.3
+Greedy method for time-constrained experiment de-
+sign
+We here move on to the realistic case that we face in AutoML
+pipeline selection: which pipelines should we select to gain
+an accurate estimate of the entire pipeline space? In this
+setting, each pipeline is associated with a different cost. We
+characterize the cost as running time, and form the time-
+constrained version of experiment design as
+maximize
+log det
+ P
+j∈S yjy⊤
+j
+
+subject to
+P
+j∈S ˆtj ≤τ
+S ⊆[n],
+(6)
+in which {ˆti}n
+i=1 are the estimated pipeline running times,
+τ is the runtime limit. The payoff of adding design j in the
+t-th step can thus be formulated as y⊤
+i X−1yi
+ˆti
+. We have as
+Algorithm 5 the greedy method to solve Problem 6.
+Algorithm 5 Greedy algorithm for time-constrained D-
+design
+Input: design vectors {yj}n
+j=1, in which yj ∈Rk; esti-
+mated running time of all pipelines {ˆti}n
+i=1; maximum
+running time τ; initial set of designs S0 ⊆[n], s.t.
+X0 = P
+j∈S0 yjy⊤
+j is non-singular
+Output: The selected set of designs S ⊆[n]
+1
+function GREEDY ED TIME
+2
+do
+3
+S ←S0
+4
+i ←argmaxj∈[n]\S
+y⊤
+j X−1
+t
+yj
+ˆtj
+5
+S ←S ∪{i}
+6
+Xt+1 ←Xt + yiy⊤
+i
+7
+while P
+i∈S ˆti ≤τ
+8
+return S
+The initialization problem is solved similarly by the QR
+method. Given runtime limit τ, we select among columns
+with corresponding pipelines predicted to ﬁnish within
+τ
+2k.
+Pseudocode for this initialization algorithm is shown as
+Algorithm 6.
+A corner case of Algorithm 6, shown as Case 1, is
+that there are not enough pipelines predicted to be able
+to ﬁnish within time limit. This corresponds to the case
+that the runtime limit is relatively small compared to the
+time of ﬁtting pipelines on current dataset. In this case we
+greedily select the fast pipelines and do not run Algorithm 5
+afterwards.
+As a side note, the assumption that performance of
+different pipelines are predicted with equal variance is
+not quite realistic, especially when some components have
+much more pipelines than others. If the variance is known
+(but unequal), we obtain a weighted least squares problem.
+In the error matrix E, we can estimate the variance of predic-
+tion error of each pipeline j ∈[n] by the sample variance of
+E:j−X⊤Y:j and select the promising pipelines with the goal
+of minimizing the rescaled covariance. Practically, however,
+this rescaled method does not systematically improve on the
+standard least squares approach in our experiments (shown
+in Appendix C), so we retrench to the simpler approach.
+Algorithm 6 Initialization of the greedy algorithm for time-
+constrained D-design, by QR factorization with column
+pivoting
+Input: design vectors {yj}n
+j=1, in which yj ∈Rk; (pre-
+dicted) running time of all pipelines {ˆti}n
+i=1; maximum
+running time τ
+Output: A subset of designs S0 ⊆[n] for Algorithm 5
+initialization
+1
+function QR INITIALIZATION
+2
+Svalid ←{i ∈[n] : ˆti ≤
+τ
+2k}
+3
+S0 ←∅, ˆtsum ←0
+4
+if |Svalid| < k then
+▷Case 1
+5
+do
+6
+i ←argminj∈[n]\Sˆtj
+7
+S0 ←S0 ∪{i}
+8
+ˆtsum ←ˆtsum + ˆtj
+9
+while ˆtsum ≤τ
+10
+else
+▷Case 2
+11
+S0 ←QR with column pivoting(YSvalid)[: k]
+12
+return S0
+3
+TENSOROBOE
+OBOE focuses on the selection of machine learning estima-
+tors. In practice, preprocessors also have a large inﬂuence
+on model quality; the selection of which incurs high cost as
+well. In this section, to model and utilize the combinatorial
+structure among pipeline components, we move on to the
+AutoML system for selecting among pipelines with differ-
+ent imputers, dimensionality reducers, estimators, etc. The
+name TENSOROBOE comes from the tensor surrogate model
+we use. As we will demonstrate by calculation in Section 3.4
+and by experiments in Section 5.2, the tensor model is
+better at modeling the combinatorial structure of pipeline
+components than matrices from tensor matricization.
+3.1
+Overview
+TENSOROBOE has two phases that are similar to those of
+OBOE. In the ofﬂine phase, we compute the performance
+of pipelines on meta-training datasets and compute a sur-
+rogate model. In the online phase, we run a small number
+of pipelines on the new meta-test dataset to specialize the
+surrogate model and identify promising pipelines.
+Ofﬂine Stage. We collect a partially observed error tensor
+using the approach described in Section 3.2 to limit the total
+runtime of the ofﬂine phase. We complete and factorize the
+error tensor E using the EM-Tucker algorithm, shown as
+Algorithm 7, with dataset and estimator ranks empirically
+chosen to be the ones that give low reconstruction error,
+described in Section 5.2.
+Online Stage. Online, given a new dataset D with nD data
+points and pD features, we ﬁrst predict the running time
+of each pipeline by a simple model: order-3 polynomial
+regression on nD and pD and their logarithms. This simple
+model works well because the time to ﬁt the estimator
+dominates the time to ﬁt the pipeline, and the theoretical
+complexities of estimators we use have no higher order
+terms [12], [47].
+
+================================================================================
+PAGE 8
+================================================================================
+
+8
+imputer 1
+encoder 1
+dataset
+features
+imputer
+encoder
+standardizer
+1
+dimensionality
+reducer 1
+estimator 1
+standardizer
+dimensionality
+reducer
+estimator
+predictions
+imputer 2
+encoder 2
+standardizer
+2
+dimensionality
+reducer 2
+estimator 2
+imputer 3
+encoder 3
+standardizer
+3
+dimensionality
+reducer 3
+estimator 3
+voting
+majority
+predictions 1
+predictions 3
+predictions 2
+Figure 6: A pipeline ensemble with 3 base learners.
+The initial dataset and estimator ranks are set to the
+number of principal components that capture 97% of the
+energy in the respective tensor matricizations. We double
+the runtime budget at each iteration and increment the es-
+timator rank if the performance improves. In each iteration,
+we select informative pipelines by formulating the time-
+constrained experiment design problem as Problem 6 and
+solve by the greedy approach as Algorithm 5. Then we build
+ensembles whose base learners are the 5 pipelines with the
+best cross-validation error. An ensemble can improve on the
+performance of the best base pipeline. An example is shown
+as Figure 6.
+3.2
+Tensor Collection for Meta-Training
+In the meta-training phase of meta-learning, meta-training
+data is generally assumed to be already available or cheap
+to collect. Given the large number of possible pipeline
+combinations, though, collecting meta-training data can be
+prohibitively expensive. As an example, even if it takes one
+minute on average to evaluate each pipeline on each dataset,
+evaluating 20, 000 pipelines on 200 meta-training datasets
+would take more than 7 years of CPU time. This motivates
+us to use tensor completion to limit the time spent collecting
+meta-training data efﬁciently while preserving accuracy of
+our surrogate model.
+We collect pipeline performance in a biased way: using
+3-fold cross-validation, we only evaluate pipelines that com-
+plete within 120 seconds. This rule gives a missing ratio of
+3.3%. Notice that the entries are not missing uniformly at
+random: for example, some datasets are large and expensive
+to evaluate; our training data systematically lacks data from
+these large datasets. Nevertheless, we will show how to
+infer these entries using tensor completion in Section 3.3,
+and demonstrate in Section 5.2 that the method performs
+well despite bias.
+3.3
+Tensor Factorization and Rank
+The meta-training phase constructs the error tensor E. In the
+meta-test phase, we see a new dataset, corresponding to a
+new slice of E. To learn about the slice efﬁciently, use a low
+rank tensor factorization to predict all the entries in this slice
+from a subset of informative entries
+Unlike matrices, there are many incompatible notions of
+tensor rank and low rank tensor decompositions, including
+CANDECOMP/PARAFAC (CP) [48], [49], Tucker [50], and
+tensor-train [51]. Each emphasizes a different aspect of the
+tensor low rank property.
+In this paper, we use Tucker decomposition; an example
+on an order-3 tensor is shown as Figure 7. As a form of
+higher-order PCA, Tucker decomposes a tensor into the
+¶
+ª
+T1
+T2
+T3
+n1
+n2
+n3
+n1
+n2
+n3
+r3
+r2
+r1
+r3
+r1
+r2
+Figure 7: Tucker decomposition on an order-3 tensor.
+25
+50
+75
+100 125 150 175 200
+dataset rank r1
+5
+30
+55
+80
+105
+130
+155
+estimator rank r6
+(a) Training
+25
+50
+75
+100 125 150 175 200
+dataset rank r1
+5
+30
+55
+80
+105
+130
+155
+estimator rank r6
+(b) Test
+0.0
+0.1
+0.2
+0.3
+relative error
+Figure 8: Relative error heatmaps when varying ranks in
+dataset and estimator dimensions. Here, training entries are
+the ones with runtime less than 90 seconds; the test entries
+are the ones with runtime between 90 and 120 seconds.
+product of a core tensor and several factor matrices, one for
+each mode [33]. In our setting of order-6 tensors, Tucker
+decomposition of E is
+E ≈ˆE = G ×1 U1 × · · · ×6 U6
+(7)
+with core tensor G ∈Rr1×r2×···×r6 and factor matrices
+Ui ∈Rni×ri, i ∈{1, 2, . . . , 6} with orthonormal columns.
+Each factor matrix corresponds to the respective pipeline
+component; ˆE is linear in the factor matrices. Each factor
+matrix can thus be viewed as embedding the corresponding
+pipeline component, with pipeline embeddings as columns
+of Y = (G ×2 U2 × · · · ×6 U6)1 ∈Rr1×(Π6
+i=2ni), the mode-1
+matricization of the product. We can use this observation to
+approximately factor the error matrix E, using Equation 7,
+as
+X⊤Y ≈E ∈Rn1×(Π6
+i=2ni)
+(8)
+in which X ∈Rr1×n1 and Y ∈Rr1×(Π6
+i=2ni) are dataset and
+pipeline embeddings, respectively.
+We evaluate the factorization performance by relative
+error, deﬁned as ∥Ω⊙(X −ˆX)∥2
+F/∥Ω⊙X∥2
+F: X is the true
+tensor, ˆX is the predicted tensor, and Ωis a binary tensor
+that has the same shape as X and ˆX. Ωi1,i2,...,i6 = 1 if the
+(i1, i2, ..., i6)-th entry is in the set of entries we care about,
+and 0 otherwise.
+Figure 8 shows the low Tucker rank factorization ﬁts the
+error tensor well: the training relative errors are small at
+high ranks, while the test relative errors are small at low
+ranks.
+3.4
+Tensor Completion
+To infer missing entries in the error tensor we collected,
+namely the entries that take more than the time threshold
+to evaluate, we use the expectation-maximization (EM) [52],
+[53] approach together with Tucker decomposition in each
+step, which we call EM-Tucker and present as Algorithm 7.
+
+================================================================================
+PAGE 9
+================================================================================
+
+9
+Algorithm 7 EM-Tucker algorithm for tensor completion
+Input: order-n error tensor E with missing entries, Tucker
+ranks [r1, . . . , rn]
+Output: imputed error tensor E
+1
+Eobs ←E
+2
+Ω←observed entries in Eobs
+3
+do
+4
+G, {Ui}n
+i=1 ←Tucker(E, ranks=[r1, . . . , rn])
+5
+Epred ←G ×1 U1 × · · · ×n Un
+6
+E ←Ω⊙Eobs + (1 −Ω) ⊙Epred
+7
+while not converged
+In Algorithm 7, Ωis similarly a binary tensor that indi-
+cates whether each entry of the error tensor E is observed or
+not. Ωhas the same shape as the original error tensor, with
+the corresponding entry Ωi1,i2,...,in = 1 if the (i1, i2, ..., in)-
+th entry of the error tensor is observed, and 0 otherwise.
+In our experiments, the algorithm is regarded as converged
+when the decrease of relative error is less than 0.01%, or the
+number of iterations reaches 1000.
+Why bother with tensor completion? To recover the
+missing entries of a tensor, we can also perform matrix
+completion after matricization or perform matrix comple-
+tion on every slice separately. Tensors are more constrained
+and so provide better ﬁts to sparse and noisy data. Consider
+a tensor X ∈RI1×I2×···IN with Tucker ranks [r1, r2, . . . , rn],
+where I1 = I2 = . . . = In = I and r1 = r2 = . . . =
+rn = r. The number of degrees of freedom of X, which is
+the minimum number of entries required to recover X, is
+rn + n(rI −r2) =: m0. If we unfold X to X ∈RI×In−1, the
+number of degrees of freedom of X is (I+In−1−r)r =: m1.
+If we treat every slice of X separately, the number of degrees
+of freedom is In−2(2rI −r2) =: m2. Therefore, when r < I,
+we have m0 < m1 < m2, which means we need fewer pa-
+rameters to determine X, compared to the matricization and
+union of slices. Thus, tensor completion may outperform
+matrix completion on X with the same number of observed
+entries.
+4
+KERNEL OBOE
+In the ofﬂine stage of TENSOROBOE, we used the EM-Tucker
+algorithm to complete the error tensor we collected. It relies
+on the assumption that the error tensor has low Tucker rank,
+which means the embeddings of each pipeline component
+lie in a low dimensional space. This assumption has been
+numerically veriﬁed in Figure 7. In this section, we turn to
+the kernel approach that assumes that pipeline embeddings
+lie in a union of subspaces. We show an efﬁcient kernel
+method for meta-training that is able to achieve a lower
+error for tensor completion, and in most cases it gives a
+better performance for pipeline selection.
+KERNELOBOE differs from TENSOROBOE in the tensor
+completion approach in the ofﬂine stage. All the other steps,
+including the entire online stage, remain the same.
+4.1
+High Rank Matrix Completion for OBOE
+Low-rank matrix completion methods are not effective in
+recovering the missing entries of high-rank matrices even
+when the data have some low-dimensional latent struc-
+tures. As pointed out by Fan et al. [54], data points drawn
+from each of the following three models can form a high-
+rank or even full-rank matrix: a union of low-dimensional
+subspaces, a low-dimensional nonlinear manifolds, and a
+union of low-dimensional manifolds. Fan et al. [54] showed
+that, if the columns of a matrix M ∈Rm×n are generated
+by k different polynomials of order at most α on a d-
+dimensional latent variable, the rank of M can be as high
+as min{k
+ d+α
+α
+, m, n}. Thus, when either k or α is large, M
+can be full-rank. Performing a q-order polynomial feature
+map φ on each column of M, they showed that
+rank(φ(M)) ≤min
+(
+k
+ 
+d + αq
+αq
+!
+,
+ 
+m + q
+q
+!
+, n
+)
+.
+(9)
+Thus, when n is sufﬁciently large and d ≪m, φ(M) is
+low-rank, compared to its side lengths. Consequently, the
+missing entries of M can be recovered by minimizing the
+rank (or tractable rank regularizers) of φ(M). The algo-
+rithms proposed in [54] require performing SVD on an n×n
+matrix in every iteration and hence are not scalable to very
+large matrices.
+In [55], the authors proposed an efﬁcient high rank
+matrix completion method called kernelized factorization
+matrix completion (KFMC). We propose to apply KFMC to
+the error matrix and solve
+minimize
+ˆ
+E,D,Z
+1
+2∥φ( ˆE) −φ(D)Z∥2
+F + α
+2 ∥φ(D)∥2
+F + β
+2 ∥Z∥2
+F
+(10)
+subject to ˆEij = Eij, (i, j) ∈Ω,
+where D ∈Rm×r, Z ∈Rr×n, r denotes the approximate
+rank of φ(E), and Ωconsists of the locations of observed
+entries. Let φ be the feature map implicitly determined by
+the Gaussian RBF kernel k(x, y) = exp
+ −∥x −y∥2/(2σ2)
+
+,
+then ∥φ(D)∥2
+F ≡r, which means we can remove α
+2 ∥φ(D)∥2
+F
+from (10) without changing the solution. When n is too
+large (e.g. n ≥10000), we may use the online algorithm
+(Algorithm 2) of [55] to solve (10). To further improve
+efﬁciency, we extend the online algorithm to a mini-batch
+algorithm, which is shown in Algorithm 8. In the algorithm,
+¯Ωconsists of the locations of the unknown entries of E;
+KAB denotes the kernel matrix computed from matrices A
+and B.
+Notice the fact that the columns of E consist of the
+classiﬁcation errors given by a few classiﬁers on the datasets
+and each classiﬁer may correspond to a low-dimensional
+subspace of Rm or a low-dimensional nonlinear manifold
+embedded in Rm. Therefore, we may model E more accu-
+rately by a high-rank matrix with low-dimensional latent
+structure. Compared to low-rank matrix completion, KFMC
+is thus expected to provide higher prediction accuracy of
+pipeline performance.
+4.2
+Performance Prediction on New Dataset by KFMC
+The D and Z given by Algorithm 8 can be used to recover
+the unknown entries of a new column of E or a new row
+of E, which correspond to predicting the performance of a
+
+================================================================================
+PAGE 10
+================================================================================
+
+10
+Algorithm 8 Mini-batch KFMC for Meta-training
+Input: EΩ, r, σ, β, η, nbatch, niter, npass
+1
+Initialize: D ∼N(0, 1), b∆D = 0
+2
+Split the columns of E into E1, E2, . . . , Enbatch
+3
+for u = 1 to npass do
+4
+for j = 1 to nbatch do
+5
+l = 0, b∆Ej = 0, C = (KDD + βIr)−1
+6
+repeat
+7
+l ←l + 1 and Zj = CK⊤
+EjD
+8
+Compute ∆Ej using (26) of [55]
+9
+b∆Ej ←η b∆Ej + ∆Ej
+10
+[Ej]¯Ωj ←[Ej]¯Ωj −[ b∆Ej]¯Ωj
+11
+until converged or l = niter
+12
+Compute ∆D using (31) of [55]
+13
+b∆D ←η b∆D + ∆D and D ←D −b∆D
+Output: E, D, Z
+new pipeline on the existing datasets or the performance of
+existing pipelines on a new dataset.
+To predict the performance of a new pipeline, we can
+just use the out-of-sample-extension of KFMC, namely the
+Algorithm 3 of [55]. To predict the performance of the
+pipelines on a new dataset, we may need to solve the
+following problem
+minimize
+ˆ
+E′,D′
+1
+2∥φ( ˆE′) −φ(D′)Z∥2
+F
+(11)
+subject to ˆE′
+ij = E′
+ij, (i, j) ∈Ω′,
+where E′ =
+ E
+enew
+
+, D′ =
+ D
+dnew
+
+, Ω′ = Ω∪ωnew, and ωnew
+denotes the locations of known entries of enew. Obviously,
+solving (11) is time-consuming, even when we ﬁx E and D.
+We can write φ(x) = c
+ x
+˜φ(x)
+
+, where ˜φ consists of the
+features of φ with x itself removed and c is a constant. Then
+we have
+φ(E′) = φ(D′)Z
+=⇒
+E′ = D′Z.
+Therefore we propose to solve
+minimize
+ˆenew,dnew
+1
+2∥ˆenew −dnewZ∥2 + α
+2 ∥dnew∥2
+(12)
+subject to ˆej = ej, j ∈ω.
+Compared to Problem 11, Problem 12 drops the higher
+order terms from objective function and has the advantage
+of a closed-form solution [ˆenew]¯ω = dnewZ:,¯ω, where dnew =
+eωZ⊤
+:,ω(Z:,ωZ⊤
+:,ω + αIr).
+4.3
+Experimental Design with KFMC
+Since the prediction model used in (12) is similar to (1), the
+experimental design of KFMC can be easily adapted from
+Section 2.4.
+5
+EXPERIMENTS
+All the code is in the GitHub repository at https://github.
+com/udellgroup/oboe. We use Intel
+R⃝Xeon
+R⃝E7-4850 v4
+gradient boosting - 38.60%
+multilayer perceptron - 20.93%
+kNN - 10.23%
+adaboost - 8.84%
+extra trees - 5.58%
+logistic regression - 5.58%
+decision tree - 3.72%
+random forest - 3.26%
+linear SVM - 1.86%
+Gaussian naive Bayes - 1.40%
+Figure 9: Which estimators work best? Distribution of esti-
+mator types in best pipelines on meta-training datasets.
+2.10GHz CPUs for evaluation. Ofﬂine, we collect cross-
+validated pipeline performance on meta-training datasets:
+215 OpenML [56], [57] classiﬁcation datasets with number
+of data points between 150 and 10,000, chosen alphabet-
+ically, and listed in Appendix A.1. In TENSOROBOE and
+KERNELOBOE, pipelines are combinations of the machine
+learning components shown in Appendix A.3, Table 2,
+which lists 4 data imputers, 2 encoders, 2 standardizers,
+8 dimensionality reducers and 183 estimators. Here we
+have 23,424 possible pipeline combinations in total, but we
+are demonstrating the ability of our methods to quickly
+explore the combinatorial space. Because of ensembling, our
+methods are able to handle a much larger number of combi-
+nations. In OBOE, we only vary estimators among the above
+183, after preprocessing all datasets by imputing with mean
+(for numerical features) or mode (categorical features), one-
+hot encoding categorical features and then standardizing
+all features to have zero mean and unit variance. Thus the
+search space of OBOE is a slice of those in TENSOROBOE and
+KERNELOBOE.
+5.1
+Comparison of Time-Constrained AutoML Systems
+In this section, we demonstrate the performance of OBOE
+and TENSOROBOE as AutoML systems. A naive approach
+for pipeline selection is to choose the one that on average
+performs the best among all meta-training datasets, which
+we call the baseline pipeline. Given the pipeline selection
+problem, it is common for human practitioners to try out the
+best pipeline at the very beginning. On our meta-training
+datasets, the baseline pipeline is: impute missing entries
+with the mode, encode categorical features as integers,
+standardize each feature, remove features with 0 variance,
+and classify by gradient boosting with learning rate 0.25 and
+maximum depth 3. The baseline pipeline has an average
+ranking of 1568 among all 23,424 pipelines across all 215
+meta-training datasets.
+Human practitioners may also reduce the number of
+trials by choosing certain pipeline components to be the type
+that performs the best on average. Figure 9, however, shows
+that although some estimator types (gradient boosting and
+multilayer perceptron) are commonly seen among the best
+pipelines, no estimator type uniformly dominates the rest.
+In the ﬁrst experiment, we compare OBOE, TEN-
+SOROBOE and KERNELOBOE that work on the original error
+matrix and error tensor with auto-sklearn [3], TPOT [2], and
+
+================================================================================
+PAGE 11
+================================================================================
+
+11
+15
+30
+45
+60
+75
+90
+105
+120
+135
+runtime limit (s)
+2.0
+2.5
+3.0
+3.5
+4.0
+4.5
+5.0
+5.5
+6.0
+ranking
+(mean ± standard error)
+(a) OpenML (meta-LOOCV)
+120
+480
+840
+1200
+1560
+runtime limit (s)
+2.5
+3.0
+3.5
+4.0
+4.5
+ranking
+(mean ± standard error)
+(b) UCI (meta-test)
+Oboe
+TensorOboe
+KernelOboe
+auto-sklearn
+TPOT
+baseline
+Figure 10: System rankings of AutoML systems for pipeline
+search in a time-constrained setting, vs the baseline pipeline.
+We meta-train on OpenML classiﬁcation datasets and meta-
+test on UCI classiﬁcation datasets [58]. Until the ﬁrst time
+the system can produce a pipeline, we classify every data
+point with the most common class label. Lower ranks are
+better.
+the baseline pipeline. To ensure fair comparisons, we use a
+single CPU core for each AutoML system. We allow each
+to choose from the same primitives. The comparison plot is
+shown as Figure 10. We can see that:
+1 All AutoML frameworks are able to construct pipelines
+that outperform the baseline on average once the method
+returns a pipeline (for auto-sklearn, this takes 30 seconds).
+2 The OBOE variants on average outperform the competing
+methods and produces meaningful pipeline conﬁgurations
+fastest.
+3 With much longer running time on meta-test datasets,
+shown in Figure 10b, our OBOE and TENSOROBOE still
+outperforms in most cases. This shows that they are able
+to approximate the hyperparameter landscape accurately
+in general, which will be discussed to greater detail in
+Section 5.5.
+In the second experiment, we compare the performance
+of TENSOROBOE and KERNELOBOE that take randomly
+subsampled error tensors as input, and show the result in
+Figure 11. Ofﬂine, given the collected error tensor E with
+15
+30
+45
+60
+75
+90
+105
+120
+135
+runtime limit (s)
+2.0
+2.5
+3.0
+3.5
+4.0
+4.5
+5.0
+ranking
+(mean ± standard error)
+(a) OpenML (meta-LOOCV)
+120
+480
+840
+1200
+1560
+runtime limit (s)
+2.0
+2.5
+3.0
+3.5
+4.0
+ranking
+(mean ± standard error)
+(b) UCI (meta-test)
+TensorOboe
+(subsampled, random)
+TensorOboe
+baseline
+KernelOboe
+(subsampled, random)
+KernelOboe
+Figure 11: System rankings of TENSOROBOE and KER-
+NELOBOE for pipeline search with randomly subsampled
+error tensors, vs the baseline pipeline. The error tensor used
+by the dashed lines marked as “subsampled, random” lacks
+90% of the pipeline performance that were known in the
+original tensor. Dataset and estimator ranks are set to be 40
+to complete the error tensor in TENSOROBOE.
+missing ratio 3.3%, we randomly subsample 10% of its
+known entries and regard the rest as missing, resulting in a
+missing ratio of 90.3%. We denote this tensor as EΩ. We then
+use Algorithm 7 and Algorithm 8, respectively, to complete
+EΩ, and use the respective results as the error tensor for
+TENSOROBOE and KERNELOBOE. We can see that:
+1 Results from the subsampled error tensor are in general
+worse than those from the original error tensor at smaller
+running times, indicating the abundance of meta-training
+data does help in the scarcity of computational power.
+2 Results from the subsampled error tensor have higher
+rankings (corresponding to smaller ranking values) at
+longer runtime thresholds, indicating that the meta-testing
+process gains more knowledge of the pipeline performance
+space with more time. This opens up the horizon of a meta-
+training process that collects pipeline performance data on a
+larger space with more model types for each of the pipeline
+components.
+In the third experiment, we compare the performance
+
+================================================================================
+PAGE 12
+================================================================================
+
+12
+15
+30
+45
+60
+75
+90
+105
+120
+135
+runtime limit (s)
+2.0
+2.5
+3.0
+3.5
+4.0
+4.5
+5.0
+ranking
+(mean ± standard error)
+(a) OpenML (meta-LOOCV)
+120
+480
+840
+1200
+1560
+runtime limit (s)
+2.0
+2.5
+3.0
+3.5
+4.0
+ranking
+(mean ± standard error)
+(b) UCI (meta-test)
+TensorOboe
+(subsampled, time)
+TensorOboe
+baseline
+KernelOboe
+(subsampled, time)
+KernelOboe
+Figure 12: System rankings of TENSOROBOE and KER-
+NELOBOE for pipeline search with time-thresholded error
+tensors, vs the baseline pipeline. The error tensor used by
+the dashed lines marked as “subsampled, time” lacks all
+pipeline performance that take more than 20 seconds to
+evaluate. Dataset and estimator ranks are set to be 25 to
+complete the error tensor in TENSOROBOE.
+of TENSOROBOE and KERNELOBOE with the error tensor
+that only contain pipeline execution results that take less
+than 20 seconds. This error tensor has 9.2% entries missing,
+compared to the original 3.3% missing ratio with the time
+threshold of 120 seconds. Same as the evaluation above,
+we compare the performance of TENSOROBOE and KER-
+NELOBOE as AutoML systems and show the results in
+Figure 12. We can see similar trends as above.
+5.2
+Comparison of Completion Methods
+In this section, we compare the performance of EM algo-
+rithm on matrix and tensor completion, and KFMC on our
+error tensor. We explore two completion scenarios: entries
+missing at random, and entries with a longer running time
+missing.
+5.2.1
+Uniformly Sample the Error Tensor
+Given meta-training data {D, P, P(D)} on a subset of
+dataset-pipeline combinations, a good surrogate model
+20%
+40%
+60%
+80%
+missing ratio
+0.0
+0.2
+0.4
+0.6
+0.8
+relative error
+KFMC
+tensor completion
+matrix completion
+Figure 13: Prediction performance on pipeline-dataset com-
+binations that are missing at random. Dataset and estimator
+ranks for tensor and matrix completions are set to be 40. The
+r in KFMC is set to be 215.
+should be able to accurately predict the performance of new
+dataset-pipeline combinations.
+We explore the setting commonly seen in matrix comple-
+tion literature: entries are missing at random with a given
+missing ratio. Practitioners may thus subsample pipeline-
+dataset combinations in the meta-training phase to reduce
+the number of evaluations.
+Figure 13 shows the relative error on entries that are
+taken out at random. To ensure a fair comparison, we set the
+dataset and estimator ranks to be equal in the tensor model,
+which is required for the matrix model, since column rank
+equals row rank for a matrix. We can see that:
+1 The tensor model outperforms matrix in all cases, demon-
+strating that the additional combinatorial structure pro-
+vided by the tensor model helps us recover the combina-
+torial relationships among different pipeline components.
+2 KFMC achieves lower error on all missing ratio settings
+and has no drastic increase in relative error in almost the
+entire range of missing ratios, making it possible for drastic
+subsampling to save computing power in meta-training.
+5.2.2
+Sample the Error Tensor by Running Time
+In this scenario, we explore the effect of only collecting
+fastest pipeline-dataset combinations in meta-learning. Fig-
+ure 14 shows that most pipelines run quickly on most
+datasets: for example, over 90% ﬁnish in less than 20 seconds
+and over 95% ﬁnish in less than 80 seconds.
+Figure 15 compares relative errors of predictions by ten-
+sor and matrix surrogate models. For each runtime thresh-
+old, we treat pipeline-dataset combinations with running
+time less than the threshold as training data, and those
+with running time longer than threshold and less than 120
+seconds as test data. We compute relative errors on test
+data, hence the name “runtime generalization”. In addition
+to the observation in Section 5.2.1 on the advantage of
+tensor completion versus matrix completion, we can see
+from Figure 15b, the U-shaped curve of relative error when
+increasing dataset and estimator ranks for both matrix and
+tensor model, that the low rank models change from under-
+ﬁtting to overﬁtting as the ranks increase. Thus we select
+both dataset and estimator ranks to be 20, the rank in the
+middle, in TENSOROBOE.
+Figure 16 shows the relative error on entries that are
+missing by runtime thresholding, which are the entries
+with runtime between the corresponding threshold and the
+
+================================================================================
+PAGE 13
+================================================================================
+
+13
+0
+20
+40
+60
+80 100 120
+runtime threshold (seconds)
+75%
+80%
+85%
+90%
+95%
+observation ratio
+Figure 14: CDF of pipeline runtime on meta-training
+datasets.
+runtime upper limit in error tensor collect (120 seconds in
+our experiments). Similar to Section 5.2.1, we can see that:
+1 Tensor completion has smaller error than matrix comple-
+tion in almost all cases.
+2 Relative to the EM approach for tensor and matrix com-
+pletions, KFMC outperforms at smaller runtime thresholds,
+which is more interesting in practice.
+5.3
+Pipeline Selection by Greedy Experiment Design
+We compare the performance of different approaches to
+solve the experiment design problem, so as to choose which
+pipelines we should sample.
+Recall that there are two approaches:
+• Convexiﬁcation: Solve the relaxed problem (Equation 6
+with vi ∈[0, 1], ∀i ∈[n]) with an SLSQP solver, sort
+the entries in the optimal solution v∗, and greedily add
+the pipeline with large v∗
+i , until the runtime limit is
+reached.
+• Greedy: Solve the original integer programming prob-
+lem (Equation 6) by the greedy algorithm (Algorithm 5),
+initialized by time-constrained QR (Algorithm 6).
+For our problem, the greedy approach is superior, since
+the convexiﬁcation method is prohibitive on our large 215-
+by-23424 error matrix. Hence we compare these methods on
+a subset of pipelines that only differ by estimators, 183 in
+total. This is the same as the setting in Oboe [12]. Shown in
+Figure 17, we can see that:
+1 The greedy method performs better for cold-start than
+convexiﬁcation (Figure 17a): it selects informative designs
+that better predict the high-percentage pipelines when se-
+lecting similar number of designs (Figure 17b).
+2 The greedy method is more than 30× faster than con-
+vexiﬁcation, which allows the AutoML system to devote its
+runtime budget to ﬁtting pipelines instead of searching for
+the informative pipelines.
+3 Shown in Figure 17d, the greedy algorithm would still
+take a fair amount of time if the number of designs we select
+is large; however, the dataset ranks we choose are less than
+50, which means it generally takes less than 10 seconds to
+choose informative pipelines.
+5.4
+Pipeline Runtime Prediction Performance
+The extent of how accurate we can predict running
+times of pipelines greatly affects performance of our time-
+constrained pipeline selection system. Recall that we use
+order-3 polynomial regression on nD and pD, the numbers
+of data points and features in D, and their logarithms. We
+5
+10
+15
+20
+25
+30
+35
+40
+dataset and estimator ranks
+25
+50
+75
+100
+runtime threshold
+(seconds)
+0.50
+0.75
+1.00
+1.25
+1.50
+ratio of relative error:
+matrix to tensor
+(a) Runtime generalization by tensor vs matrix
+models. Blue denotes that the tensor model is
+better in achieving a smaller error for pipeline
+evaluations with longer running time. Red denotes
+the matrix model is better.
+1
+5
+9
+13
+17
+21
+25
+29
+33
+37
+dataset and estimator ranks
+0.0
+0.1
+0.2
+0.3
+relative error
+Runtime threshold: 90 seconds
+(b) An example of tensor completion and
+matrix
+completion
+errors
+with
+runtime
+threshold to be 90 seconds for pipeline per-
+formance collection. Error tensor missing ra-
+tio 3.3%.
+5
+10
+15
+20
+25
+30
+35
+40
+dataset and estimator ranks
+25
+50
+75
+100
+runtime threshold
+(seconds)
+0.0
+0.2
+0.4
+0.6
+0.8
+relative error
+(c) Runtime generalization error by tensor model.
+Darker the color, smaller the error.
+5
+10
+15
+20
+25
+30
+35
+40
+dataset and estimator ranks
+25
+50
+75
+100
+runtime threshold
+(seconds)
+0.0
+0.2
+0.4
+0.6
+0.8
+relative error
+(d) Runtime generalization error by matrix model.
+Darker the color, smaller the error.
+tensor completion
+matrix completion
+Figure 15: Tensor completion vs matrix completion for infer-
+ring pipeline performance.
+
+================================================================================
+PAGE 14
+================================================================================
+
+14
+20
+40
+60
+80
+100
+runtime threshold (s)
+0.0
+0.2
+0.4
+0.6
+0.8
+relative error
+KFMC
+tensor completion
+matrix completion
+Figure 16: Prediction results on pipeline-dataset combi-
+nations that are missing by runtime thresholding: results
+of combinations that take longer than the threshold are
+missing. Dataset and estimator ranks for tensor and matrix
+completions are set to be 25. The r in KFMC is set to be 215.
+Table 1: Runtime prediction accuracy on OpenML datasets
+Pipeline estimator type
+Runtime prediction accuracy
+within factor of 2
+within factor of 4
+Adaboost
+73.6%
+86.9%
+Decision tree
+62.7%
+78.9%
+Extra trees
+71.0%
+83.8%
+Gradient boosting
+53.4%
+77.5%
+Gaussian naive Bayes
+67.3%
+82.3%
+kNN
+68.7%
+84.4%
+Logistic regression
+53.6%
+76.1%
+Multilayer perceptron
+74.5%
+88.9%
+Perceptron
+64.5%
+82.2%
+Random Forest
+69.5%
+84.9%
+Linear SVM
+56.8%
+79.5%
+shown in Table 1 that this runtime predictor performs well.
+Visualization plots that previously appeared in [12] is in
+Appendix E, Figure 22.
+5.5
+Learning the Hyperparameter Landscapes
+Hyperparameter landscapes plot pipeline performance with
+respect to hyperparameter values. While parameter land-
+scapes have been extensively studied, especially in the deep
+learning context (for example, [59], [60], [61]), hyperparam-
+eter landscapes are less studied. The previous sections focus
+on how we can choose among different pipeline component
+types. In this section, we show that our tensor surrogate
+model is able to learn hyperparameter landscapes of dif-
+ferent estimator types that exhibit qualitatively different
+behaviors.
+Figure 18 shows some examples of both real and pre-
+dicted hyperparameter landscapes after running our system
+for 135 seconds. We can see that our predictions match the
+overall tendencies of the curves. Their zoomed-in version,
+shown as Appendix D, Figure 21, show that our predictions
+can also capture most of the small variations in these land-
+scapes.
+Note our methods do not include a subroutine for hy-
+perparameter optimization: it sets a grid of hyperparameter
+values for each estimator, instead of optimizing hyperpa-
+rameters by, for example, Bayesian optimization. We show
+by some hyperparameter landscapes that our grid search ef-
+fectively sample performant hyperparameter settings within
+the range of hyperparameters, thus a coarse grid sufﬁces.
+1%
+3%
+5%
+7%
+9%
+12%
+14%
+16%
+18%
+20%
+runtime limit ratio
+0.01
+0.02
+regret
+(mean ± standard error)
+(a) Regret on the subsampled er-
+ror matrix (215-by-183) for estimator
+search.
+1%
+3%
+5%
+7%
+9%
+12%
+14%
+16%
+18%
+20%
+runtime limit ratio
+10−1
+100
+log elapsed time (log seconds)
+(mean ± standard error)
+20
+40
+60
+80
+100
+120
+number of selected estimators
+(mean ± standard error)
+(b) Experiment design running time and number
+of selected estimators on the subsampled error
+matrix for estimator search.
+0.005%
+0.015%
+0.025%
+0.035%
+0.045%
+runtime limit ratio
+0.01
+0.02
+0.03
+0.04
+regret
+(mean ± standard error)
+(c) Regret on the full error matrix (215-
+by-23424) for pipeline search, by the
+greedy method.
+0.005%
+0.015%
+0.025%
+0.035%
+0.045%
+runtime limit ratio
+101
+102
+log elapsed time (log seconds)
+(mean ± standard error)
+100
+200
+300
+400
+500
+number of selected pipelines
+(mean ± standard error)
+(d) Experiment design running time and number
+of selected pipelines on the full error matrix for
+pipeline search, by the greedy method.
+convexiﬁcation
+greedy
+Figure 17: Time-constrained experiment design methods
+across meta-training datasets. The y-axes in 17a and 17c
+are regrets: the difference between minimum pipeline error
+found by the respective approaches and the actual one. The
+x-axes are runtime limit ratios: ratios of the runtime limit to
+the total running time of all pipelines on each dataset.
+
+================================================================================
+PAGE 15
+================================================================================
+
+15
+0
+200 400 600 800 1000
+min samples split
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+pipeline error
+(mean ± standard error)
+(a) Extra trees on OpenML
+Dataset 23 (1473 points, 10
+features)
+0
+200 400 600 800 1000
+min samples split
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+pipeline error
+(mean ± standard error)
+(b)
+Decision
+tree
+on
+OpenML
+Dataset
+1014
+(797 points, 5 features)
+2
+4
+6
+8 10 12 14
+k
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+pipeline error
+(mean ± standard error)
+(c)
+kNN
+on
+OpenML
+Dataset 799 (1000 points, 6
+features)
+0
+1
+2
+3
+4
+C
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+pipeline error
+(mean ± standard error)
+(d) Logistic regression on
+OpenML
+Dataset
+40971
+(1000
+data
+points,
+24
+features)
+true error
+predicted error
+Figure 18: Hyperparameter landscape prediction examples.
+6
+CONCLUSION
+This papers develops structured models for AutoML
+pipeline selection. The low rank matrix, low Tucker rank
+tensor and kernelized matrix surrogate model allows us to
+efﬁciently learn about new datasets. Also, we design greedy
+experiment design methods to select informative pipelines
+to evaluate. Empirically, this method improves on the state
+of the art in AutoML pipeline selection.
+There are many avenues for improvement and exten-
+sions. For example, one could enlarge the pipeline search
+space, explore different mechanisms to initialize the greedy
+method, develop an extension for neural architecture search,
+and design task-oriented pipeline selection systems that
+have better performance on domain-speciﬁc datasets.
+ACKNOWLEDGMENTS
+This work was supported in part by DARPA Award FA8750-
+17-2-0101. The authors thank Christophe Giraud-Carrier,
+Ameet Talwalkar, Iddo Drori, Thorsten Joachims, Raul As-
+tudillo Marban, Matthew Zalesak, Lijun Ding and Davis
+Wertheimer for helpful discussions, and thank Jack Dunn
+for a script to parse UCI Machine Learning Repository
+datasets.
+REFERENCES
+[1]
+D. H. Wolpert and W. G. Macready, “No free lunch theorems for
+optimization,” IEEE transactions on evolutionary computation, vol. 1,
+no. 1, pp. 67–82, 1997.
+[2]
+R. S. Olson and J. H. Moore, “Tpot: A tree-based pipeline optimiza-
+tion tool for automating machine learning,” in Automated Machine
+Learning.
+Springer, 2019, pp. 151–160.
+[3]
+M. Feurer, A. Klein, K. Eggensperger, J. Springenberg, M. Blum,
+and F. Hutter, “Efﬁcient and robust automated machine learning,”
+in Advances in neural information processing systems, 2015, pp. 2962–
+2970.
+[4]
+I. Drori, Y. Krishnamurthy, R. Rampin, R. Lourenc¸o, J. One, K. Cho,
+C. Silva, and J. Freire, “Alphad3m: Machine learning pipeline
+synthesis,” in AutoML Workshop at ICML, 2018.
+[5]
+S. Liu, P. Ram, D. Vijaykeerthy, D. Bouneffouf, G. Bramble,
+H. Samulowitz, D. Wang, A. Conn, and A. Gray, “An admm based
+framework for automl pipeline conﬁguration,” arXiv preprint
+arXiv:1905.00424, 2019.
+[6]
+G. E. Box, “Science and statistics,” Journal of the American Statistical
+Association, vol. 71, no. 356, pp. 791–799, 1976.
+[7]
+S. Thrun and L. Pratt, Learning to learn.
+Springer Science &
+Business Media, 2012.
+[8]
+M. Andrychowicz, M. Denil, S. Gomez, M. W. Hoffman, D. Pfau,
+T. Schaul, B. Shillingford, and N. De Freitas, “Learning to learn
+by gradient descent by gradient descent,” in Advances in neural
+information processing systems, 2016, pp. 3981–3989.
+[9]
+B. M. Lake, T. D. Ullman, J. B. Tenenbaum, and S. J. Gershman,
+“Building machines that learn and think like people,” Behavioral
+and brain sciences, vol. 40, 2017.
+[10] J.
+Vanschoren,
+“Meta-learning:
+A
+survey,”
+arXiv
+preprint
+arXiv:1810.03548, 2018.
+[11] Z. Shang, E. Zgraggen, B. Buratti, F. Kossmann, P. Eichmann,
+Y. Chung, C. Binnig, E. Upfal, and T. Kraska, “Democratizing
+data science through interactive curation of ml pipelines,” in
+Proceedings of the 2019 International Conference on Management of
+Data, 2019, pp. 1171–1188.
+[12] C. Yang, Y. Akimoto, D. W. Kim, and M. Udell, “Oboe: Collabo-
+rative ﬁltering for automl model selection,” in Proceedings of the
+25th ACM SIGKDD International Conference on Knowledge Discovery
+& Data Mining, 2019, pp. 1173–1183.
+[13] B. Pfahringer, H. Bensusan, and C. G. Giraud-Carrier, “Meta-
+Learning by Landmarking Various Learning Algorithms,” in
+ICML, 2000, pp. 743–750.
+[14] M. Feurer, J. T. Springenberg, and F. Hutter, “Using meta-learning
+to initialize Bayesian optimization of hyperparameters,” in Interna-
+tional Conference on Meta-learning and Algorithm Selection. Citeseer,
+2014, pp. 3–10.
+[15] N. Fusi, R. Sheth, and M. Elibol, “Probabilistic matrix factorization
+for automated machine learning,” in Advances in Neural Information
+Processing Systems, 2018, pp. 3352–3361.
+[16] M. Wistuba, N. Schilling, and L. Schmidt-Thieme, “Learning hy-
+perparameter optimization initializations,” in IEEE International
+Conference on Data Science and Advanced Analytics, Oct 2015, pp.
+1–10.
+[17] I. Drori, L. Liu, Y. Nian, S. C. Koorathota, J. S. Li, A. K. Moretti,
+J. Freire, and M. Udell, “Automl using metadata language embed-
+dings,” arXiv preprint arXiv:1910.03698, 2019.
+[18] C. E. Rasmussen and C. K. Williams, Gaussian processes for machine
+learning.
+the MIT Press, 2006.
+[19] J. Snoek, H. Larochelle, and R. P. Adams, “Practical Bayesian
+optimization of machine learning algorithms,” in Advances in
+Neural Information Processing Systems, 2012, pp. 2951–2959.
+[20] J. S. Bergstra, R. Bardenet, Y. Bengio, and B. K´egl, “Algorithms for
+hyper-parameter optimization,” in Advances in Neural Information
+Processing Systems, 2011, pp. 2546–2554.
+[21] P. Sebastiani and H. P. Wynn, “Maximum entropy sampling and
+optimal Bayesian experimental design,” Journal of the Royal Sta-
+tistical Society: Series B (Statistical Methodology), vol. 62, no. 1, pp.
+145–157, 2000.
+[22] R. Herbrich, N. D. Lawrence, and M. Seeger, “Fast sparse Gaussian
+process methods: The informative vector machine,” in Advances in
+Neural Information Processing Systems, 2003, pp. 625–632.
+[23] D. J. MacKay, “Information-based objective functions for active
+data selection,” Neural Computation, vol. 4, no. 4, pp. 590–604, 1992.
+[24] N. Srinivas, A. Krause, S. Kakade, and M. Seeger, “Gaussian
+Process Optimization in the Bandit Setting: No Regret and Ex-
+perimental Design,” in ICML, 2010, pp. 1015–1022.
+[25] E. Hazan, A. Klivans, and Y. Yuan, “Hyperparameter optimization:
+a
+spectral
+approach,”
+in
+ICLR,
+2018.
+[Online].
+Available:
+https://openreview.net/forum?id=H1zriGeCZ
+[26] T. Bartz-Beielstein and S. Markon, “Tuning search algorithms for
+real-world applications: A regression tree based approach,” in
+Congress on Evolutionary Computation, vol. 1. IEEE, 2004, pp. 1111–
+1118.
+[27] F. Hutter, H. H. Hoos, and K. Leyton-Brown, “Sequential Model-
+Based Optimization for General Algorithm Conﬁguration.” LION,
+vol. 5, pp. 507–523, 2011.
+
+================================================================================
+PAGE 16
+================================================================================
+
+16
+[28] A. Wald, “On the efﬁcient design of statistical investigations,” The
+Annals of Mathematical Statistics, vol. 14, no. 2, pp. 134–140, 1943.
+[29] R. S. John and N. R. Draper, “D-optimality for regression designs:
+a review,” Technometrics, vol. 17, no. 1, pp. 15–23, 1975.
+[30] F. Pukelsheim, Optimal design of experiments.
+SIAM, 1993, vol. 50.
+[31] S. Boyd and L. Vandenberghe, Convex optimization.
+Cambridge
+University Press, 2004.
+[32] V. Madan, M. Singh, U. Tantipongpipat, and W. Xie, “Combina-
+torial algorithms for optimal design,” in Conference on Learning
+Theory, 2019, pp. 2210–2258.
+[33] T. G. Kolda and B. W. Bader, “Tensor decompositions and applica-
+tions,” SIAM review, vol. 51, no. 3, pp. 455–500, 2009.
+[34] T. G. Dietterich, “Ensemble methods in machine learning,” in
+International workshop on multiple classiﬁer systems.
+Springer, 2000,
+pp. 1–15.
+[35] L. Breiman, “Bagging predictors,” Machine learning, vol. 24, no. 2,
+pp. 123–140, 1996.
+[36] R. E. Schapire, “The boosting approach to machine learning: An
+overview,” in Nonlinear estimation and classiﬁcation. Springer, 2003,
+pp. 149–171.
+[37] D. H. Wolpert, “Stacked generalization,” Neural networks, vol. 5,
+no. 2, pp. 241–259, 1992.
+[38] G. H. Golub and C. F. Van Loan, Matrix computations.
+JHU press,
+2012, vol. 3.
+[39] G. L. Nemhauser, L. A. Wolsey, and M. L. Fisher, “An analysis
+of approximations for maximizing submodular set functionsi,”
+Mathematical programming, vol. 14, no. 1, pp. 265–294, 1978.
+[40] D. Sharma, A. Kapoor, and A. Deshpande, “On greedy maximiza-
+tion of entropy,” in International Conference on Machine Learning,
+2015, pp. 1330–1338.
+[41] A. Krause, A. Singh, and C. Guestrin, “Near-optimal sensor
+placements in gaussian processes: Theory, efﬁcient algorithms and
+empirical studies,” Journal of Machine Learning Research, vol. 9, no.
+Feb, pp. 235–284, 2008.
+[42] A. Krause and D. Golovin, “Submodular function maximization.”
+2014.
+[43] D. A. Harville, “Matrix algebra from a statistician’s perspective,”
+1998.
+[44] J. Sherman and W. J. Morrison, “Adjustment of an inverse matrix
+corresponding to a change in one element of a given matrix,” The
+Annals of Mathematical Statistics, vol. 21, no. 1, pp. 124–127, 1950.
+[45] W. W. Hager, “Updating the inverse of a matrix,” SIAM review,
+vol. 31, no. 2, pp. 221–239, 1989.
+[46] M. Gu and S. C. Eisenstat, “Efﬁcient algorithms for computing a
+strong rank-revealing qr factorization,” SIAM Journal on Scientiﬁc
+Computing, vol. 17, no. 4, pp. 848–869, 1996.
+[47] F. Hutter, L. Xu, H. H. Hoos, and K. Leyton-Brown, “Algorithm
+runtime prediction: Methods & evaluation,” Artiﬁcial Intelligence,
+vol. 206, pp. 79–111, 2014.
+[48] J. D. Carroll and J.-J. Chang, “Analysis of individual differences in
+multidimensional scaling via an n-way generalization of “eckart-
+young” decomposition,” Psychometrika, vol. 35, no. 3, pp. 283–319,
+1970.
+[49] R. A. Harshman et al., “Foundations of the parafac procedure:
+Models and conditions for an” explanatory” multimodal factor
+analysis,” 1970.
+[50] L. R. Tucker, “Some mathematical notes on three-mode factor
+analysis,” Psychometrika, vol. 31, no. 3, pp. 279–311, 1966.
+[51] I. V. Oseledets, “Tensor-train decomposition,” SIAM Journal on
+Scientiﬁc Computing, vol. 33, no. 5, pp. 2295–2317, 2011.
+[52] A. P. Dempster, N. M. Laird, and D. B. Rubin, “Maximum likeli-
+hood from incomplete data via the em algorithm,” Journal of the
+Royal Statistical Society: Series B (Methodological), vol. 39, no. 1, pp.
+1–22, 1977.
+[53] Q. Song, H. Ge, J. Caverlee, and X. Hu, “Tensor completion
+algorithms in big data analytics,” ACM Transactions on Knowledge
+Discovery from Data (TKDD), vol. 13, no. 1, pp. 1–48, 2019.
+[54] J. Fan, Y. Zhang, and M. Udell, “Polynomial matrix completion for
+missing data imputation and transductive learning,” arXiv preprint
+arXiv:1912.06989, 2019.
+[55] J. Fan and M. Udell, “Online high rank matrix completion,” in
+Proceedings of the IEEE Conference on Computer Vision and Pattern
+Recognition, 2019, pp. 8690–8698.
+[56] J.
+Vanschoren,
+J.
+N.
+van
+Rijn,
+B.
+Bischl,
+and
+L.
+Torgo,
+“Openml: Networked science in machine learning,” SIGKDD
+Explorations, vol. 15, no. 2, pp. 49–60, 2013. [Online]. Available:
+http://doi.acm.org/10.1145/2641190.2641198
+[57] A. K. P. G. N. M. S. R. A. M. J. V. F. H. Matthias Feurer,
+Jan
+N.
+van
+Rijn,
+“Openml-python:
+an
+extensible
+python
+api for openml,” arXiv, vol. 1911.02490. [Online]. Available:
+https://arxiv.org/pdf/1911.02490.pdf
+[58] D. Dua and C. Graff, “UCI machine learning repository,” 2017.
+[Online]. Available: http://archive.ics.uci.edu/ml
+[59] N. S. Keskar, D. Mudigere, J. Nocedal, M. Smelyanskiy, and P. T. P.
+Tang, “On large-batch training for deep learning: Generalization
+gap and sharp minima,” 2017.
+[60] H. Li, Z. Xu, G. Taylor, C. Studer, and T. Goldstein, “Visualizing
+the loss landscape of neural nets,” in Advances in Neural Information
+Processing Systems, 2018, pp. 6389–6399.
+[61] T. Garipov, P. Izmailov, D. Podoprikhin, D. P. Vetrov, and A. G.
+Wilson, “Loss surfaces, mode connectivity, and fast ensembling of
+dnns,” in Advances in Neural Information Processing Systems, 2018,
+pp. 8789–8798.
+[62] F. Pedregosa, G. Varoquaux, A. Gramfort, V. Michel, B. Thirion,
+O. Grisel, M. Blondel, P. Prettenhofer, R. Weiss, V. Dubourg,
+J. Vanderplas, A. Passos, D. Cournapeau, M. Brucher, M. Perrot,
+and E. Duchesnay, “Scikit-learn: Machine learning in Python,”
+Journal of Machine Learning Research, vol. 12, pp. 2825–2830, 2011.
+Chengrun Yang received his BS degree in Physics from Fudan Uni-
+versity, Shanghai, China in 2016. Currently, he is a PhD student at the
+School of Electrical and Computer Engineering, Cornell University. His
+research interests include the application of low dimensional structures
+and active learning in resource-constrained learning problems.
+Jicong Fan received his BE and ME degrees in Automation and Control
+Science & Engineering, from Beijing University of Chemical Technology,
+Beijing, China, in 2010 and 2013, respectively. From 2013 to 2015, he
+was a research assistant at the University of Hong Kong. He received
+his PhD degree in Electronic Engineering, from City University of Hong
+Kong, Hong Kong S.A.R. in 2018. From 2018.01 to 2018.06, he was a
+visiting scholar at the Department of Electrical and Computer Engineer-
+ing, University of Wisconsin-Madison, USA. Currently, he is a postdoc
+associate at the School of Operations Research and Information Engi-
+neering, Cornell University, Ithaca, USA. His research interests include
+computer vision, machine learning, and optimization.
+Ziyang Wu received the BS degree from Cornell University in 2019. He
+is currently a Masters student in Computer Science at Cornell Univer-
+sity. His research interests include computer vision and meta learning,
+especially in automated machine learning.
+Madeleine Udell is Assistant Professor of Operations Research and
+Information Engineering and Richard and Sybil Smith Sesquicentennial
+Fellow at Cornell University. She studies optimization and machine
+learning for large scale data analysis and control, with applications
+in marketing, demographic modeling, medical informatics, engineering
+system design, and automated machine learning. Her work has been
+recognized by an NSF CAREER award, an Ofﬁce of Naval Research
+(ONR) Young Investigator Award, and an INFORMS Optimization Soci-
+ety Best Student Paper Award (as advisor). Madeleine completed her
+PhD at Stanford University in Computational & Mathematical Engineer-
+ing in 2015 under the supervision of Stephen Boyd, and a one year
+postdoctoral fellowship at Caltech in the Center for the Mathematics of
+Information hosted by Professor Joel Tropp.
+
+================================================================================
+PAGE 17
+================================================================================
+
+17
+APPENDIX A
+DATASET AND PIPELINE CONFIGURATIONS
+A.1
+Meta-training OpenML Datasets
+Indices of the OpenML datasets we use for meta-training: 2, 3, 5, 7, 9,
+11, 12, 13, 14, 15, 16, 18, 20, 22, 23, 24, 25, 27, 28, 29, 30, 31, 35, 36, 37,
+38, 39, 40, 41, 42, 44, 46, 48, 50, 53, 54, 59, 60, 181, 182, 183, 187, 285,
+307, 313, 316, 329, 336, 337, 338, 375, 377, 389, 446, 450, 458, 463, 469,
+475, 694, 715, 717, 718, 720, 721, 723, 725, 728, 730, 732, 733, 735, 737,
+740, 742, 743, 744, 745, 746, 747, 748, 749, 750, 751, 753, 763, 769, 773,
+776, 778, 779, 788, 792, 794, 796, 797, 799, 803, 805, 806, 807, 813, 818,
+819, 820, 824, 825, 826, 830, 832, 837, 838, 847, 853, 855, 863, 866, 869,
+870, 871, 873, 877, 880, 884, 888, 896, 900, 903, 904, 906, 907, 908, 909,
+910, 911, 912, 913, 915, 917, 920, 923, 925, 926, 933, 934, 935, 936, 937,
+941, 943, 952, 953, 954, 955, 958, 962, 970, 971, 973, 976, 978, 979, 980,
+983, 987, 991, 994, 995, 996, 997, 1005, 1011, 1012, 1014, 1016, 1020, 1021,
+1022, 1025, 1026, 1038, 1039, 1041, 1042, 1048, 1049, 1050, 1054, 1056,
+1063, 1065, 1067, 1068, 1069, 1071, 1073, 1100, 1115, 1116, 1121, 4134,
+40966, 40971, 40975, 40978, 40979, 40981, 40982, 40983, 40984, 40994,
+40997, 41000, 41004, 41005.
+A.2
+Meta-test UCI Datasets
+”acute-inﬂammations-1”,
+”acute-inﬂammations-2”,
+”arrhythmia”,
+”balance-scale”, ”balloons-a”, ”balloons-b”, ”balloons-c”, ”balloons-
+d”,
+”banknote-authentication”,
+”blood-transfusion-service-center”,
+”breast-cancer-wisconsin-diagnostic”,
+”breast-cancer-wisconsin-
+original”, ”breast-cancer-wisconsin-prognostic”, ”breast-cancer”, ”car-
+evaluation”,
+”chess-king-rook-vs-king-pawn”,
+”chess-king-rook-vs-
+king”, ”climate-model-simulation-crashes”, ”cnae-9”, ”congressional-
+voting-records”, ”connectionist-bench-sonar”, ”connectionist-bench”,
+”contraceptive-method-choice”, ”credit-approval”, ”cylinder-bands”,
+”dermatology”,
+”echocardiogram”,
+”ecoli”,
+”fertility”,
+”ﬂags”,
+”glass-identiﬁcation”,
+”haberman-survival”,
+”hayes-roth”,
+”heart-
+disease-cleveland”,
+”heart-disease-hungarian”,
+”heart-disease-
+switzerland”, ”heart-disease-va”, ”hepatitis”, ”hill-valley-noise”, ”hill-
+valley”, ”horse-colic”, ”image-segmentation”, ”indian-liver-patient”,
+”ionosphere”, ”iris”, ”lenses”, ”letter-recognition”, ”libras-movement”,
+”lung-cancer”,
+”magic-gamma-telescope”,
+”mammographic-mass”,
+”monks-problems-1”,
+”monks-problems-2”,
+”monks-problems-
+3”,
+”mushroom”,
+”nursery”,
+”optical-recognition-handwritten-
+digits”,
+”ozone-level-detection-eight”,
+”ozone-level-detection-
+one”,
+”parkinsons”,
+”pen-based-recognition-handwritten-digits”,
+”planning-relax”,
+”poker-hand”,
+”post-operative-patient”,
+”qsar-
+biodegradation”, ”seeds”, ”seismic-bumps”, ”shuttle-landing-control”,
+”skin-segmentation”, ”soybean-large”, ”soybean-small”, ”spambase”,
+”spect-heart”,
+”spectf-heart”,
+”statlog-project-german-credit”,
+”statlog-project-landsat-satellite”,
+”teaching-assistant-evaluation”,
+”thoracic-surgery”,
+”thyroid-disease-allbp”,
+”thyroid-disease-
+allhyper”,
+”thyroid-disease-allhypo”,
+”thyroid-disease-allrep”,
+”thyroid-disease-ann-thyroid”,
+”thyroid-disease-dis”,
+”thyroid-
+disease-new-thyroid”,
+”thyroid-disease-sick-euthyroid”,
+”thyroid-
+disease-sick”, ”thyroid-disease-thyroid-0387”, ”tic-tac-toe-endgame”,
+”trains”, ”wall-following-robot-navigation-2”, ”wall-following-robot-
+navigation-24”, ”wall-following-robot-navigation-4”, ”wine”, ”yeast”,
+”zoo”.
+A.3
+Pipeline Search Space
+We build pipelines using scikit-learn [62] primitives. The
+available components are listed in Table 2. “null” denotes a
+pass-through.
+APPENDIX B
+COMMONLY USED META-FEATURES
+See Table 3.
+APPENDIX C
+EXPERIMENT
+DESIGN
+FOR
+WEIGHTED
+LEAST
+SQUARES
+When factorizing the error matrix by SVD, we approximate
+performance of different pipelines to different accuracies.
+Different accuracies can be characterized by different vari-
+ances in the linear regression model, thus the weighted least
+squares (WLS) model that would theoretically give the best
+linear unbiased estimate to the new dataset embedding may
+perform better.
+In detail, recall that the constrained D-optimal exper-
+iment design formulation relies on the assumption that
+given a low rank matrix multiplication model X⊤Y = E,
+the error term in linear regression ϵ ∼N(0, σ2I), which
+means each pipeline is predicted to the same accuracy. In
+the WLS version of our pipeline performance estimation
+setting, the pipeline performance vector of the new dataset
+can be written as e = Y ⊤x + ϵ, in which ϵ ∼N(0, Σ).
+Σ = diag(σ2
+1, σ2
+2, . . . , σ2
+n) is a covariance matrix; diagonal
+in the weighted least squares setting. For each pipeline
+j ∈[n], we estimate the variance by the sample variance
+of E:j −X⊤yj, and show a histogram in Figure 19.
+0.8
+1.0
+1.2
+1.4
+1.6
+Standard deviation of pipeline performance estimation
+0
+2000
+4000
+6000
+8000
+Number of pipelines
+Figure 19: Standard deviation of prediction accuracy of each
+pipeline, across meta-training datasets.
+In this case, the time-constrained D-experiment design
+problem to solve becomes
+minimize
+log det
+ Pn
+j=1 vj
+yjy⊤
+j
+σ2
+j
+−1
+subject to
+nP
+j=1
+vjˆtj ≤τ
+vj ∈{0, 1}, ∀j ∈[n].
+(13)
+The corresponding greedy approach, which we call
+weighted-greedy, is shown as Algorithm 9. It differs from the
+ordinary greedy approach in that each yj is scaled by 1/σj.
+Figure 20 shows its performance compared to convexiﬁca-
+tion and greedy. We can see the weighted-greedy approach
+performs similarly to the ordinary greedy approach in our
+experiments.
+
+================================================================================
+PAGE 18
+================================================================================
+
+18
+Table 2: Pipeline search space
+Pipeline component
+Algorithm type
+Hyperparameter names (values)
+Missing value imputer
+Simple imputer
+strategy (mean, median, most_frequent, constant)
+Encoder
+null
+-
+OneHotEncoder
+handle_unknown (ignore), sparse (0)
+Standardizer
+null
+-
+StandardScaler
+-
+Dimensionality reducer
+null
+-
+PCA
+n_components (25%, 50%, 75%)
+VarianceThreshold
+-
+SelectKBest
+k (25%, 50%, 75%)
+Estimator
+Adaboost
+n_estimators (50,100), learning_rate (1.0,1.5,2.0,2.5,3)
+Decision tree
+min_samples_split (2,4,8,16,32,64,128,256,512,1024,0.01,0.001,0.0001,1e-05)
+Extra trees
+min_samples_split (2,4,8,16,32,64,128,256,512,1024,0.01,0.001,0.0001,1e-05),
+criterion (gini,entropy)
+Gradient boosting
+learning_rate (0.001,0.01,0.025,0.05,0.1,0.25,0.5), max_depth
+(3, 6), max_features (null,log2)
+Gaussian naive Bayes
+-
+kNN
+n_neighbors (1,3,5,7,9,11,13,15), p (1,2)
+Logistic regression
+C (0.25,0.5,0.75,1,1.5,2,3,4), solver (liblinear,saga), penalty (l1,l2)
+Multilayer perceptron
+learning_rate_init (0.0001,0.001,0.01), learning_rate
+(adaptive), solver (sgd,adam), alpha (0.0001, 0.01)
+Perceptron
+-
+Random forest
+min_samples_split (2,4,8,16,32,64,128,256,512,1024,0.01,0.001,0.0001,1e-05),
+criterion (gini,entropy)
+Linear SVM
+C (0.125,0.25,0.5,0.75,1,2,4,8,16)
+Table 3: Dataset Meta-features
+Meta-feature name
+Explanation
+number of instances
+number of data points in the dataset
+log number of instances
+the (natural) logarithm of number of instances
+number of classes
+number of features
+log number of features
+the (natural) logarithm of number of features
+number of instances with missing values
+percentage of instances with missing values
+number of features with missing values
+percentage of features with missing values
+number of missing values
+percentage of missing values
+number of numeric features
+number of categorical features
+ratio numerical to nominal
+the ratio of number of numerical features to the number of categorical features
+ratio numerical to nominal
+dataset ratio
+the ratio of number of features to the number of data points
+log dataset ratio
+the natural logarithm of dataset ratio
+inverse dataset ratio
+log inverse dataset ratio
+class probability (min, max, mean, std)
+the (min, max, mean, std) of ratios of data points in each class
+symbols (min, max, mean, std, sum)
+the (min, max, mean, std, sum) of the numbers of symbols in all categorical features
+kurtosis (min, max, mean, std)
+skewness (min, max, mean, std)
+class entropy
+the entropy of the distribution of class labels (logarithm base 2)
+landmarking [13] meta-features
+LDA
+decision tree
+decision tree classiﬁer with 10-fold cross validation
+decision node learner
+10-fold
+cross-validated
+decision
+tree
+classiﬁer
+with
+criterion=‘‘entropy’’,
+max_depth=1, min_samples_split=2, min_samples_leaf=1,
+max_features=None
+random node learner
+10-fold cross-validated decision tree classiﬁer with max_features=1 and the same above for
+the rest
+1-NN
+PCA fraction of components for 95% variance
+the fraction of components that account for 95% of variance
+PCA kurtosis ﬁrst PC
+kurtosis of the dimensionality-reduced data matrix along the ﬁrst principal component
+PCA skewness ﬁrst PC
+skewness of the dimensionality-reduced data matrix along the ﬁrst principal component
+
+================================================================================
+PAGE 19
+================================================================================
+
+19
+1%
+3%
+5%
+7%
+9%
+12%
+14%
+16%
+18%
+20%
+runtime limit ratio
+0.01
+0.02
+regret
+(mean ± standard error)
+(a)
+Regret
+on
+the
+subsampled
+error
+matrix
+(215-by-183)
+for
+estimator
+search,
+including
+the
+weighted-greedy method.
+0.005%
+0.015%
+0.025%
+0.035%
+0.045%
+runtime limit ratio
+0.01
+0.02
+0.03
+0.04
+regret
+(mean ± standard error)
+(b)
+Regret
+on
+the
+full
+error
+matrix
+(215-by-
+23424) for pipeline search,
+including
+the
+weighted-
+greedy method.
+convexiﬁcation
+greedy
+weighted-greedy
+Figure 20: Comparison of time-constrained experiment de-
+sign methods, including the weighted-greedy method.
+Algorithm 9 Greedy algorithm for time-constrained D-
+design in WLS setting, with QR initialization
+Input: design vectors {yj}n
+j=1, in which yj ∈Rk; pipeline
+estimation variances {σ2
+j }n
+j=1, (predicted) running time
+of all pipelines {ˆti}n
+i=1; maximum running time τ
+Output: The selected set of designs S ⊆[n]
+1
+yj ←yj/σj, ∀j ∈[n]
+2
+S0 ←QR_initialization({yj}n
+j=1, {ˆti}n
+i=1, τ)
+3
+S ←Greedy_without_repetition({yj}n
+j=1, {ˆti}n
+i=1,
+τ, S0)
+APPENDIX D
+ZOOMED-IN HYPERPARAMETER LANDSCAPES
+See Figure 21.
+0
+200 400 600 800 1000
+min samples split
+0.40
+0.42
+0.44
+0.46
+0.48
+0.50
+pipeline error
+(mean ± standard error)
+(a) Extra trees on Dataset 23
+(1473 points, 10 features)
+0
+200 400 600 800 1000
+min samples split
+0.49
+0.50
+0.51
+pipeline error
+(mean ± standard error)
+(b) Decision tree on Dataset
+1014 (797 points, 5 features)
+2
+4
+6
+8 10 12 14
+min samples split
+0.28
+0.30
+0.32
+pipeline error
+(mean ± standard error)
+(c)
+kNN
+on
+Dataset
+799
+(1000 points, 6 features)
+0.5 1.0 1.5 2.0 2.5 3.0 3.5 4.0
+min samples split
+0.430
+0.435
+0.440
+0.445
+pipeline error
+(mean ± standard error)
+(d) Logistic regression on
+Dataset
+40971
+(1000
+data
+points, 24 features)
+true error
+predicted error
+Figure 21: Zoomed-in hyperparameter landscapes in Fig-
+ure 18. The y-axes here do not start from 0.
+APPENDIX E
+RUNTIME PREDICTION ACCURACY
+See Figure 22. Similar plots appeared in our previous KDD
+version at [12].
+
+================================================================================
+PAGE 20
+================================================================================
+
+20
+h
+Figure 22: Runtime prediction performance on different machine learning algorithms, on meta-training OpenML datasets.

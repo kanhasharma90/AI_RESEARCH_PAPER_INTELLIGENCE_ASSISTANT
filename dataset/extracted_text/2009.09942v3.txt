@@ -1,0 +1,1779 @@
+PAPER ID: 2009.09942v3
+NUMBER OF PAGES: 14
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+CMAX++ : Leveraging Experience in Planning and Execution using Inaccurate
+Models
+Anirudh Vemula1, J. Andrew Bagnell2, Maxim Likhachev1
+1 Robotics Institute, Carnegie Mellon University
+2 Aurora Innovation
+vemula@cmu.edu, dbagnell@ri.cmu.edu, maxim@cs.cmu.edu
+Abstract
+Given access to accurate dynamical models, modern plan-
+ning approaches are effective in computing feasible and op-
+timal plans for repetitive robotic tasks. However, it is difﬁ-
+cult to model the true dynamics of the real world before ex-
+ecution, especially for tasks requiring interactions with ob-
+jects whose parameters are unknown. A recent planning ap-
+proach, CMAX, tackles this problem by adapting the planner
+online during execution to bias the resulting plans away from
+inaccurately modeled regions. CMAX, while being provably
+guaranteed to reach the goal, requires strong assumptions on
+the accuracy of the model used for planning and fails to im-
+prove the quality of the solution over repetitions of the same
+task. In this paper we propose CMAX++, an approach that
+leverages real-world experience to improve the quality of re-
+sulting plans over successive repetitions of a robotic task.
+CMAX++ achieves this by integrating model-free learning
+using acquired experience with model-based planning using
+the potentially inaccurate model. We provide provable guar-
+antees on the completeness and asymptotic convergence of
+CMAX++ to the optimal path cost as the number of repeti-
+tions increases. CMAX++ is also shown to outperform base-
+lines in simulated robotic tasks including 3D mobile robot
+navigation where the track friction is incorrectly modeled,
+and a 7D pick-and-place task where the mass of the object is
+unknown leading to discrepancy between true and modeled
+dynamics.1
+1
+Introduction
+We often require robots to perform tasks that are highly
+repetitive, such as picking and placing objects in assembly
+tasks and navigating between locations in a warehouse. For
+such tasks, robotic planning algorithms have been highly
+effective in cases where system dynamics is easily speci-
+ﬁed by an efﬁcient forward model (Berenson, Abbeel, and
+Goldberg 2012). However, for tasks involving interactions
+with objects, dynamics are very difﬁcult to model without
+complete knowledge of the parameters of the objects such
+as mass and friction (Ji and Xiao 2001). Using inaccurate
+models for planning can result in plans that are ineffective
+and fail to complete the task (McConachie et al. 2020). In
+addition for such repetitive tasks, we expect the robot’s task
+1A blog post summarizing this work can be found at https://
+vvanirudh.github.io/blog/cmaxpp/
+Figure 1: (left) PR2 lifting a heavy dumbbell, that is mod-
+eled as light, to a goal location that is higher than the start
+location resulting in dynamics that are inaccurately mod-
+eled (right) Mobile robot navigating around a track with
+icy patches with unknown friction parameters leading to the
+robot skidding. In both cases, any path to the goal needs to
+contain a transition (pink) whose dynamics are not modeled
+accurately.
+performance to improve, leading to efﬁcient plans in later
+repetitions. Thus, we need a planning approach that can use
+potentially inaccurate models while leveraging experience
+from past executions to complete the task in each repetition,
+and improve performance across repetitions.
+A recent planning approach, CMAX, introduced in (Vem-
+ula et al. 2020) adapts its planning strategy online to account
+for any inaccuracies in the forward model without requiring
+any updates to the dynamics of the model. CMAX achieves
+this online by inﬂating the cost of any transition that is found
+to be incorrectly modeled and replanning, thus biasing the
+resulting plans away from regions where the model is inac-
+curate. It does so while maintaining guarantees on complet-
+ing the task, without any resets, in a ﬁnite number of exe-
+cutions. However, CMAX requires that there always exists
+a path from the current state of the robot to the goal con-
+taining only transitions that have not yet been found to be
+incorrectly modeled. This is a strong assumption on the ac-
+curacy of the model and can often be violated, especially in
+the context of repetitive tasks.
+For example, consider the task shown in Figure 1(left)
+where a robotic arm needs to repeatedly pick a heavy ob-
+ject, that is incorrectly modeled as light, and place it on top
+arXiv:2009.09942v3  [cs.RO]  15 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+of a taller table while avoiding an obstacle. As the object
+is heavy, transitions that involve lifting the object will have
+discrepancy between true and modeled dynamics. However,
+any path from the start pose to the goal pose requires lift-
+ing the object and thus, the resulting plan needs to contain
+a transition that is incorrectly modeled. This violates the
+aforementioned assumption of CMAX and it ends up inﬂat-
+ing the cost of any transition that lifts the object, resulting in
+plans that avoid lifting the object in future repetitions. Thus,
+the quality of CMAX solution deteriorates across repetitions
+and, in some cases, it even fails to complete the task. Fig-
+ure 1(right) presents another example task where a mobile
+robot is navigating around a track with icy patches that have
+unknown friction parameters. Once the robot enters a patch,
+any action executed results in the robot skidding, thus vi-
+olating the assumption of CMAX because any path to the
+goal from current state will have inaccurately modeled tran-
+sitions. CMAX ends up inﬂating the cost of all actions exe-
+cuted inside the icy patch, leading to the robot being unable
+to ﬁnd a path in future laps and failing to complete the task.
+Thus, in both examples, we need a planning approach that
+allows solutions to contain incorrectly modeled transitions
+while ensuring that the robot reaches the goal.
+In this paper we present CMAX++, an approach for inter-
+leaving planning and execution that uses inaccurate models
+and leverages experience from past executions to provably
+complete the task in each repetition without any resets. Fur-
+thermore, it improves the quality of solution across repeti-
+tions. In contrast to CMAX, CMAX++ requires weaker con-
+ditions to ensure task completeness, and is provably guaran-
+teed to converge to a plan with optimal cost as the number
+of repetitions increases. The key idea behind CMAX++ is
+to combine the conservative behavior of CMAX that tries
+to avoid incorrectly modeled regions with model-free Q-
+learning that tries to estimate and follow the optimal cost-
+to-goal value function with no regard for any discrepancies
+between modeled and true dynamics. This enables CMAX++
+to compute plans that utilize inaccurately modeled transi-
+tions, unlike CMAX. Based on this idea, we present an algo-
+rithm for small state spaces, where we can do exact planning,
+and a practical algorithm for large state spaces using func-
+tion approximation techniques. We also propose an adap-
+tive version of CMAX++ that intelligently switches between
+CMAX and CMAX++ to combine the advantages of both ap-
+proaches, and exhibits goal-driven behavior in earlier repe-
+titions and optimality in later repetitions. The proposed al-
+gorithms are tested on simulated robotic tasks: 3D mobile
+robot navigation where the track friction is incorrectly mod-
+eled (Figure 1 right) and a 7D pick-and-place task where the
+mass of the object is unknown (Figure 1 left).
+2
+Related Work
+A typical approach to planning in tasks with unknown pa-
+rameters is to use acquired experience from executions to
+update the dynamics of the model and replan (Sutton 1991).
+This works well in practice for tasks where the forward
+model is ﬂexible and can be updated efﬁciently. However
+for real world tasks, the models used for planning cannot be
+updated efﬁciently online (Todorov, Erez, and Tassa 2012)
+and are often precomputed ofﬂine using expensive proce-
+dures (Hauser et al. 2006). Another line of works (Saveriano
+et al. 2017; Abbeel, Quigley, and Ng 2006) seek to learn a
+residual dynamical model to account for the inaccuracies in
+the initial model. However, it can take a prohibitively large
+number of executions to learn the true dynamics, especially
+in domains like deformable manipulation (Essahbi, Bouz-
+garrou, and Gogu 2012). This precludes these approaches
+from demonstrating a goal-driven behavior as we show in
+our experimental analysis.
+Recent works such as CMAX (Vemula et al. 2020)
+and (McConachie et al. 2020) pursue an alternative approach
+which does not require updating the dynamics of the model
+or learning a residual component. These approaches exhibit
+goal-driven behavior by focusing on completing the task and
+not on modeling the true dynamics accurately. While CMAX
+achieves this by inﬂating the cost of any transition whose dy-
+namics are inaccurately modeled, (McConachie et al. 2020)
+present an approach that learns a binary classiﬁer ofﬂine that
+is used online to predict whether a transition is accurately
+modeled or not. Although these methods work well in prac-
+tice for goal-oriented tasks, they do not leverage experience
+acquired online to improve the quality of solution when used
+for repetitive tasks.
+Our work is closely related to approaches that integrate
+model-based planning with model-free learning. (Lee et al.
+2020) use model-based planning in regions where the dy-
+namics are accurately modeled and switch to a model-
+free policy in regions with high uncertainty. However, they
+mostly focus on perception uncertainty and require a coarse
+estimate of the uncertain region prior to execution, which is
+often not available for tasks with other modalities of uncer-
+tainty like unknown inertial parameters. A very recent work
+by (Lagrassa, Lee, and Kroemer 2020) uses a model-based
+planner until a model inaccuracy is detected and switches
+to a model-free policy to complete the task. Similar to our
+approach, they deal with general modeling errors but rely on
+expert demonstrations to learn the model-free policy. In con-
+trast, our approach does not require any expert demonstra-
+tions and only uses the experience acquired online to obtain
+model-free value estimates that are used within planning.
+Finally, our approach is also related to the ﬁeld of real-
+time heuristic search which tackles the problem of efﬁcient
+planning in large state spaces with bounded planning time.
+In this work, we introduce a novel planner that is inspired
+by LRTA* (Korf 1990) which limits the number of expan-
+sions in the search procedure and interleaves execution with
+planning. Crucially, our planner also interleaves planning
+and execution but unlike these approaches, employs model-
+free value estimates obtained from past experience within
+the search.
+3
+Problem Setup
+Following the notation of (Vemula et al. 2020), we consider
+the deterministic shortest path problem that can be repre-
+sented using the tuple M = (S, A, G, f, c) where S is the
+state space, A is the action space, G ⊆S is the non-empty
+set of goals, f : S × A →S is a deterministic dynamics
+function, and c : S × A →[0, 1] is the cost function. Note
+
+================================================================================
+PAGE 3
+================================================================================
+
+that we assume that the costs lie between 0 and 1 but any
+bounded cost function can be scaled to satisfy this assump-
+tion. Crucially, our approach assumes that the action space
+A is discrete, and any goal state g ∈G is a cost-free ter-
+mination state. The objective of the shortest path problem is
+to ﬁnd the least-cost path from a given start state s1 ∈S to
+any goal state g ∈G in M. As is typical in shortest path
+problems, we assume that there exists at least one path from
+each state s ∈S to one of the goal states, and that the cost
+of any transition from a non-goal state is positive (Bertsekas
+2005). We will use V (s) to denote the state value function
+(a running estimate of cost-to-goal from state s,) and Q(s, a)
+to denote the state-action value function (a running estimate
+of the sum of transition cost and cost-to-goal from succes-
+sor state,) for any state s and action a. Similarly, we will use
+the notation V ∗(s) and Q∗(s, a) to denote the correspond-
+ing optimal value functions. A value estimate is called ad-
+missible if it underestimates the optimal value function at
+all states and actions, and is called consistent if it satisﬁes
+the triangle inequality, i.e. V (s) ≤c(s, a) + V (f(s, a)) and
+Q(s, a) ≤c(s, a) + V (f(s, a)) for all s, a, and V (g) = 0
+for all g ∈G.
+In this work, we focus on repetitive robotic tasks where
+the true deterministic dynamics f are unknown but we have
+access to an approximate model described using
+ˆ
+M
+=
+(S, A, G, ˆf, c) where ˆf approximates the true dynamics. In
+each repetition of the task, the robot acts in the environment
+M to acquire experience over a single trajectory and reach
+the goal, without access to any resets. This rules out any
+episodic approach. Since the true dynamics are unknown
+and can only be discovered through executions, we consider
+the online real-time planning setting where the robot has to
+interleave planning and execution. In our motivating navi-
+gation example (Figure 1 right,) the approximate model ˆ
+M
+represents a track with no icy patches whereas the environ-
+ment M contains icy patches. Thus, there is a discrepancy
+between the modeled dynamics ˆf and true dynamics f. Fol-
+lowing (Vemula et al. 2020), we will refer to state-action
+pairs that have inaccurately modeled dynamics as “incor-
+rect” transitions, and use the notation X ⊆S × A to denote
+the set of discovered incorrect transitions. The objective in
+our work is for the robot to reach a goal in each repetition,
+despite using an inaccurate model for planning while im-
+proving performance, measured using the cost of executions,
+across repetitions.
+4
+Approach
+In this section, we will describe the proposed approach
+CMAX++. First, we will present a novel planner used
+in CMAX++ that can exploit incorrect transitions using
+their model-free Q-value estimates. Second, we present
+CMAX++ and its adaptive version for small state spaces, and
+establish their guarantees. Finally, we describe a practical
+instantiation of CMAX++ for large state spaces leveraging
+function approximation techniques.
+Algorithm 1 Hybrid Limited-Expansion Search
+1: procedure SEARCH(s, ˆ
+M, V, Q, X, K)
+2:
+Initialize g(s) = 0, min-priority open list O, and
+closed list C
+3:
+Add s to open list O with priority p(s) = g(s)+V (s)
+4:
+for i = 1, 2, · · · , K do
+5:
+Pop si from O
+6:
+if si is a dummy state or si ∈G then
+7:
+Set sbest ←si and go to Line 22
+8:
+for a ∈A do
+▷Expanding state si
+9:
+if (si, a) ∈X then
+▷Incorrect transition
+10:
+Add a dummy state s′ to O with priority p(s′) =
+g(si) + Q(si, a)
+11:
+continue
+12:
+Get successor s′ = ˆf(si, a)
+13:
+If s′ ∈C, continue
+14:
+if s′ ∈O and g(s′) > g(si) + c(si, a) then
+15:
+Set g(s′) = g(si)+c(si, a) and recompute p(s′)
+16:
+Reorder open list O
+17:
+else if s′ /∈O then
+18:
+Set g(s′) = g(si) + c(si, a)
+19:
+Add s′ to O with priority p(s′) = g(s′) + V (s′)
+20:
+Add si to closed list C
+21:
+Pop sbest from open list O
+22:
+for s′ ∈C do
+23:
+Update V (s′) ←p(sbest) −g(s′)
+24:
+Backtrack from sbest to s, and set abest as the ﬁrst ac-
+tion on path from s to sbest in the search tree
+return abest
+4.1
+Hybrid Limited-Expansion Search Planner
+During online execution, we want the robot to acquire expe-
+rience and leverage it to compute better plans. This requires
+a hybrid planner that is able to incorporate value estimates
+obtained using past experience in addition to model-based
+planning, and quickly compute the next action to execute. To
+achieve this, we propose a real-time heuristic search-based
+planner that performs a bounded number of expansions and
+is able to utilize Q-value estimates for incorrect transitions.
+The planner is presented in Algorithm 1. Given the cur-
+rent state s, the planner constructs a lookahead search tree
+using at most K state expansions. For each expanded state
+si, if any outgoing transition has been ﬂagged as incorrect
+based on experience, i.e. (si, a) ∈X, then the planner cre-
+ates a dummy state with priority computed using the model-
+free Q-value estimate of that transition (Line 10). Note that
+we create a dummy state because the model ˆ
+M does not
+know the true successor of an incorrect transition. For the
+transitions that are correct, we obtain successor states us-
+ing the approximate model ˆ
+M. This ensures that we rely on
+the inaccurate model only for transitions that are not known
+to be incorrect. At any stage, if a dummy state is expanded
+then we need to terminate the search as the model ˆ
+M does
+not know any of its successors, in which case we set the
+best state sbest as the dummy state (Line 7). Otherwise, we
+choose sbest as the best state (lowest priority) among the
+
+================================================================================
+PAGE 4
+================================================================================
+
+Algorithm 2 CMAX++ and A-CMAX++ in small state
+spaces
+Require: Model
+ˆ
+M, start state s, initial value estimates
+V , Q, number of expansions K, t ←1, incorrect set
+X ←{}, Number of repetitions N, Sequence {αi ≥
+1}N
+i=1, initial penalized value estimates ˜V = V , penal-
+ized model ˜
+M ←ˆ
+M
+1: for each repetition i = 1, · · · , N do
+2:
+t ←1, s1 ←s
+3:
+while st /∈G do
+4:
+Compute at = SEARCH(st, ˆ
+M, V, Q, X, K)
+5:
+Compute ˜at = SEARCH(st, ˜
+M, ˜V , Q, {}, K)
+6:
+If ˜V (st) ≤αiV (st), assign at = ˜at
+7:
+Execute at in environment to get st+1 = f(st, at)
+8:
+if st+1̸ = ˆf(st, at) then
+9:
+Add (st, at) to the set: X ←X ∪{(st, at)}
+10:
+Update: Q(st, at) = c(st, at) + V (st+1)
+11:
+Update penalized model ˜
+M ←˜
+MX
+12:
+t ←t + 1
+leaves of the search tree after K expansions (Line 21). Fi-
+nally, the best action to execute at the current state s is
+computed as the ﬁrst action along the path from s to sbest
+in the search tree (Line 24). The planner also updates state
+value estimates V of all expanded states using the priority of
+the best state p(sbest) to make the estimates more accurate
+(Lines 22 and 23) similar to RTAA* (Koenig and Likhachev
+2006).
+The ability of our planner to exploit incorrect transitions
+using their model-free Q-value estimates, obtained from
+past experience, distinguishes it from real-time search-based
+planners such as LRTA* (Korf 1990) which cannot utilize
+model-free value estimates during planning. This enables
+CMAX++ to result in plans that utilize incorrect transitions
+if they enable the robot to get to the goal with lower cost.
+4.2
+CMAX++ in Small State Spaces
+CMAX++ in small state spaces is simple and easy-to-
+implement as it is feasible to maintain value estimates in
+a table for all states and actions and to explicitly maintain a
+running set of incorrect transitions with fast lookup without
+resorting to function approximation techniques.
+The algorithm is presented in Algorithm 2 (only the text
+in black.) CMAX++ maintains a running estimate of the set
+of incorrect transitions X, and updates the set whenever it
+encounters an incorrect state-action pair during execution.
+Crucially, unlike CMAX, it maintains a Q-value estimate for
+the incorrect transition that is used during planning in Algo-
+rithm 1, thereby enabling the planner to compute paths that
+contain incorrect transitions. It is also important to note that,
+like CMAX, CMAX++ never updates the dynamics of the
+model. However, instead of using the penalized model for
+planning as CMAX does, CMAX++ uses the initial model
+ˆ
+M, and utilizes both model-based planning and model-free
+Q-value estimates to replan a path from the current state to
+a goal.
+The downside of CMAX++ is that estimating Q-values
+from online executions can be inefﬁcient as it might take
+many executions before we obtain an accurate Q-value es-
+timate for an incorrect transition. This has been extensively
+studied in the past and is a major disadvantage of model-free
+methods (Sun et al. 2019). As a result of this inefﬁciency,
+CMAX++ lacks the goal-driven behavior of CMAX in early
+repetitions of the task, despite achieving optimal behavior in
+later repetitions. In the next section, we present an adaptive
+version of CMAX++ (A-CMAX++) that combines the goal-
+driven behavior of CMAX with the optimality of CMAX++.
+4.3
+Adaptive Version of CMAX++
+Background on CMAX
+Before we describe A-CMAX++,
+we will start by summarizing CMAX. For more details, re-
+fer to (Vemula et al. 2020). At each time step t during ex-
+ecution, CMAX maintains a running estimate of the incor-
+rect set X, and constructs a penalized model speciﬁed by
+the tuple ˜
+MX = (S, A, G, ˆf, ˜cX ) where the cost function
+˜cX (s, a) = |S| if (s, a) ∈X, else ˜cX (s, a) = c(s, a). In
+other words, the cost of any transition found to be incorrect
+is set high (or inﬂated) while the cost of other transitions are
+the same as in ˆ
+M. CMAX uses the penalized model ˜
+MX to
+plan a path from the current state st to a goal state. Subse-
+quently, CMAX executes the ﬁrst action at along the path
+and observes if the true dynamics and model dynamics dif-
+fer on the executed action. If so, the state-action pair (st, at)
+is appended to the incorrect set X and the penalized model
+˜
+MX is updated. CMAX continues to do this at every timestep
+until the robot reaches a goal state.
+Observe that the inﬂation of cost for any incorrect state-
+action pair biases the planner to “explore” all other state-
+action pairs that are not yet known to be incorrect before
+it plans a path using an incorrect transition. This induces
+a goal-driven behavior in the computed plan that enables
+CMAX to quickly ﬁnd an alternative path and not waste ex-
+ecutions learning the true dynamics
+A-CMAX++
+A-CMAX++ is presented in Algorithm 2
+(black and blue text.) A-CMAX++ maintains a running esti-
+mate of incorrect set X and constructs the penalized model
+˜
+M at each time step t, similar to CMAX. For any state at
+time step t, we ﬁrst compute the best action at based on
+the approximate model ˆ
+M and the model-free Q-value esti-
+mates (Line 4.) In addition, we also compute the best action
+˜at using the penalized model ˜
+M, similar to CMAX, that in-
+ﬂates the cost of any incorrect transition (Line 5.) The cru-
+cial step in A-CMAX++ is Line 6 where we compare the
+penalized value ˜V (st) (obtained using penalized model ˜
+M)
+and the non-penalized value V (st) (obtained using approx-
+imate model ˆ
+M and Q-value estimates.) Given a sequence
+{αi ≥1} for repetitions i = 1, · · · , N of the task, if
+˜V (st) ≤αiV (st), then we execute action ˜at, else we ex-
+ecute at. This implies that if the cost incurred by follow-
+ing CMAX actions in the future is within αi times the cost
+incurred by following CMAX++ actions, then we prefer to
+execute CMAX.
+If the sequence {αi} is chosen to be non-increasing such
+
+================================================================================
+PAGE 5
+================================================================================
+
+that α1 ≥α2 · · · ≥αN ≥1, then we can observe that
+A-CMAX++ has the desired anytime-like behavior. It re-
+mains goal-driven in early repetitions, by choosing CMAX
+actions, and converges to optimal behavior in later repe-
+titions, by choosing CMAX++ actions. Further, the execu-
+tions needed to obtain accurate Q-value estimates is dis-
+tributed across repetitions ensuring that A-CMAX++ does
+not have poor performance in any single repetition. Thus,
+A-CMAX++ combines the advantages of both CMAX and
+CMAX++.
+4.4
+Theoretical Guarantees
+We will start with formally stating the assumption needed
+by CMAX to ensure completeness:
+Assumption 4.1 ((Vemula et al. 2020)). Given a penalized
+model ˜
+MXt and the current state st at any time step t, there
+always exists at least one path from st to a goal that does
+not contain any state-action pairs (s, a) that are known to
+be incorrect, i.e. (s, a) ∈Xt.
+Observe that the above assumption needs to be valid at
+every time step t before the robot reaches a goal and thus,
+can be hard to satisfy. Before we state the theoretical guar-
+antees for CMAX++, we need the following assumption on
+the approximate model ˆ
+M that is used for planning:
+Assumption 4.2. The optimal value function ˆV ∗using the
+dynamics of approximate model ˆ
+M underestimates the opti-
+mal value function V ∗using the true dynamics of M at all
+states, i.e. ˆV ∗(s) ≤V ∗(s) for all s ∈S.
+In other words, if there exists a path from any state s to
+a goal state in the environment M, then there exists a path
+with the same or lower cost from s to a goal in the approxi-
+mate model ˆ
+M. In our motivating example of pick-and-place
+(Figure 1 left,) this assumption is satisﬁed if the object is
+modeled as light in ˆ
+M, as the object being heavy in reality
+can only increase the cost. This assumption was also consid-
+ered in previous works such as (Jiang 2018) and is known as
+the Optimistic Model Assumption.
+We can now state the following guarantees:
+Theorem 4.1 (Completeness). Assume the initial value es-
+timates V, Q are admissible and consistent. Then we have,
+1. If Assumption 4.2 holds then using either CMAX++ or A-
+CMAX++, the robot is guaranteed to reach a goal state in
+at most |S|3 time steps in each repetition.
+2. If Assumption 4.1 holds then (a) using A-CMAX++ with
+a large enough αi in any repetition i (typically true for
+early repetitions,) the robot is guaranteed to reach a goal
+state in at most |S|2 time steps, and (b) using CMAX++,
+it is guaranteed to reach a goal state in at most |S|3 time
+steps in each repetition
+Proof Sketch. The ﬁrst part of theorem follows from the
+analysis of Q-learning for systems with deterministic dy-
+namics (Koenig and Simmons 1993). In the worst case, if
+the model is incorrect everywhere and if Assumption 4.2
+(or Assumption 4.1) holds then, Algorithm 2 reduces to Q-
+learning, and hence we can borrow its worst case bounds.
+Algorithm 3 CMAX++ in large state spaces
+Require: Model ˆ
+M, start state s, value function approxima-
+tors Vθ, Qζ, number of expansions K, t ←1, Discrep-
+ancy threshold ξ, Radius of hypersphere δ, Set of hy-
+perspheres X ξ ←{}, Number of repetitions N, Batch
+size B, State buffer DS, Transition buffer DSA, Learn-
+ing rate η, Number of updates U
+1: for each repetition i = 1, · · · , N do
+2:
+t ←1, s1 ←s
+3:
+while st /∈G do
+4:
+Compute at = SEARCH(st, ˆ
+M, Vθ, Qζ, X ξ, K)
+5:
+Execute at in environment to get st+1 = f(st, at)
+6:
+if d(st+1, ˆf(st, at)) > ξ then
+7:
+Add hypersphere: X ξ ←X ξ ∪{sphere(st, at, δ)}
+8:
+Add st to DS, and (st, at, st+1) to DSA
+9:
+for u = 1, · · · , U do
+▷Approximator updates
+10:
+Q UPDATE(Qζ, Vθ, DSA)
+11:
+V UPDATE(Vθ, Qζ, DS, X ξ)
+12:
+t ←t + 1
+13: procedure Q UPDATE(Qζ, Vθ, DSA)
+14:
+Sample B transitions from DSA with replacement
+15:
+Construct training set XQ = {((si, ai), Q(si, ai))}
+for each sampled transition (si, ai, s′
+i) and compute
+Q(si, ai) = c(si, ai) + Vθ(s′
+i)
+16:
+Update: ζ ←ζ −η∇ζLQ(Qζ, XQ)
+17: procedure V UPDATE(Vθ, Qζ, DS, X ξ)
+18:
+Sample B states from DS with replacement
+19:
+Call SEARCH(si, ˆ
+M, Vθ, Qζ, X ξ, K) for each sampled
+si to get all states on closed list s′
+i and their corre-
+sponding value updates V (s′
+i) to construct training set
+XV = {(s′
+i, V (s′
+i)}
+20:
+Update: θ ←θ −η∇θLV (Vθ, XV )
+The second part of the theorem concerning A-CMAX++ fol-
+lows from the completeness proof of CMAX. □
+Theorem 4.2 (Asymptotic Convergence). Assume Assump-
+tion 4.2 holds, and that the initial value estimates V, Q are
+admissible and consistent. For sufﬁciently large number of
+repetitions N, there exists an integer j ≤N such that the
+robot follows a path with the optimal cost to the goal using
+CMAX++ in Algorithm 2 in repetitions i ≥j.
+Proof Sketch. The guarantee follows from the asymptotic
+convergence of Q-learning (Koenig and Simmons 1993). □
+It is important to note that the conditions required for The-
+orem 4.1 are weaker than the conditions required for com-
+pleteness of CMAX. Firstly, if either Assumption 4.1 or As-
+sumption 4.2 holds then CMAX++ can be shown to be com-
+plete, but CMAX is guaranteed to be complete only under
+Assumption 4.1. Furthermore, Assumption 4.2 only needs
+to hold for the approximate model ˆ
+M we start with, whereas
+Assumption 4.1 needs to be satisﬁed for every penalized
+model ˜
+M constructed at any time step t during execution.
+
+================================================================================
+PAGE 6
+================================================================================
+
+4.5
+Large State Spaces
+In this section, we present a practical instantiation of
+CMAX++ for large state spaces where it is infeasible to
+maintain tabular value estimates and the incorrect set X
+explicitly. Thus, we leverage function approximation tech-
+niques to maintain these estimates. Assume that there exists
+a metric d under which S is bounded. We relax the deﬁni-
+tion of incorrect set using this metric to deﬁne X ξ as the set
+of all (s, a) pairs such that d(f(s, a), ˆf(s, a)) > ξ where
+ξ ≥0. Typically, we chose ξ to allow for small modeling
+discrepancies that can be compensated by a low-level path
+following controller.
+CMAX++ in large state spaces is presented in Algo-
+rithm 3. The algorithm closely follows CMAX for large
+state spaces presented in (Vemula et al. 2020). The in-
+correct set X ξ is maintained using sets of hyperspheres
+with each set corresponding to a discrete action. When-
+ever the agent executes an incorrect state-action (s, a),
+CMAX++ adds a hypersphere centered at s with radius
+δ, as measured using metric d, to the incorrect set corre-
+sponding to action a. In future planning, any state-action
+pair (s′, a′) is declared incorrect if s′ lies inside any of
+the hyperspheres in the incorrect set corresponding to ac-
+tion a′. After each execution, CMAX++ proceeds to up-
+date the value function approximators (Line 9) by sam-
+pling previously executed transitions and visited states
+from buffers and performing gradient descent steps (Proce-
+dures 13 and 17) using mean squared loss functions given by
+LQ(Qζ, XQ) =
+1
+2|XQ|
+P
+(si,ai)∈XQ(Q(si, ai)−Qζ(si, ai))2
+and LV (Vθ, XV ) =
+1
+2|XV |
+P
+si∈XV (V (si) −Vθ(si))2.
+By using hyperspheres, CMAX++ “covers” the set of in-
+correct transitions, and enables fast lookup using KD-Trees
+in the state space. Like Algorithm 2, we never update the
+approximate model ˆ
+M used for planning. However, unlike
+Algorithm 2, we update the value estimates for sampled pre-
+vious transitions and states (Lines 14 and 18). This ensures
+that the global function approximations used to maintain
+value estimates Vθ, Qζ have good generalization beyond the
+current state and action. Algorithm 3 can also be extended in
+a similar fashion as Algorithm 2 to include A-CMAX++ by
+maintaining a penalized value function approximation and
+updating it using gradient descent.
+5
+Experiments
+We test the efﬁciency of CMAX++ and A-CMAX++ on sim-
+ulated robotic tasks emphasizing their performance in each
+repetition of the task, and improvement across repetitions2.
+In each task, we start the next repetition only if the robot
+reached a goal in previous repetition.
+5.1
+3D Mobile Robot Navigation with Icy Patches
+In this experiment, the task is for a mobile robot with Reed-
+Shepp dynamics (Reeds and Shepp 1990) to navigate around
+a track M with icy patches (Figure 1 right.) This can be rep-
+resented as a planning problem in 3D discrete state space
+2The code to reproduce our experiments can be found at https:
+//github.com/vvanirudh/CMAXPP.
+1
+20
+40
+60
+80
+100
+120
+140
+160
+180
+200
+Lap
+102
+103
+104
+Average number of steps taken to ﬁnish lap
+10
+9
+6
+5
+4
+4
+4
+2
+2
+2
+2
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+10
+3D Mobile Robot Navigation Experiment
+Cmax
+Cmax++
+A-Cmax++
+Figure 2: Number of steps taken to ﬁnish a lap averaged
+across 10 instances each with 5 icy patches placed randomly
+around the track. The number above each bar reports the
+number of instances in which the robot was successful in
+ﬁnishing the respective lap within 10000 time steps.
+S with any state represented using the tuple (x, y, θ) where
+(x, y) is the 2D position of the robot and θ describes its head-
+ing. The XY-space is discretized into 100×100 grid and the
+θ dimension is discretized into 16 cells. We construct a lat-
+tice graph (Pivtoraiko, Knepper, and Kelly 2009) using 66
+motion primitives that are pre-computed ofﬂine respecting
+the differential constraints on the motion of the robot. The
+model ˆ
+M used for planning contains the same track as M
+but without any icy patches, thus the robot discovers transi-
+tions affected by icy patches only through executions.
+Since the state space is small, we use Algorithm 2 for
+CMAX++ and A-CMAX++. For A-CMAX++, we use a non-
+increasing sequence with αi = 1 + βi where β1 = 100
+and βi is decreased by 2.5 after every 5 repetitions (See Ap-
+pendix for more details on choosing the sequence.) We com-
+pare both algorithms with CMAX. For all the approaches,
+we perform K = 100 expansions. Since the motion prim-
+itives are computed ofﬂine using an expensive procedure,
+it is not feasible to update the dynamics of model ˆ
+M on-
+line and hence, we do not compare with any model learn-
+ing baselines. We also conducted several experiments with
+model-free Q-learning, and found that it performed poorly
+requiring a very large number of executions and ﬁnishing
+only 10 laps in the best case. Hence, we do not include it in
+our results shown in Figure 2.
+CMAX performs well in the early laps computing paths
+with lower costs compared to CMAX++. However, after a
+few laps the robot using CMAX gets stuck within an icy
+patch and does not make any more progress. Observe that
+when the robot is inside the icy patch, Assumption 4.1 is vi-
+olated and CMAX ends up inﬂating all transitions that take
+the robot out of the patch leading to the robot ﬁnishing 200
+laps in 2 out of 10 instances. CMAX++, on the other hand,
+is suboptimal in the initial laps, but converges to paths with
+lower costs in later laps. More importantly, the robot using
+CMAX++ manages to ﬁnish 200 laps in all 10 instances. A-
+CMAX++ also successfully ﬁnishes 200 laps in all 10 in-
+stances. However, it outperforms both CMAX and CMAX++
+in all laps by intelligently switching between them achiev-
+
+================================================================================
+PAGE 7
+================================================================================
+
+ing goal-driven behavior in early laps and optimal behavior
+in later laps. Thus, A-CMAX++ combines the advantages of
+CMAX and CMAX++.
+5.2
+7D Pick-and-Place with a Heavy Object
+The task in this experiment is to pick and place a heavy ob-
+ject from a shorter table, using a 7 degree-of-freedom (DOF)
+robotic arm (Figure 1 left) to a goal pose on a taller table,
+while avoiding an obstacle. As the object is heavy, the arm
+cannot generate the required force in certain conﬁgurations
+and can only lift the object to small heights. The problem
+is represented as planning in 7D discrete statespace where
+the ﬁrst 6 dimensions describe the 6 DOF pose of the arm
+end-effector, and the last dimension corresponds to the re-
+dundant DOF in the arm. The action space A is a discrete set
+of 14 actions corresponding to moving in each dimension by
+a ﬁxed offset in the positive or negative direction. The model
+ˆ
+M used for planning models the object as light, and hence
+does not capture the dynamics of the arm correctly when it
+tries to lift the heavy object. The state space is discretized
+into 10 cells in each dimension resulting in a total of 107
+states. Thus, we need to use Algorithm 3 for CMAX++ and
+A-CMAX++. The goal is to pick and place the object for 20
+repetitions where at the start of each repetition the object is
+in the start pose and needs to reach the goal pose by the end
+of repetition.
+We compare with CMAX for large state spaces, model-
+free Q-learning (van Hasselt, Guez, and Silver 2016), and
+residual model learning baselines (Saveriano et al. 2017).
+We chose two kinds of function approximators for the
+learned residual dynamics: global function approximators
+such as Neural Networks (NN) and local memory-based
+function approximators such as K-Nearest Neighbors re-
+gression (KNN.) Q-learning baseline uses Q-values that are
+cleverly initialized using the model ˆ
+M making it a strong
+model-free baseline. We use the same neural network func-
+tion approximators for maintaining value estimates for all
+approaches and perform K = 5 expansions. We chose the
+metric d as the manhattan metric and use ξ = 0 for this ex-
+periment. We use a radius of δ = 3 for the hyperspheres
+introduced in the 7D discrete state space, and to ensure fair
+comparison use the same radius for KNN regression. These
+values are chosen to reﬂect the discrepancies observed when
+the arm tries to lift the object. All approaches use the same
+initial value estimates obtained through planning in ˆ
+M. A-
+CMAX++ uses a non-increasing sequence αi = 1+βi where
+β1 = 4 and βi+1 = 0.5βi.
+The results are presented in Table 1. Model-free Q-
+learning takes a large number of executions in the initial rep-
+etitions to estimate accurate Q-value estimates but in later
+repetitions computes paths with lower costs managing to ﬁn-
+ish all repetitions in 4 out of 5 instances. Among the residual
+model learning baselines, the KNN approximator is success-
+ful in all instances but takes a large number of executions to
+learn the true dynamics, while the NN approximator ﬁnishes
+all repetitions in only 2 instances. CMAX performs well in
+the initial repetitions but quickly gets stuck due to inﬂated
+costs and manages to complete the task for 20 repetitions
+in only 1 instance. CMAX++ is successful in ﬁnishing the
+task in all instances and repetitions, while improving perfor-
+mance across repetitions. Finally as expected, A-CMAX++
+also ﬁnishes all repetitions, sometimes even having better
+performance than CMAX and CMAX++.
+6
+Discussion and Future Work
+A major advantage of CMAX++ is that, unlike previous ap-
+proaches that deal with inaccurate models, it can exploit in-
+accurately modeled transitions without wasting online exe-
+cutions to learn the true dynamics. It estimates the Q-value
+of incorrect transitions leveraging past experience and en-
+ables the planner to compute solutions containing such tran-
+sitions. Thus, CMAX++ is especially useful in robotic do-
+mains with repetitive tasks where the true dynamics are in-
+tractable to model, such as deformable manipulation, or vary
+over time due to reasons such as wear and tear. Furthermore,
+the optimistic model assumption is easier to satisfy, when
+compared to assumptions used by previous approaches like
+CMAX, and performance of CMAX++ degrades gracefully
+with the accuracy of the model reducing to Q-learning in
+the case where the model is inaccurate everywhere. Limi-
+tations of CMAX++ and A-CMAX++ include hyperparame-
+ters such as the radius δ and the sequence {αi}, which might
+need to be tuned for the task. However, from our sensitivity
+experiments (see Appendix) we observe that A-CMAX++
+performance is robust to the choice of sequence {αi} as
+long as it is non-increasing. Note that Assumption 4.2 can
+be restrictive for tasks where designing an initial optimistic
+model requires extensive domain knowledge. However, it is
+infeasible to relax this assumption further without resorting
+to global undirected exploration techniques (Thrun 1992),
+which are highly sample inefﬁcient, to ensure completeness.
+An interesting future direction is to interleave model iden-
+tiﬁcation with CMAX++ to combine the best of approaches
+that learn the true dynamics and CMAX++. For instance,
+given a set of plausible forward models we seek to quickly
+identify the best model while ensuring efﬁcient performance
+in each repetition.
+Acknowledgements
+AV would like to thank Jacky Liang, Fahad Islam, Ankit
+Bhatia, Allie Del Giorno, Dhruv Saxena and Pragna Man-
+nam for their help in reviewing the draft. AV is supported by
+the CMU presidential fellowship endowed by TCS. Finally,
+AV would like to thank Caelan Garrett for developing and
+maintaining the wonderful ss-pybullet library.
+References
+Abbeel, P.; Quigley, M.; and Ng, A. Y. 2006. Using inaccu-
+rate models in reinforcement learning. In Cohen, W. W.;
+and Moore, A. W., eds., Machine Learning, Proceedings
+of the Twenty-Third International Conference (ICML 2006),
+Pittsburgh, Pennsylvania, USA, June 25-29, 2006, volume
+148 of ACM International Conference Proceeding Series,
+1–8. ACM.
+doi:10.1145/1143844.1143845.
+URL https:
+//doi.org/10.1145/1143844.1143845.
+
+================================================================================
+PAGE 8
+================================================================================
+
+Repetition→
+1
+5
+10
+15
+20
+Steps
+Success
+Steps
+Success
+Steps
+Success
+Steps
+Success
+Steps
+Success
+CMAX
+17.8 ± 3.4
+100%
+13.6 ± 0.5
+60%
+18 ± 0
+20%
+15 ± 0
+20%
+15 ± 0
+20%
+CMAX++
+17 ± 4.9
+100%
+14.2 ± 3.3
+100%
+10.6 ± 0.3
+100%
+11 ± 0
+100%
+10.8 ± 0.1
+100%
+A-CMAX++
+17.8 ± 3.4
+100%
+11.6 ± 0.7
+100%
+17 ± 6
+100%
+10.4 ± 0.3
+100%
+10.6 ± 0.4
+100%
+Model KNN
+40.6 ± 7.3
+100%
+12.8 ± 1.3
+100%
+29.6 ± 16.1
+100%
+15.8 ± 2.9
+100%
+12.4 ± 1.4
+100%
+Model NN
+56 ± 16.2
+100%
+208.2 ± 92.1
+80%
+124.5 ± 81.6
+40%
+28 ± 7.7
+40%
+37.5 ± 20.1
+40%
+Q-learning
+172.4 ± 75
+100%
+23.2 ± 10.3
+80%
+26.5 ± 6.7
+80%
+18 ± 2.8
+80%
+10.2 ± 0.6
+80%
+Table 1: Number of steps taken to reach the goal in 7D pick-and-place experiment for 5 instances, each with random start and
+obstacle locations. We report mean and standard error only among successful instances in which the robot reached the goal
+within 500 timesteps. The success subcolumn indicates percentage of successful instances.
+Andrychowicz, M.; Crow, D.; Ray, A.; Schneider, J.; Fong,
+R.; Welinder, P.; McGrew, B.; Tobin, J.; Abbeel, P.; and
+Zaremba, W. 2017.
+Hindsight Experience Replay.
+In
+Guyon, I.; von Luxburg, U.; Bengio, S.; Wallach, H. M.;
+Fergus, R.; Vishwanathan, S. V. N.; and Garnett, R.,
+eds., Advances in Neural Information Processing Systems
+30: Annual Conference on Neural Information Process-
+ing Systems 2017, 4-9 December 2017, Long Beach, CA,
+USA, 5048–5058.
+URL http://papers.nips.cc/paper/7090-
+hindsight-experience-replay.
+Berenson, D.; Abbeel, P.; and Goldberg, K. 2012. A robot
+path planning framework that learns from experience.
+In
+IEEE International Conference on Robotics and Automa-
+tion, ICRA 2012, 14-18 May, 2012, St. Paul, Minnesota,
+USA, 3671–3678. IEEE. doi:10.1109/ICRA.2012.6224742.
+URL https://doi.org/10.1109/ICRA.2012.6224742.
+Bertsekas, D. P. 2005. Dynamic programming and optimal
+control, 3rd Edition. Athena Scientiﬁc. ISBN 1886529264.
+URL https://www.worldcat.org/oclc/314894080.
+Brockman, G.; Cheung, V.; Pettersson, L.; Schneider, J.;
+Schulman, J.; Tang, J.; and Zaremba, W. 2016.
+OpenAI
+Gym.
+Catto, E. 2007. Box2d physics engine.
+Coumans, E.; et al. 2013.
+Bullet physics library.
+Open
+source: bulletphysics. org 15(49): 5.
+Diankov, R. 2010.
+Automated Construction of Robotic
+Manipulation Programs.
+Ph.D. thesis, Carnegie Mel-
+lon University, Robotics Institute.
+URL http://www.
+programmingvision.com/rosen diankov thesis.pdf.
+Essahbi, N.; Bouzgarrou, B. C.; and Gogu, G. 2012. Soft
+Material Modeling for Robotic Manipulation.
+In Mecha-
+nisms, Mechanical Transmissions and Robotics, volume 162
+of Applied Mechanics and Materials, 184–193. Trans Tech
+Publications Ltd.
+doi:10.4028/www.scientiﬁc.net/AMM.
+162.184.
+Garrett, C. R. 2018. ss-pybullet library. URL https://github.
+com/caelan/ss-pybullet.
+Hauser, K. K.; Bretl, T.; Harada, K.; and Latombe, J.
+2006.
+Using Motion Primitives in Probabilistic Sample-
+Based Planning for Humanoid Robots. In Akella, S.; Am-
+ato, N. M.; Huang, W. H.; and Mishra, B., eds., Algo-
+rithmic Foundation of Robotics VII, Selected Contributions
+of the Seventh International Workshop on the Algorithmic
+Foundations of Robotics, WAFR 2006, July 16-18, 2006,
+New York, NY, USA, volume 47 of Springer Tracts in Ad-
+vanced Robotics, 507–522. Springer.
+doi:10.1007/978-3-
+540-68405-3\ 32. URL https://doi.org/10.1007/978-3-540-
+68405-3 32.
+Ji, X.; and Xiao, J. 2001. Planning Motions Compliant to
+Complex Contact States. IJ Robotics Res. 20(6): 446–465.
+doi:10.1177/02783640122067480. URL https://doi.org/10.
+1177/02783640122067480.
+Jiang, N. 2018. PAC Reinforcement Learning With an Im-
+perfect Model. In McIlraith, S. A.; and Weinberger, K. Q.,
+eds., Proceedings of the Thirty-Second AAAI Conference on
+Artiﬁcial Intelligence, (AAAI-18), the 30th innovative Ap-
+plications of Artiﬁcial Intelligence (IAAI-18), and the 8th
+AAAI Symposium on Educational Advances in Artiﬁcial In-
+telligence (EAAI-18), New Orleans, Louisiana, USA, Febru-
+ary 2-7, 2018, 3334–3341. AAAI Press. URL https://www.
+aaai.org/ocs/index.php/AAAI/AAAI18/paper/view/16052.
+Kingma, D. P.; and Ba, J. 2015.
+Adam: A Method for
+Stochastic Optimization.
+In Bengio, Y.; and LeCun, Y.,
+eds., 3rd International Conference on Learning Representa-
+tions, ICLR 2015, San Diego, CA, USA, May 7-9, 2015, Con-
+ference Track Proceedings. URL http://arxiv.org/abs/1412.
+6980.
+Koenig, S.; and Likhachev, M. 2006.
+Real-time adaptive
+A*.
+In Nakashima, H.; Wellman, M. P.; Weiss, G.; and
+Stone, P., eds., 5th International Joint Conference on Au-
+tonomous Agents and Multiagent Systems (AAMAS 2006),
+Hakodate, Japan, May 8-12, 2006, 281–288. ACM.
+doi:
+10.1145/1160633.1160682.
+URL https://doi.org/10.1145/
+1160633.1160682.
+Koenig, S.; and Simmons, R. G. 1993. Complexity Anal-
+ysis of Real-Time Reinforcement Learning. In Fikes, R.;
+and Lehnert, W. G., eds., Proceedings of the 11th Na-
+tional Conference on Artiﬁcial Intelligence. Washington,
+DC, USA, July 11-15, 1993, 99–107. AAAI Press / The
+MIT Press. URL http://www.aaai.org/Library/AAAI/1993/
+aaai93-016.php.
+Korf, R. E. 1990. Real-Time Heuristic Search. Artif. In-
+tell. 42(2-3): 189–211. doi:10.1016/0004-3702(90)90054-4.
+URL https://doi.org/10.1016/0004-3702(90)90054-4.
+Lagrassa, A.; Lee, S.; and Kroemer, O. 2020. Learning skills
+to patch plans based on inaccurate models. In 2020 IEEE
+
+================================================================================
+PAGE 9
+================================================================================
+
+International Conference on Intelligent Robots and Systems
+(IROS).
+Lee, M. A.; Florensa, C.; Tremblay, J.; Ratliff, N. D.; Garg,
+A.; Ramos, F.; and Fox, D. 2020. Guided Uncertainty-Aware
+Policy Optimization: Combining Learning and Model-
+Based Strategies for Sample-Efﬁcient Policy Learning.
+CoRR abs/2005.10872.
+URL https://arxiv.org/abs/2005.
+10872.
+McConachie, D.; Power, T.; Mitrano, P.; and Berenson, D.
+2020. Learning When to Trust a Dynamics Model for Plan-
+ning in Reduced State Spaces. IEEE Robotics Autom. Lett.
+5(2): 3540–3547. doi:10.1109/LRA.2020.2972858. URL
+https://doi.org/10.1109/LRA.2020.2972858.
+Paszke, A.; Gross, S.; Massa, F.; Lerer, A.; Bradbury,
+J.; Chanan, G.; Killeen, T.; Lin, Z.; Gimelshein, N.;
+Antiga, L.; Desmaison, A.; Kopf, A.; Yang, E.; DeVito,
+Z.; Raison, M.; Tejani, A.; Chilamkurthy, S.; Steiner,
+B.; Fang, L.; Bai, J.; and Chintala, S. 2019.
+PyTorch:
+An Imperative Style, High-Performance Deep Learning
+Library.
+In Advances in Neural Information Processing
+Systems 32, 8024–8035. Curran Associates, Inc.
+URL
+http://papers.neurips.cc/paper/9015-pytorch-an-imperative-
+style-high-performance-deep-learning-library.pdf.
+Pivtoraiko, M.; Knepper, R. A.; and Kelly, A. 2009. Differ-
+entially constrained mobile robot motion planning in state
+lattices. J. Field Robotics 26(3): 308–333. doi:10.1002/rob.
+20285. URL https://doi.org/10.1002/rob.20285.
+Reeds, J. A.; and Shepp, L. A. 1990. Optimal paths for a
+car that goes both forwards and backwards. Paciﬁc J. Math.
+145(2): 367–393. URL https://projecteuclid.org:443/euclid.
+pjm/1102645450.
+Saveriano, M.; Yin, Y.; Falco, P.; and Lee, D. 2017. Data-
+efﬁcient control policy search using residual dynamics
+learning. In 2017 IEEE/RSJ International Conference on
+Intelligent Robots and Systems, IROS 2017, Vancouver, BC,
+Canada, September 24-28, 2017, 4709–4715. IEEE.
+doi:
+10.1109/IROS.2017.8206343. URL https://doi.org/10.1109/
+IROS.2017.8206343.
+Sun, W.; Jiang, N.; Krishnamurthy, A.; Agarwal, A.; and
+Langford, J. 2019.
+Model-based RL in Contextual Deci-
+sion Processes: PAC bounds and Exponential Improvements
+over Model-free Approaches. In Beygelzimer, A.; and Hsu,
+D., eds., Conference on Learning Theory, COLT 2019, 25-
+28 June 2019, Phoenix, AZ, USA, volume 99 of Proceedings
+of Machine Learning Research, 2898–2933. PMLR. URL
+http://proceedings.mlr.press/v99/sun19a.html.
+Sutton, R. S. 1991.
+Dyna, an Integrated Architecture for
+Learning, Planning, and Reacting. SIGART Bull. 2(4): 160–
+163. doi:10.1145/122344.122377. URL https://doi.org/10.
+1145/122344.122377.
+Thrun, S. 1992.
+Efﬁcient Exploration In Reinforcement
+Learning.
+Technical Report CMU-CS-92-102, Carnegie
+Mellon University, Pittsburgh, PA.
+Todorov, E.; Erez, T.; and Tassa, Y. 2012.
+MuJoCo: A
+physics engine for model-based control. In 2012 IEEE/RSJ
+International Conference on Intelligent Robots and Systems,
+IROS 2012, Vilamoura, Algarve, Portugal, October 7-12,
+2012, 5026–5033. IEEE. doi:10.1109/IROS.2012.6386109.
+URL https://doi.org/10.1109/IROS.2012.6386109.
+van Hasselt, H.; Guez, A.; and Silver, D. 2016. Deep Re-
+inforcement Learning with Double Q-Learning. In Schu-
+urmans, D.; and Wellman, M. P., eds., Proceedings of
+the Thirtieth AAAI Conference on Artiﬁcial Intelligence,
+February 12-17, 2016, Phoenix, Arizona, USA, 2094–
+2100. AAAI Press.
+URL http://www.aaai.org/ocs/index.
+php/AAAI/AAAI16/paper/view/12389.
+Vemula, A.; Oza, Y.; Bagnell, J.; and Likhachev, M. 2020.
+Planning and Execution using Inaccurate Models with Prov-
+able Guarantees. In Proceedings of Robotics: Science and
+Systems. Corvalis, Oregon, USA. doi:10.15607/RSS.2020.
+XVI.001.
+A
+Sensitivity Experiments
+In this section, we present the results of our sensitivity ex-
+periments examining the performance of A-CMAX++ with
+the choice of the sequence {αi}. We compare the perfor-
+mance of different choices of the sequence {αi} on the 3D
+mobile robot navigation task. For each run, we average the
+results across 5 instances with randomly placed ice patches
+and present the mean and standard errors. To keep the ﬁg-
+ures concise, we plot the cumulative number of steps taken
+to reach the goal from the start of the ﬁrst lap to the current
+lap across all laps. In all our runs, A-CMAX++ successfully
+completes all 200 laps and hence, we do not report the num-
+ber of successful instances in our results.
+We choose 4 schedules for the sequence {αi}:
+1. Exponential Schedule: In this schedule, we vary βi+1 =
+ρβi where ρ < 1 is a constant that is tuned and αi =
+1 + βi. Observe that as i →∞, αi →1 and that the
+sequence {αi} is a decreasing sequence.
+We vary both the initial β1 chosen and the constant ρ
+in our experiments. For β1 we choose among values
+[10, 100, 1000] and ρ is chosen among [0.5, 0.7, 0.9]. The
+results are shown in Figure 3.
+All choices have almost the same performance with β1 =
+1000 and ρ = 0.9 having the best performance initially
+but has slightly worse performance in the last several laps.
+The choice of β1 = 100 and ρ = 0.9 seems to be a
+good choice with great performance in both initial and
+ﬁnal laps.
+2. Linear Schedule: In this schedule, we vary βi+1 = βi −
+η where αi = 1 + βi and η > 0 is a constant that is
+determined so that β200 = 0, i.e. α200 = 1. Hence, we
+have η =
+β1
+200.
+We vary the initial β1 and choose among values
+[10, 100, 200]. The results are shown in Figure 4.
+All three choices have the same performance except in the
+last few laps where β1 = 10 degrades while the other two
+choices perform well.
+3. Time Decay Schedule: In this schedule, we vary βi+1 =
+β1
+i+1 where αi = 1+βi. In other words, we decay β at the
+
+================================================================================
+PAGE 10
+================================================================================
+
+0
+25
+50
+75
+100
+125
+150
+175
+200
+Laps
+103
+104
+Cumulative Number of Steps taken to reach goal
+Varying βi+1 = ρβi according to an exponential schedule and αi = 1 + βi
+EXP β1=10.0 ρ=0.5
+EXP β1=10.0 ρ=0.7
+EXP β1=10.0 ρ=0.9
+EXP β1=100.0 ρ=0.5
+EXP β1=100.0 ρ=0.7
+EXP β1=100.0 ρ=0.9
+EXP β1=1000.0 ρ=0.5
+EXP β1=1000.0 ρ=0.7
+EXP β1=1000.0 ρ=0.9
+Figure 3: Sensitivity experiments with an exponential sched-
+ule
+0
+25
+50
+75
+100
+125
+150
+175
+200
+Laps
+103
+104
+Cumulative Number of Steps taken to reach goal
+Varying βi+1 = βi −η according to a linear schedule and αi = 1 + βi
+LINEAR β1=10.0 η=0.05
+LINEAR β1=100.0 η=0.5
+LINEAR β1=200.0 η=1.0
+Figure 4: Sensitivity experiments with a linear schedule
+0
+25
+50
+75
+100
+125
+150
+175
+200
+Laps
+103
+104
+Cumulative Number of Steps taken to reach goal
+Varying βi+1 = β1/(i + 1) according to a time decay schedule and αi = 1 + βi
+TIME β1=10.0
+TIME β1=100.0
+TIME β1=1000.0
+Figure 5: Sensitivity experiments with a time decay schedule
+0
+25
+50
+75
+100
+125
+150
+175
+200
+Laps
+103
+104
+Cumulative Number of Steps taken to reach goal
+Varying βi+1 = βi −δ if i is a multiple of ξ according to a step schedule and αi = 1 + βi
+STEP β1=10.0 ξ=5.0 δ=0.25
+STEP β1=10.0 ξ=10.0 δ=0.5
+STEP β1=10.0 ξ=20.0 δ=1.0
+STEP β1=100.0 ξ=5.0 δ=2.5
+STEP β1=100.0 ξ=10.0 δ=5.0
+STEP β1=100.0 ξ=20.0 δ=10.0
+STEP β1=200.0 ξ=5.0 δ=5.0
+STEP β1=200.0 ξ=10.0 δ=10.0
+STEP β1=200.0 ξ=20.0 δ=20.0
+Figure 6: Sensitivity experiments with a step schedule
+rate of 1
+i where i is the lap number. Again, observe that as
+i →∞, we have αi →1.
+We vary the initial β1 and choose among values
+[10, 100, 1000]. The results are shown in Figure 5.
+The choices of β1 = 100 and β1 = 1000 have the best
+(and similar) performance while β1 = 10 has a poor per-
+formance as it quickly switches to CMAX++ in the early
+laps and wastes executions learning accurate Q-values.
+4. Step Schedule: In this schedule, we vary β as a step func-
+tion with βi+1 = βi −δ if i is a multiple of ξ where ξ is
+the step frequency, αi = 1 + βi and δ is a constant that
+is determined so that β200 = 0, i.e. α200 = 1. Hence, we
+have δ = β1ξ
+200.
+We vary both the initial β1 and the step frequency ξ. For
+β1 we choose among values [10, 100, 200] and for ξ we
+choose among [5, 10, 20]. The results are shown in Fig-
+ure 6.
+All choices have the same performance and A-CMAX++
+seems to be robust to the choice of step size frequency.
+For our ﬁnal comparison, we will pick the best performing
+choice among all the schedules and compare performance
+among these selected choices. The results are shown in Fig-
+ure 7.
+
+================================================================================
+PAGE 11
+================================================================================
+
+0
+25
+50
+75
+100
+125
+150
+175
+200
+Laps
+103
+104
+Cumulative Number of Steps taken to reach goal
+Comparing the best choices among all schedules
+EXP β1=100.0 ρ=0.9
+LINEAR β1=100.0 η=0.5
+TIME β1=100.0
+STEP β1=100.0 ξ=5.0 δ=2.5
+Figure 7: Sensitivity experiments with best choices among
+all schedules
+We can observe that all schedules have the same perfor-
+mance except the exponential schedule which has worse per-
+formance. This can be attributed to the rapid decrease in the
+value of β compared to other schedules and thus, around lap
+50 A-CMAX++ switches to CMAX++ resulting in a large
+number of executions wasted to learn accurate Q-value es-
+timates. This does not happen for other schedules as they
+decrease β gradually and thus, spreading out the executions
+used to learn accurate Q-value estimates across several laps
+and not performing poorly in any single lap.
+B
+Proofs
+In this section, we present the assumptions and proofs that
+result in the theoretical guarantees of CMAX++ and A-
+CMAX++.
+B.1
+Signiﬁcance of Optimistic Model Assumption
+To understand the signiﬁcance of the optimistic model as-
+sumption, it is important to note that completeness guar-
+antees usually require the use of admissible and consistent
+value estimates, i.e. estimates that always underestimate the
+true cost-to-goal values. This requirement needs to hold ev-
+ery time we plan (or replan) to ensure that we never discard
+a path as being expensive in terms of cost, when it is cheap
+in reality.
+All our guarantees assume that the initial value estimates
+are consistent and admissible, but to ensure that they always
+remain consistent and admissible throughout execution, we
+need the optimistic model assumption. This assumption en-
+sures that updating value estimates by planning in the model
+ˆ
+M always results in estimates that are admissible and con-
+sistent. In other words, the optimal value function (which we
+obtain by doing full state space planning in ˆ
+M) of the model
+ˆ
+M always underestimates the optimal value function of the
+environment M at all states s ∈S.
+A very intuitive way to understand the assumption is to
+imagine a navigation task where the robot is navigating from
+a start to goal in the presence of obstacles. In this exam-
+ple, the optimistic model assumption requires that the model
+should never place an obstacle in a location when there isn’t
+an obstacle in the environment at the same location. How-
+ever, if there truly is an obstacle at some location, then the
+model can either have an obstacle or not have one at the
+same location. Put simply, an agent that is planning using
+the model should never be “pleasantly surprised” by what it
+sees in the environment. Several other intuitive examples are
+presented in (Jiang 2018) and we recommend the reader to
+look at them for more intuition.
+B.2
+Completeness Proof
+To prove completeness, ﬁrst we need to note that the Q-
+update in CMAX++ always ensures that the Q-value es-
+timates remain consistent and admissible as long as the
+state value estimates remain consistent and admissible. We
+have already seen why the optimistic model assumption en-
+sures that the state value estimates always remain consis-
+tent and admissible. Thus, we can use Theorem 3 from
+RTAA* (Koenig and Likhachev 2006) in conjunction with
+the optimistic model assumption to ensure completeness.
+Note that if the model is inaccurate everywhere, then our
+planner reduces to doing K = 1 expansions at every time
+step and acts similar to Q-learning, which is also guaran-
+teed to be complete with admissible and consistent esti-
+mates (Koenig and Simmons 1993). The worst case bound
+of |S|3 steps is taken directly from the upper bound on Q-
+learning from (Koenig and Simmons 1993). The above ar-
+guments are true for both CMAX++ and A-CMAX++. Note
+that for A-CMAX++ if all paths to the goal contains an in-
+correct transition then the penalized value estimate ˜V (s) >
+αV (s) for any ﬁnite α and thus, will fall back on CMAX++.
+For the second part of the theorem, the assumption of
+CMAX (we will refer this as optimistic penalized model as-
+sumption) in conjunction with RTAA* guarantee again en-
+sures completeness for CMAX++ and A-CMAX++. To see
+this, observe that the optimistic penalized model assumption
+ensures that the value estimates are always admissible and
+consistent w.r.t the true penalized model ( ˜
+MX where X con-
+tains all the incorrect transitions) and from the assumption,
+we know that there exists a path to the goal in the true penal-
+ized model. Hence, CMAX++ and A-CMAX++ are bound to
+ﬁnd this path.
+CMAX++ again utilizes the worst case bounds of Q-
+learning under the optimistic penalized assumption as well
+and attains an upper bound of |S|3 steps. However, A-
+CMAX++ with a sufﬁciently large αi for any repetition i
+acts similar to CMAX, and thereby can utilize the worst case
+bounds of LRTA* (which is simply RTAA* with K = 1 ex-
+pansions) from (Koenig and Simmons 1993) giving an up-
+per bound of |S|2 time steps. This shows the advantage of
+A-CMAX++ over CMAX++, especially in earlier repetitions
+when the incorrect set X is small (thus, making the opti-
+mistic penalized model assumption hold,) and αi is large.
+B.3
+Asymptotic Convergence Proof
+The asymptotic convergence proof completely relies on the
+asymptotic convergence of Q-learning (Koenig and Sim-
+mons 1993) and asymptotic convergence of LRTA* (Korf
+1990) to optimal value estimates. The proof again crucially
+
+================================================================================
+PAGE 12
+================================================================================
+
+Figure 8: 3D Mobile Robot experiment example track
+relies on the fact that the value estimates always remain ad-
+missible and consistent, which is ensured by the optimistic
+model assumption. Note that the optimistic penalized model
+assumption is not enough to guarantee asymptotic conver-
+gence to the optimal cost in M as we penalize incorrect
+transitions. However, it is possible to show that under the
+optimistic penalized model assumption both CMAX++ and
+A-CMAX++ converge to the optimal cost in the true penal-
+ized model ˜
+MX where X contains all incorrect transitions.
+C
+Experiment Details
+All experiments were implemented using Python 3.6 and run
+on a 3.1GHz Intel Core i5 machine. We use PyTorch (Paszke
+et al. 2019) to train neural network function approxima-
+tors in our 7D experiments, and use Box2D (Catto 2007)
+for our 3D mobile robot simulation (similar to OpenAI
+Gym (Brockman et al. 2016) car racing environment)
+and use PyBullet (Coumans et al. 2013) for our 7D PR2 ex-
+periments.
+C.1
+3D Mobile Robot Navigation with Icy Patches
+An example track used in the 3D experiment is shown in Fig-
+ure 8. We generate 66 motion primitives ofﬂine using the fol-
+lowing procedure: (a) We ﬁrst deﬁne the primitive action set
+for the robot by discretizing the steering angle into 3 cells,
+one corresponding to zero and the other two corresponding
+to +0.6 and −0.6 radians. We also discretize the speed of
+the robot to 2 cells corresponding to +2m/s and −2m/s, (b)
+We then discretize the state space into a 100 × 100 grid in
+XY space and 16 cells in θ dimension. Thus, we have a
+100 × 100 × 16 grid in XY θ space., (c) We then initialize
+the robot at (0, 0) xy location with different headings cho-
+sen among [0, · · · , 15] and roll out all possible sequences
+of primitive actions for all possible motion primitive lengths
+from 1 to 15 time steps, (d) We ﬁlter out all motion prim-
+itives whose end point is very close to a cell center in the
+XY θ grid. During execution, we use a pure pursuit con-
+troller to track the motion primitive so that the robot always
+starts and ends on a cell center. During planning, we sim-
+ply use the discrete offsets stored in the motion primitive to
+compute the next state (and thus, the model dynamics are
+pre-computed ofﬂine during motion primitive generation.)
+The cost function used is as follows: for any motion prim-
+itive a and state s, the cost of executing a from s is given by
+c(s, a) = P
+s′ c′(s′) where c′ is a pre-deﬁned cost map over
+the 100 × 100 × 16 grid and s′ is all the intermediate states
+(including the ﬁnal state) that the robot goes through while
+executing the motion primitive a from s. The pre-deﬁned
+cost map is deﬁned as follows: c′(s) = 1 if state s lies on the
+track (i.e. xy location corresponding to s lies on the track)
+and c′(s) = 100 otherwise (i.e. all xy locations correspond-
+ing to grass or wall has a cost of 100). This encourages the
+planner to come up with a path that lies completely on the
+track.
+We deﬁne two checkpoints on the opposite ends of the
+track (shown as blue squares in Figure 8.) The goal of the
+robot is to reach the next checkpoint incurring least cost
+while staying on the track. Note that this requires the robot to
+complete laps around the track as quickly as possible. Since
+the state space is small, we maintain value estimates V, Q, ˜V
+using tables and update the appropriate table entry for each
+value update. The tables are initialized with value estimates
+obtained by planning in the model ˆ
+M using a planner with
+K = 100 expansions until the robot can efﬁciently com-
+plete the laps using the optimal paths. However, this does
+not mean that the initial value estimates are the optimal val-
+ues for ˆ
+M dynamics since the planner looks ahead and can
+achieve optimal paths with underestimated value functions.
+Nevertheless, these estimates are highly informative.
+C.2
+7D Pick-and-Place with a Heavy Object
+For our 7D experiments, we make use of Bullet Physics
+Engine through the pyBullet interface. For motion plan-
+ning and other simulation capabilities we make use of
+ss-pybullet library (Garrett 2018). The task is shown
+in Figure 9. The goal is for the robot to pick the heavy ob-
+ject from its start pose and place it at its goal pose while
+avoiding the obstacle, without any resets. Since the object
+is heavy, the robot fails to lift the object in certain conﬁg-
+urations where it cannot generate the required torque to lift
+the object. Thus, the robot while lifting the object might fail
+to reach the goal waypoint and onky reach an intermediate
+waypoint resulting in discrepancies between modeled and
+true dynamics.
+This is represented as a planning problem in 7D states-
+pace. The ﬁrst 6 dimensions correspond to the 6DOF pose
+of the object (or gripper,) and the last dimension corresponds
+to the redundant DOF in the arm (in our case, it is the upper
+arm roll joint.) Given a 7D conﬁguration, we use IKFast li-
+brary (Diankov 2010) to compute the corresponding 7D joint
+angle conﬁguration. The action space consists of 14 motion
+primitives that move the arm by a ﬁxed offset in each of the
+7 dimensions in positive and negative directions. The dis-
+crepancies in this experiment are only in the Z dimension
+
+================================================================================
+PAGE 13
+================================================================================
+
+Figure 9: 7D Pick-and-Place Experiment
+corresponding to lifting the object. For planning, we sim-
+ply use a kinematic model of the arm and assume that the
+object being lifted is extremely light. Thus, we do not need
+to explicitly consider dynamics during planning. However,
+during execution we take the dynamics into account by ex-
+ecuting the motion primitives in the simulator. The cost of
+any transition is 1 if the object is not at goal pose, 0 if the
+object is at goal pose. We start the next repetition only if the
+robot reached the goal pose in the previous repetition.
+The 7D state space is discretized into 10 cells in each di-
+mension resulting in 107 states. Since the state space is large
+we use neural network function approximators to maintain
+the value functions V, Q, ˜V . For the state value functions
+V, ˜V we use the following neural network approximator: a
+feedforward network with 3 hidden layers consisting of 64
+units each, we use ReLU activations after each layer except
+the last layer, the network takes as input a 34D feature rep-
+resentation of the 7D state computed as follows:
+• For any discrete state s, we compute a continuous 10D
+representation r(s) that is used to construct the features
+– The
+discrete
+state
+is
+represented
+as
+(xd, yd, zd, rd, pd, yd, rjointd)
+where
+(xd, yd, zd)
+represents the 3D discrete location of the object (or
+gripper,) (rd, pd, yd) represents the discrete roll, pitch,
+yaw of the object (or gripper,) and rjointd represents
+the discrete redundant joint angle
+– We convert (xd, yd, zd) to a continuous representation
+by simply dividing by the grid size in those dimensions,
+i.e. (xc, yc, zc) = (xd/10, yd/10, zd/10)
+– We
+do
+a
+similar
+construction
+for
+rjointc,
+i.e.
+rjointc = rjointd/10
+– However, note that rd, pd, yd are angular dimensions
+and simply dividing by grid size would not encode
+the wrap around nature that is inherent in angular
+dimensions (we did not have this problem for rjointd
+as the redundant joint angle has lower and upper
+limits, and is always recorded as a value between those
+limits.) To account for this, we use a sine-cosine rep-
+resentation deﬁned as (rc1, rc2, pc1, pc2.yc1, yc2) =
+(sin(rc), cos(rc), sin(pc), cos(pc), sin(yc), cos(yc))
+where rc, pc, yc are the roll, pitch, yaw angles
+corresponding to the cell centers of the grid cells
+rd, pd, yd.
+– Thus,
+the
+ﬁnal
+10D
+representa-
+tion
+of
+state
+s
+is
+given
+by
+r(s)
+=
+(xc, yc, zc, rc1, rc2, pc1, pc2, yc1, yc2, rjointc)
+– We also deﬁne a truncated 9D representation r′(s) =
+(xc, yc, zc, rc1, rc2, pc1, pc2, yc1, yc2) and a 3D rep-
+resentation r′′(s) = (xc, yc, zc)
+• The ﬁrst feature is the 9D relative position of the 6D goal
+pose w.r.t the object f1 = r′(g) −r′(s)
+• The second feature is the 10D relative position of the ob-
+ject w.r.t the gripper home state h, f2 = r(s) −r(h)
+• The third feature is the 9D relative position of the goal
+w.r.t the gripper home state h, f3 = r′(g) −r′(h)
+• The fourth feature is the 3D relative position of the obsta-
+cle left top corner o1 w.r.t the object, f4 = r′′(o1)−r′′(s)
+• The ﬁfth and ﬁnal feature is the 3D relative position of
+the object right bottom corner o2 w.r.t. the object, f5 =
+r′′(o2) −r′′(s)
+• Thus, the ﬁnal 34D feature representation is given by
+f(s) = (f1, f2, f3, f4, f5).
+The output of the network is a single scalar value repre-
+senting the cost-to-goal of the input state. Instead of learning
+the cost-to-goal/value from scratch, we start with an initial
+value estimate that is hardcoded (manhattan distance to goal
+in the 7D discrete grid) and the neural network approxima-
+tor is used to learn a residual on top of it. A similar trick
+was used in CMAX (Vemula et al. 2020). The residual state
+value function approximator was initialized to output 0 for
+all s ∈S. We use a similar architecture for the residual Q-
+value function approximator but it takes as input the 34D
+state feature representation and outputs a vector in R|A| (in
+our case, R14) to represent the cost-to-goal estimate for each
+action a ∈A. We also use the same hardcoded value es-
+timates as before in addition to the residual approximator
+to construct the Q-values. All baselines and proposed ap-
+proaches use the same function approximator and same ini-
+tial hardcoded value estimates to ensure fair comparison.
+The value function approximators are trained using mean
+squared loss.
+The residual model learning baseline with neural network
+(NN) function approximator uses the following architecture:
+2 hidden layers each with 64 units and all layers are followed
+by ReLU activations except the last layer. The input of the
+network is the 34D feature representation of the state and
+a one-hot encoding of the action in R14. The output of the
+network is the 7D continuous state which is added to the
+state predicted by the model ˆ
+M. The loss function used to
+train the network is a simple mean squared loss. The residual
+
+================================================================================
+PAGE 14
+================================================================================
+
+model learning baseline with K-Nearest Neighbor regres-
+sion approximator (KNN) uses a manhattan radius of 3 in
+the discrete 7D state space. We compute the prediction by
+averaging the next state residual vector observed in the past
+for any state that lies within the radius of the current state.
+The averaged residual is added to the next state predicted by
+model ˆ
+M to obtain the learned next state.
+We use Adam optimizer (Kingma and Ba 2015) with a
+learning rate of 0.001 and a weight decay (L2 regularization
+coefﬁcient) of 0.001 to train all the neural network function
+approximators in all approaches. We use a batch size of 32
+for the state value function approximators and a batch size
+of 128 for the Q-value function approximators. We perform
+U = 3 updates for state value function and U = 5 updates
+for state-action value function for each time step. We update
+the parameters of all neural network approximators using a
+polyak averaging coefﬁcient of 0.5.
+Finally,
+we
+use
+hindsight
+experience
+replay
+trick (Andrychowicz et al. 2017) in training all the
+value function approximators with the probability of sam-
+pling any future state in past trajectories as the goal set to
+0.7. This is crucial as our cost function used is extremely
+sparse.

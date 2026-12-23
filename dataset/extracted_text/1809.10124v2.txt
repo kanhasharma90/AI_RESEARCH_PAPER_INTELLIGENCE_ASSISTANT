@@ -1,0 +1,1052 @@
+PAPER ID: 1809.10124v2
+NUMBER OF PAGES: 10
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Learning Navigation Behaviors End-to-End with AutoRL
+Hao-Tien Lewis Chiang1,∗, Aleksandra Faust1,∗, Marek Fiser1, Anthony Francis1
+Abstract— We learn end-to-end point-to-point and path-
+following navigation behaviors that avoid moving obstacles.
+These policies receive noisy lidar observations and output
+robot linear and angular velocities. The policies are trained
+in small, static environments with AutoRL, an evolutionary
+automation layer around Reinforcement Learning (RL) that
+searches for a deep RL reward and neural network architecture
+with large-scale hyper-parameter optimization. AutoRL ﬁrst
+ﬁnds a reward that maximizes task completion, and then ﬁnds
+a neural network architecture that maximizes the cumulative
+of the found reward. Empirical evaluations, both in simulation
+and on-robot, show that AutoRL policies do not suffer from
+the catastrophic forgetfulness that plagues many other deep
+reinforcement learning algorithms, generalize to new environ-
+ments and moving obstacles, are robust to sensor, actuator,
+and localization noise, and can serve as robust building blocks
+for larger navigation tasks. Our path-following and point-to-
+point policies are respectively 23% and 26% more successful
+than comparison methods across new environments. Video at:
+https://youtu.be/0UwkjpUEcbI.
+I. INTRODUCTION
+Assistive robots, last-mile delivery, warehouse navigation,
+and robots in ofﬁces require robust robot navigation in
+dynamic environments (Fig. 1). While good methods exist
+for robot navigation sub-tasks such as localization and map-
+ping, motion planning, and control, current local navigation
+methods typically must be tuned for each new robot and
+environment [7]. For example, vision-based navigation is
+robust to noisy sensors but typically relies on high-level
+motion primitives, such as “go straight” and “turn left” that
+abstract away robot dynamics [29]. Robot navigation requires
+behaviors that are useful to existing navigation stacks, easily
+transfer from simulation to physical robots or new large-
+scale environments with minimum tuning, and robustly avoid
+obstacles despite noisy sensors and actuators.
+We deﬁne robot navigation behaviors as intelligent agents
+that depend on the robot’s sensors, actuators, dynamics and
+geometry, without relying on foreknowledge of its envi-
+ronment [3]. Many navigation tasks can be accomplished
+using two basic behaviors: local planning, i.e., point to
+point, which creates trajectories from the robot’s current
+conﬁguration to a given target [12], and path following,
+which stays near a given guidance path [8]. Both behaviors
+need to produce dynamically feasible trajectories that are
+robust to many kinds of noise and inaccuracies, rely only
+on observations coming from primitive sensors, and avoid
+unexpected obstacles. In this paper, we present a reliable
+method to implement these navigation behaviors by learning
+1Google
+AI,
+Mountain
+View,
+CA
+94043,
+USA
+lewispro,faust,mfiser,centaur@google.com
+∗Authors contributed equally.
+(a) Narrow corridor
+(b) Unstructured dynamic
+Fig. 1. Navigation behaviors on a Fetch: (a) path following in a
+narrow corridor (b) point to point in a dynamic environment.
+end to end polices that directly map sensors to controls,
+and we show that these policies transfer from simulation
+to physical robots and new environments while robustly
+avoiding obstacles.
+To do so, we rely on deep Reinforcement Learning (RL),
+which has shown great progress in visual navigation [39]
+and video games [28]. RL learns policies that map between
+observations and controls to maximize the cumulative return.
+Deep RL has enabled learning tasks that have been difﬁcult
+or impossible to program manually, from matching human
+performance [28] to locomotion of humanoid ﬁgures [17].
+Despite the promise of deep RL, training these policies is
+difﬁcult and requires careful consideration when selecting
+the reward function and choosing the neural network ar-
+chitecture. Speciﬁcally, training even simple tasks can fail
+if rewards are sparse - that is, if the success conditions
+of the true objective are hard to discover [4]; this is true
+for navigation in large spaces. Reward shaping [38], [21]
+addresses this problem by introducing a proxy reward func-
+tion that is less sparse than the true objective. However,
+poorly chosen shaped rewards can lead to pathologies where
+agents learn to exploit the reward function or to terminate
+the episode early [31]. Designing good reward functions is
+well understood for some areas (e.g., video games [28]),
+but for most tasks, including navigation, it remains a black
+art. Similarly, selection of neural network architecture often
+consists of trial and error, and remains another source of
+training difﬁculties.
+Hyperparameter tuning can improve learning behavior:
+gradient-free, evolutionary methods, such as Covariance
+Matrix Adaptation Evolution Strategy (CMA-ES) [18], can
+transform an algorithm that fails to converge into one that
+produces near-optimal policies. To simplify deep RL training,
+arXiv:1809.10124v2  [cs.RO]  1 Feb 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+(a) Training, 23 by 18m
+(b) Building 1, 183 by 66m
+(c) Building 2, 60 by 47m
+(d) Building 3, 134 by 93m
+Fig. 2. (a) Training and (b, c, d) evaluation environments with 40 moving obstacles (white circles). The evaluation environments are 6.8
+to 30.1 times bigger than the training, generated from real ofﬁce building plans.
+we present AutoRL, which automates the search for both the
+shaped reward and the neural network architecture. AutoRL
+combines deep RL with gradient-free hyperparameter opti-
+mization. It takes a parameterized reward function along with
+the true objective, and then uses large-scale hyperparameter
+optimization to shape the reward. With this reward ﬁxed,
+it then optimizes network layer sizes to identify the most
+successful policies for the given task. Applied to point-to-
+point and path-following tasks, AutoRL learns robust policies
+that cope with both static and dynamic obstacles, even though
+the tasks are trained in simulation in small environments with
+only static obstacles. The speciﬁc contributions of this work
+are the AutoRL method as well as point-to-point and path-
+following navigation policies.
+We evaluate these policies in three large building envi-
+ronments (Fig. 2) with respect to various noise levels and
+a number of moving obstacles. Our simulation results show
+the path following and point to point policies have higher
+success rate in novel environments, on average 23% and 26%
+higher over the baseline, respectively, and are robust to noise.
+In experiments on a real robot (Fig. 1), we observe reliable
+obstacle avoidance in dynamic environments and collision-
+free navigation along 80+ m paths.
+II. RELATED WORK
+Motion planning: Practical robot navigation typically uses
+a layered navigation stack: given an occupancy map gener-
+ated by a mapping algorithm such as SLAM [6], a global
+planner such as PRM [22] or RRT [24] ﬁnds a near-optimal
+path that a local planner (e.g., [14]) executes. This “stacked”
+approach has demonstrated reliable operation over long
+distances [26]. Typical planners for dynamic environments
+include Artiﬁcial Potential Field (APF), velocity obstacle,
+and sampling-based methods [9]. Many of those methods,
+such as DRT [8] or PEARL [11], require perfect knowledge
+of obstacle position or dynamics, which is difﬁcult to obtain
+when the robot has limited and noisy sensors, like 1D
+lidar. Like these approaches, we assume reasonably accurate
+localization, but we couple sensing directly with controls to
+remove the need for knowing obstacle location or dynamics.
+Deep learning for navigation: Machine learning for navi-
+gation has seen a recent boom, particularly in point-to-point
+navigation with vision [29], [39]. Some approaches discretize
+state and action spaces to enable simple RL algorithms [1],
+whereas others learn low-level controllers end to end using
+deep learning [7]. Our prior work on PRM-RL uses a point-
+to-point policy trained with DDPG as the local planner for
+PRM [12]. Like these approaches, we map from sensors
+to velocity control, but we train with AutoRL, which tunes
+the agent’s reward and network architectures to improve the
+policy performance and time needed for hand-engineering.
+Learning by optimizing multiple objective functions, rules,
+or perceptual features has proven effective for variants of the
+navigation problem [10]; other work uses hierarchical RL
+to break the problem apart into tractable components [5].
+Unlike these methods, we automate the tuning by learning
+the proxy reward function and neural network architecture
+instead of imposing it. Some recent work features learning
+based sensor to controls navigation in the presence of moving
+obstacles. For example, Intention-Net [15] maps camera
+observations and intents to controls, while Pfeiffer et al.
+[32] navigate from lidar inputs. Both of those methods
+require demonstrations for training, while AutoRL learns by
+reinforcement.
+Reinforcement learning with sparse rewards: Three main
+approaches handle sparse rewards in RL: curriculum learn-
+ing, bootstrapping, and reward shaping. Curriculum methods
+make tasks progressively more difﬁcult during training, e.g.,
+by moving the goal further from the start in navigation [13],
+[20]. In contrast, AutoRL does not change task difﬁculty
+during training. Bootstrapping allows RL policies to be
+initialized from either hand-engineered polices or recorded
+episodes [37]. AutoRL starts with an uninitialized policy and
+trains it from scratch. Reward shaping learns from a pa-
+rameterized dense reward [30]. AutoRL is a reward-shaping
+method. While reward shaping can be done with curriculum
+and bootstrapping [20], [37], AutoRL uses hyperparameter
+optimization rooted in evolutionary algorithms to accomplish
+this. Further, curriculum learning and bootstrapping can be
+applied in addition to the hyperparameter optimization.
+Hyper-parameter optimization in deep learning: AutoML
+methods learn the neural network architecture for a given
+problem. AutoML achieves this with gradient descent [2],
+reinforcement learning [40], and even hyper-parameter opti-
+mization [34]. AutoRL extends the AutoML approach to RL
+and subjects both the network architecture and the reward
+function to hyper-parameter optimization.
+III. METHODS
+To learn point-to-point and path-following navigation be-
+haviors, we choose continuous reinforcement learning with
+
+================================================================================
+PAGE 3
+================================================================================
+
+partial state observations, which we model with Partially
+Observable Markov Decision Process (POMDP). We model
+the agent as an (O, A, D, R, γ) tuple representing a par-
+tially observable Markov decision process (POMDP) with
+continuous observations and actions. Observations, actions,
+and dynamics are determined by the robot and are common
+to both tasks; we describe them in Section III-A. Point
+to point and path following share observations, actions,
+and dynamics, but have different objectives, that are mod-
+eled through rewards in POMDP. Sections III-B and III-
+C describe the true task objectives, speciﬁc rewards, and
+additional observations speciﬁc to each behavior. Section III-
+D describes the hyper-parameters of a reinforcement learning
+algorithm, and Section III-E presents the AutoRL algorithm
+that learns both the hyperparameters and the policy.
+A. POMDP Setup
+The observations, o = (ol, og)θn ∈O, are θn pairs of
+1-D lidar vectors, ol, and goal set, og, observed over the
+last θn steps. The agent is a unicycle robot and is controlled
+by a 2-dimensional continuous action vector, a = (v, φ) ∈
+A, that encodes the robot’s linear and angular velocity. The
+dynamics, D, is encoded in the simulator or implicit in the
+real world. The remaining factors encode the task: γ ∈(0, 1)
+is a scalar discount factor, whereas the structure of the reward
+R is more complicated and we discuss it next.
+The agent’s goal is to complete a true navigation objective.
+For point-to-point navigation this is arriving at a goal loca-
+tion, while for path following this is traversing the entire
+path by reaching all its waypoints. We can formalize this
+problem as learning a policy that maximizes the probability
+of reaching the true objective, G,
+˜π = arg max
+π
+P(G(s)|π),
+(1)
+where P(G(s)|π) means that true objective G is reachable
+from the state s under control of policy π. At the same time,
+RL learns a policy that maximizes the cumulative reward. We
+could use the true objective as a reward, but it is sparse, and
+there are other requirements, such as dynamical feasibility,
+smooth trajectories, avoiding obstacles, and sensory/motor
+limitations. We can formulate these requirements as parame-
+terized atomic rewards which provide more timely feedback
+to aid learning. To that end we represent rewards with
+Rθr(s, a) =
+nr
+X
+i=1
+ri(s, a, θri),
+(2)
+where ri(s, a, θri) is a parameterized atomic reward, and
+θr = [θr1 · · · θrnr ] becomes a hyperparameter to be tuned.
+B. Point-to-Point (P2P) Task
+The goal of the P2P behavior is to navigate a robot to
+a goal position without collision. We assume the robot is
+well-localized using traditional methods. The P2P behavior
+can be used as a local planner for sampling-based planners
+[12] in order to navigate large environments. We require the
+agent to navigate to goals that are not within clear line of
+sight, but not far enough to require higher-level knowledge
+of the environment. For example, we expect it to navigate
+around a corner, but not to a room in a maze of hallways.
+The true objective of P2P is to maximize the probability
+of reaching the goal during an episode,
+GP2P(s) = I(∥s −sg∥< dP2P),
+(3)
+where I is an indicator function, sg is the goal pose, and
+dP2P the goal size. The goal observation og is the relative
+goal position in polar coordinates, which is readily available
+from localization. The reward for P2P is:
+RθrP2P = θT
+rP2P[rstep rgoalDist rcollision rturning rclearance rgoal], (4)
+where rstep is a constant penalty step with value 1, rgoalDist is
+the negative Euclidean distance to the goal, rcollision is 1 when
+the agent collides with obstacles and 0 otherwise, rturning is
+the negative angular speed, rclearance is the distance to the
+closest obstacle, and rgoal is 1 when the agent reaches the
+goal and 0 otherwise.
+C. Path-Following (PF) Task
+The goal of the PF behavior is to follow a guidance path
+represented by a sequence of waypoints in the workspace.
+The collision-free guidance path does not need to be dynam-
+ically feasible, and can be generated by off-the-shelf path
+planners like PRMs or A*, or even manually. In navigation
+stack terms, PF is trajectory tracking.
+Guidance paths for real-world navigation are often long
+(100+ m) and have many waypoints with varied separation.
+The varied input size and non-uniformity pose a challenge
+for RL methods using neural networks. To address this
+problem, we augment the original guidance path Po with
+intermediate waypoints that are linearly interpolated with a
+constant separation dws between consecutive waypoints. The
+result is a new guidance path P consisting of both original
+and new waypoints. The separation, dws, between waypoints
+is a hyper-parameter that AutoRL searches for. The waypoint
+wi is considered reached iff 1) the previous waypoint wi−1
+is already reached and 2) the robot is within dwr of wi.
+The true objective of PF is to reach as many waypoints
+per episode as possible:
+GPF(s) =
+P
+w∈P I(∥s −w∥< dwr)
+∥P∥
+.
+(5)
+where I is an indicator function that returns 1 if waypoint w
+is reached and 0 otherwise. The goal observation of PF, og, is
+a partial path consisting of the Npartial un-reached waypoints.
+The reward for PF is:
+RθrPF = θT
+rPF[rstep rdist rcollision rclearance].
+(6)
+where rstep is a penalty step with value 1. rdist is the Euclidean
+distance to the ﬁrst un-reached waypoint. rcollision is 1 when
+the agent collide with obstacles and 0 otherwise. rclearance is
+a penalty with value 1 when the the agent is within dclearace
+m away from obstacles and 0 otherwise.
+
+================================================================================
+PAGE 4
+================================================================================
+
+D. Reinforcement Learning Parametrization
+With observations, action space, true objectives, and pa-
+rameterized rewards deﬁned, training deep RL requires se-
+lecting neural network architecture. Network architecture
+affects the quality of the trained agent: the capacity of
+the network determines what the agent can learn. In this
+work, we use feed-forward fully-connected networks and
+ﬁx network depth, leaving the size of each layer as our
+tunable hyperparameter. However, the hyperparameter tuning
+technique can be applied to any network architecture.
+Let FF(θ), for θ ∈Rn be a feed-forward fully-connected
+neural network with RELU units and n layers, where the
+ith layer contains θi neurons. Let us denote the learnable
+weights of the feed-forward network FF(θ) with Wθ. Let
+RL(Actor(θπ), Critic(θQ), R(θr))
+be a parameterized actor-critic reinforcement learning al-
+gorithm that learns policy π(s|Wπ)
+=
+FF(θπ) and
+critic Q(s, a|WQ) = FF(θQ). Actor and critics network
+architectures are parameterized with θπ, θQ, and reward
+function, R given in Eq. (2), parameterized with vector
+θr. Let Obj(θπ, θQ, θr|G) ∈R be the true objective
+the trained actor π(s|Wπ) achieved for the corresponding
+RL(Actor(θπ), Critic(θQ), R(θr)).
+E. AutoRL
+We automate RL hyperparameter selection with the Au-
+toRL evolutionary search procedure, described in Algorithms
+1 and 2. We split shaping in two phases, reward shaping
+(Line 1, Alg. 1) and network shaping (Line 2), because the
+search space grows exponentially in the number of tuning
+parameters. First, we ﬁnd the best reward function w.r.t.
+task’s true objective for a ﬁxed actor and critic. Then, we
+ﬁnd the best actor and critic w.r.t. to the previously selected
+reward (Algorithm 1).
+For reward shaping, actor and critic network shapes are
+ﬁxed sizes θπ, θQ ∈I(nmin, nmax) where I(a, b) is a
+closed interval in n-dimensional space bounded by points
+a, b ∈Rn. We run ng trials, at most nmc in parallel
+(Line 3, Alg. 2). At each trial i, we initialize the re-
+ward function θr(i) from I(0, 1)n, based on all completed
+trials according to a black-box gradient-free optimization
+algorithm [18] (Line 5). The ﬁrst nmc trials select reward
+weights randomly. Next, we train asynchronous instances
+RL(Actor(θπ), Critic(θQ), R(θi
+r)) (Line 13). After each
+agent is trained, its policy is evaluated according to the true
+task objective Eq. (1) (Line 14). For P2P that is Eq. (3) and
+for PF it is Eq. (5). Upon completion of all ng trials, the
+best reward (Line 17)
+˜θr = arg max
+i
+Obj(θπ, θQ, θi
+r)|G)
+(7)
+corresponds to the trial with the highest true objective.
+Next, we repeat a similar process to ﬁnd the best actor and
+critic architecture w.r.t. to ˜θr (Line 2, Alg. 1). In this case, the
+optimization objective is to maximize the cumulative reward
+(Line 11, Alg. 2). This time, at each trial we train asyn-
+chronously RL(Actor(θj
+π), Critic(θj
+Q), R(˜θr)) and evalu-
+ate the objective w.r.t. Eq. (2). For P2P that is Eq. (4), and for
+PF it is Eq. (6). Lastly the best actor and critic architecture
+corresponds to the trial with the best return,
+˜θπ, ˜θQ = arg max
+j
+Obj(θj
+π, θj
+Q, ˜θr),
+(8)
+(Line 17). The ﬁnal policy trained by AutoRL is
+˜π(s|W˜θπ) = RL(Actor(˜θπ), Critic(˜θQ), R(˜θr))
+(9)
+Algorithm 1 AutoRL
+Output: π(s|Wθπ): Trained policy.
+1: /* Select best reward.*/
+_, ˜θr, _, _←HPSelector(θr = None)
+2: /* Select best NN architecture. */
+˜π,_, θ∗
+π, θ∗
+Q ←HPSelector(˜θr)
+3: return ˜π
+Algorithm 2 HPSelector: Hyper-parameter selector
+Property: ng: Num. of generations (trials).
+Property: nmc: Num. of parallel trials.
+Property: nmin, nmax: Min. and max. of neurons per layer.
+Input: θr : Reward hyper-parameters.
+Output: ˜π : Policy trained with the selected hyper-parameters.
+Output: ˜θr : Selected reward hyper-parameters.
+Output: ˜θπ, ˜θQ : Selected NN architecture hyper-parameters.
+1: T ←∅/* Initialize the experience. */
+2: Initialize NN architecture: nmin ≤θπ, θQ ≤nmax
+3: for i = 1, · · · ng running nmc trials in parallel. do
+4:
+if θr is None /* Tune rewards */ then
+5:
+θi
+r ←Select(min = 0, max = 1, T) with [18]
+6:
+θi
+π, θi
+Q ←θπ, θQ /* NN hyper-parameters are ﬁxed.*/
+7:
+objfn ←true objective (Eq. (3) or Eq. (5))
+8:
+else
+9:
+θi
+r ←θr /* Reward hyper-parameters are ﬁxed. */
+10:
+θi
+π, θi
+Q ←Select(nmin, nmax, T) with [18]
+11:
+objfn ←cumulative reward.
+12:
+end if
+13:
+/∗Train the agent with the selected hyper-parameters. ∗/
+πi = RL(Actor(θi
+π), Critic(θi
+Q), r(s, θi
+r))
+14:
+ei ←Evaluate πi w.r.t. objfn objective function.
+15:
+T ←T ∪(ei, πi, θi
+r, θi
+π, θi
+Q) /* Save the trial. */
+16: end for
+17: /* Select best hyper-parameters according to Eq. (7) or (8). */
+˜π, ˜θr, ˜θπ, ˜θQ ←arg maxe∈T T
+18: return ˜π, ˜θr, ˜θπ, ˜θQ /* Eq. (9) */
+Algorithm 2 scales linearly with the number of trials. It is
+important to note that the number of concurrent trials, nmc,
+needs to be much smaller than the total number of trials,
+ng, in order for the algorithm to have enough completed
+experience when selecting the next set of parameters in Lines
+5 and 10. If there are no completed trials, the parameters
+are randomly selected. Overall, the Algorithm requires nmc
+processors, and runs
+ng
+nmc times longer than vanilla RL.
+Graphical representation of the algorithm is available in
+Appendix A.
+
+================================================================================
+PAGE 5
+================================================================================
+
+IV. RESULTS
+A. Setup
+The training environment, generated from a real building
+ﬂoor plan, is 23m by 18m and contains no moving obstacles
+(Fig. 2a). The simulated differential drive robot a point mass,
+with a 64-beam 1D lidar with 220 degrees ﬁeld of view with
+Gaussian distributed noise N(0, σLidar). The robot’s action
+space is the linear and angular velocities with bounds of
+[−0.2, 1.0] m/s and [−1.0, 1.0] radian/s, respectively. The
+training and evaluation details are in Appendix B, while the
+details of our noise model are in the Appendix C.
+Actor and critic are three-layers deep for both tasks.
+We choose wide and shallow feed-forward fully-connected
+networks, because their fast inference time makes them
+feasible for on-board high frequency robot control. The critic
+consists of a two-layer observation embedding joined with
+the action network by two fully connected layers. We select
+DDPG for the learning algorithm, and Vizier [16] with CMA-
+ES [18] for hyperparameter tuning.
+We compare P2P agent with vanilla hand-tuned DDPG
+[25], artiﬁcial potential ﬁelds (APF) [23], Dynamic Window
+Approach (DWA) [14], and behavior cloning (BC) [33].
+Behavior cloning uses the same neural network architecture
+as learned with AutoRL, but relies on a supervised loss
+instead of a reward. The PF agent is compared with guidance
+paths generated with PRMs [22] with straight line local
+planner, and combined vanilla DDPG, APF, and DWA, to
+guide the robot, resulting in methods PRM-RL [12], PRM-
+APF [8], and PRM-guided DWA, denoted as PRM-DWA
+[14*] to differentiate from DWA without a guidance path.
+We test the PF and P2P policies in three previously unseen
+large environments (Figs. 2b, 2c, 2d). For the P2P policy,
+the start and goal are randomly selected to be between 5
+and 10 meters apart. For the PF, the starts and goals are
+randomly chosen, requiring at least 35 meters Euclidean
+distance between start and goal. Appendix D describes the
+baselines in more detail.
+B. Training
+We train the P2P and PF agents for 1000 trials, running
+100 agents in parallel, each for 5 million training steps.
+Each agent takes about 12 hours to train, with the complete
+AutoRL run completing in several days. For reproducibility,
+Appendix D contains the parameters found by AutoRL.
+Fig. 3 shows the impact of the AutoRL on the PF task.
+Across both reward and network shaping there are certain
+parameter values where the agent does not perform well
+(Figs. 3a and 3c), although during the network shaping
+there are fewer bad trials. The learning curve of the non-
+shaped objective resembles the one depicted in Fig. 3b. The
+best agent after reward shaping (Fig. 3b) shows signs on
+catastrophic forgetting that plagues DDPG training. Notice,
+that the best agent after both shaping phases (Fig. 3d) does
+not exhibit such forgetfulness, and the training could have
+been terminated sooner. The PF AutoRL policy achieves a
+true objective of 0.56, while the non-shaped policy reaches
+(a) Reward shaping generations.
+(b) Reward shaping learn. curve.
+(c) Network shaping generations.
+(d) Network shaping learn. curve.
+Fig. 3. Results of AutoRL for the path following policy. Trail numbers over
+objective values (a) and (c). Training steps over objective (b) and (d).
+(a) PF with AutoRL (Ours), RL[25], PRM-APF [8], PRM-DWA [14]*, PRM-RL
+[12]
+(b) P2P with AutoRL (Ours), RL [25], APF [23], DWA [14], BC [33]
+Fig. 4. Success rates for PF and P2P tasks in three environments.
+an objective of 0.26. The P2P agent trained with AutoRL
+has training objective of 0.90, while the hand-tuned one is
+0.54. This is a promising result for the utility of AutoRL.
+C. Generalization to New Environments
+1) PF: AutoRL has near perfect success rate, 98.7%
+on average, across all three environments (Fig. 4a), and
+is the only method that can transfer to unseen, large, real
+building sized environments. PF with AutoRL is 11% more
+successful than hand tuned policy that has average success
+rate of 88.3%; and 23% more successful than best non-
+learned baseline (PRM-DWA with 80% success rate). PRM-
+APF is consistently under performing. The primary failure
+
+================================================================================
+PAGE 6
+================================================================================
+
+(a) AutoRL
+(b) Handed tuned DDPG
+Fig. 5. PF policy sample trajectories (red) and guidance paths (black) found
+by (a) AutoRL and (b) hand-tuned RL.
+causes for both PRM-APF and PRM-DWA are wall collisions
+and getting stuck in a local minimum, especially when the
+guidance path generated by PRM is close to obstacles, which
+creates a local minimum [8]. PRM-RL performs worse than
+PRM-DWA and AutoRL, since it does not use hyperparam-
+eter tuning.
+Curiously, the hand-tuned policy creates longer trajectories
+than the AutoRL one. Inspecting the trajectories (Fig. 5),
+it is clear that DDPG learns completely different behaviors
+under the two parameterizations. The AutoRL policy exhibits
+smooth, forward-moving behavior while the hand-tuned pol-
+icy alternates between forward and reverse motion, resulting
+in a twirling behavior with longer paths. Since the 220 degree
+ﬁeld of view lidar cannot detect obstacles in the back, the
+twirling behavior has a lower success rate.
+2) P2P: Fig. 4b shows that P2P’s generalization results
+are consistent with path following’s. The AutoRL policy’s
+success rate of 89% is highest (on average 71%, 26%, and
+27% higher than APF, DWA, and BC respectively) across
+all environments. AutoRL exhibits smooth forward motion,
+while the failure cases are mostly due to complex static ob-
+stacles. Once again, despite promising success rate of 86.5%,
+the hand-tuned policy exhibits twirling, leading to high path
+lengths and subpar performance in noisy conditions.
+D. Moving Obstacle Avoidance
+We evaluate the shaped PF and P2P policies in a large
+environment (Fig. 2c) among up to 40 moving obstacles.
+The moving obstacles motion follows the social force model
+(SFM) [19] to mimic pedestrian motion (See Appendix C).
+1) PF: AutoRL policy outperforms hand-tuned DPPG
+and both PRM-APF and PRM-DWA in all numbers of
+obstacles (Fig. 6a). Note that although SFM avoids collision
+with the robot, simply executing the path using PRM-APF
+without reacting to obstacles (no repulsive potential) results
+in no success. This implies the robot must also partake in
+collision avoidance with moving obstacles. PRM-DWA can
+avoid moving obstacles and its performance is steady as the
+number of obstacles increases.
+AutoRL PF performs uniformly across path guidance
+lengths up to 80 meters, and decreases slightly in the pres-
+ence of moving obstacles, while PRM-APF degrades rapidly
+with guidance path length (Figs. 6b and 6c). PRM-DWA’s
+success is also uniform across the guidance path lengths, but
+is lower than AutoRL’s.
+2) P2P: P2P policy’s success degrades with the goal
+distance increase (Fig. 7) and its success rate is not affected
+with the number of obstacles (Fig. 7b). Hand tuned RL,
+APF’s and DWA’s performance degrade rapidly with goal
+distance as well, which indicates that the main P2P failure
+cause, regardless of its implementation, is the inability to
+navigate among complex static obstacles rather than collision
+with moving obstacles. This is not surprising, since local
+planners are not designed to avoid complex static obstacles.
+E. Robustness to Noise
+Fig. 8 isolates one noise source at a time in order to
+investigate the impact on performance in an environment
+with 20 moving obstacles. Results show that PF and P2P
+policies are resilient to noise, even when the lidar noise is
+more than three times the radius of the robot (σlidar = 1
+m). On the other hand, lidar noise heavily inﬂuences the
+success of APF and DWA (for both PRM and local planner
+variants). This is expected since obstacle clearance is used
+to compute the repulsive potential for APF and compute the
+objective function of DWA. In addition, the action of APF
+is computed by taking the gradient of the potential; such a
+greedy approach often guides the robot to collision or local
+minima.
+F. Physical Robot Experiments
+First, we investigate the difference between simulation and
+reality when PF and P2P policies were deployed on the Fetch
+robot [27]. For the PF task (Fig. 9a), we manually specify
+a sequence of waypoints (black dots) as the guidance path
+(80.6 m in length). For the P2P task (Fig. 9a) the start and
+goal are about 13.4 m apart. The robot reaches the goal
+without collision in all three runs, navigating roughly 240
+m without collision. Figs. 9a and 9b (magenta) show one
+of robot trajectories. These trajectories are very close to the
+simulated ones (green for PF and red for P2P) but exhibit
+more turning than simulation, likely caused by the delay
+between sensing and action execution.
+Next, we test the policy’s performance in a very nar-
+row corridor (only 0.3 m wider than the robot, which is
+0.3 m in diameter), and with moving obstacles (Fig. 1a),
+qualitatively over four trials. Video at:https://youtu.
+be/0UwkjpUEcbI demonstrates the Fetch robot executing
+these policies. The robot reliably navigates in the corridor
+all four times. We also execute the P2P policy in a highly
+unstructured dynamic environment with a person playing
+with a dog (Fig. 1b). The robot stops and avoids obstacles
+reliably. Notice in the video how the agent adapts when
+blocked, moves away from the goal, and around obstacles.
+The only failure case we observed was caused by the
+
+================================================================================
+PAGE 7
+================================================================================
+
+(a) Path following
+(b) 0 moving obstacles
+(c) 20 moving obstacles
+Fig. 6. PF success rate over (a) number of moving obstacles, (b) guidance path length with no obstacles, and (c) guidance path length with 20 moving
+obstacles for AutoRL (Ours), hand tuned RL [25], PRM-APF [8], and PRM-DWA [14]*.
+(a) P2P, 0 moving obstacles
+(b) P2P, 20 moving obstacles
+Fig. 7. P2P policy: AutoRL (Ours), hand tuned RL [25], APF [23], and
+DWA [14] success rates (a) without and (b) with 20 moving obstacles over
+goal distance.
+obstacles undetectable by the 1D lidar such as human feet,
+which are below lisar’s ﬁeld of view.
+V. DISCUSSION
+AutoRL is not sample efﬁcient: it took 12 days to train
+1000 agents. However, AutoRL learns high-quality naviga-
+tion behaviors that transfer well across environments and
+are easy to deploy on-robot. For navigation agents, the extra
+training cost is justiﬁed by better quality policies.
+End-to-end learning with AutoRL effectively creates
+tightly-coupled perception, planning and controls. The end-
+to-end POMDP setup enables robustness to noise. The
+comparison with the agents on the opposite side of the
+spectrum, traditional and learned, highlights the beneﬁts of
+end-to-end learning. The hand-tuned DDPG agent, although
+it produces suboptimal trajectories, is still robust to noise
+(8). The traditional APF and DWA, not designed for tight
+integration between the controls and sensor, are brittle in the
+presence of noise.
+Robustness to noise has an additional perk of overcom-
+ing guidance path imperfections. We have observed during
+hand-tuned training that path following is very sensitive to
+appropriate waypoint spacing and waypoint radius. It is only
+after including these parameters in reward tuning that the
+path-following agents learn high-quality behaviors. This is
+likely because the tuning ﬁnds the optimal distance from
+a waypoint w.r.t. to robot’s noise and abilities, essentially
+deciding to give a credit to reaching a waypoint for what is
+feasible on that particular robot.
+The P2P policy found by AutoRL is more robust to local
+minima than APF and DWA, likely because the agent learned
+that following a wall usually leads to completing the goal.
+As demonstrated in the video, the agent is also willing to
+move away from the goal to avoid local minima. The failure
+point of P2P policy remains its inability to avoid large-scale
+local minima, such as moving from one room to another,
+which it was not designed to do.
+VI. CONCLUSIONS
+This paper presents AutoRL, a drop-in adaptation of deep
+RL that automates reward and network architecture selec-
+tion with large-scale hyperparameter optimization. AutoRL
+is used to learn two navigation building blocks, P2P and
+PF end-to-end behaviors. The resulting policies, although
+computationally expensive to train, exhibit more desirable
+behaviors compared to RL with hand-crafted hyperparam-
+eters and non-learned baselines. They generalize to new
+environments with moving obstacles, are robust to noise and
+are deployed to a physical robot without tuning. In the future,
+we plan to evaluate AutoRL on kinodynamic robots and high
+dimensional robots such as mobile manipulators.
+ACKNOWLEDGMENT
+The authors thank J. Chase Kew, Oscar Ramirez, Lydia Tapia,
+Vincent Vanhoucke, and Chris Harris for helpful discussions.
+APPENDIX
+A. AutoRL diagram
+Figure 10 depicts a graphical representation of the AutoRL
+algorithm.
+
+================================================================================
+PAGE 8
+================================================================================
+
+(a) PF lidar noise
+(b) PF localization noise
+(c) PF process noise
+(d) P2P lidar noise
+(e) P2P localization noise
+(f) P2P process noise
+Fig. 8. Success rate over (left) lidar, (middle) localization noise, and (right) process noise with 20 moving obstacles. (top) Path Following compared to the
+hand tuned RL, PRM-APF [8] and PRM-DWA [14]*. (bottom) P2P compared to hand tuned RL [25], APF [23] and DWA [14] navigating from random
+starts to goals, 5-10 m apart.
+(a) Path following
+(b) P2P
+Fig. 9. (a) Path Following and (b) P2P on a real robot in an ofﬁce building. The actual robot trajectories (magenta), the guidance path (black) and the
+trajectory in simulation (green for Path Following and red for P2P) overlaid over the 2D lidar map.
+B. Setup
+The agent operates at 5 Hz. The training episodes for both
+P2P and PF tasks are 100 seconds long. We use TF Agents [36]
+for training. In the evaluation, we extend the episode duration to
+accommodate longer trajectories. The localization and orientation
+observations are provided by the ROS navigation stack.
+For the P2P task, the goal size is 0.25 m. The parameters found
+by AutoRL are shown in Table I.
+We test the PF and P2P policies in three previously unseen large
+environments. All simulated evaluations are repeated 100 times.
+For the P2P policy the start and goal are randomly selected to be
+between 5 and 10 meters apart. For the PF policy, the start and
+goals are randomly chosen requiring at least 35 meters Euclidean
+distance between a start and goal.
+
+================================================================================
+PAGE 9
+================================================================================
+
+Fig. 10. Training end-to-end policies with AutoRL. AutoRL shapes the reward function w.r.t. task’s true objective with a ﬁxed network
+architecture (d), then shapes the network architecture with a ﬁxed reward function (e). AutoRL runs nmc parameterized vanilla DDPG
+agents in parallel (c). After each agent’s training is complete, its performance is evaluated w.r.t. the true goal objective and stored in the
+database. Gradient-free optimization selects the next set of reward and network parameters, and a new agent is spawned. At the same time,
+the agent outputs the current best policy. Each individual agent is initialized with reward and network weights and trained with vanilla
+DDPG (b). The actor and critic of the vanilla DDPG are multi-layered feed-forward networks with parameterized layer widths (a).
+C. Robot noise modelling
+To simulate robot process noise, we added Gaussian distributed
+process noise N(0, σSpeed) and N(0, σTurning) to both the linear
+and angular velocities. We assume the robot can localize itself but
+has a Gaussian distributed localization noise N(0, σLocalize). Unless
+otherwise speciﬁed, the noise is set to σLidar = 0.3 m, σSpeed = 0.1
+m/s, σTurning = 0.1 rad/s, σLocalize = 0.1 m.
+TABLE I
+HYPERPARAMETERS FOUND BY AUTORL
+P2P auto-tuned params.
+Values
+θrP2P
+[-0.446, 0.333, -0.120,
+0.153, 0.671, 16.081]
+dP2P
+1.0 m
+θn
+3
+Actor network
+[50, 20, 10]
+Critic obs. network
+[50, 20]
+Critic joint network
+[10, 10]
+PF auto-tuned params.
+Values
+θrPF
+[-0.0351, -0.90976, -34.158,
+-4.769]
+dclearance
+0.5344 m
+dwr
+0.371 m
+dws
+1.821 m
+Npartial
+2
+θn
+4
+Actor network
+[323, 47, 560]
+Critic obs. network
+[522, 41]
+Critic joint network
+[62, 1]
+D. Baselines
+Table II shows the baselines used for comparison of PF anf P2P
+policies.
+We chose APF and DWA because they are fast, well compared
+[9], and utilize only clearance information which can be obtained
+from 1D lidar. Many popular motion planners for dynamic envi-
+ronments are not suitable since they require knowledge of obstacle
+velocity or dynamics while we use only a 1D lidar sensor. To
+avoid the local minima problem that often plagues APF and DWA
+methods, we implemented path-guidance similar to [8], where the
+attractive potential is computed along a guidance path. Guidance
+paths are sequences of x, y positions connecting the start to goal
+positions without collision. We use PRMs to generate the guidance
+paths in maps generated from ﬂoor plans or lidar.
+The behavior cloning baseline (BC) uses the APF method for
+generating supervised data. Training dataset consists of 100 000
+transitions (pairs of observations and actions) sampled from ran-
+domly generated paths of lengths 5-10 m. Only transitions on
+successful paths were added to the dataset. Test set had 10 000
+transitions. Neural network architecture and environment settings
+were the same as the RL point-to-point task. We trained for 300
+epochs, each training 20 batches of size 512. Final train accuracy
+on the test set was 92%.
+E. Moving obstacles setup
+We use a path guidance similar to [8] to create a guidance
+path for each moving obstacle and compute the desired velocity
+component in Social Force Model (SFM), alleviating the SFM
+limitation of moving obstacles getting trapped in local minima [35].
+REFERENCES
+[1] N. Altuntas¸, E. Imal, N. Emanet, and C. N. ¨Ozt¨urk. Reinforcement
+learning-based mobile robot navigation. Turkish Journal of Electrical
+Engineering & Computer Sciences, 24(3):1747–1767, 2016.
+[2] M. Andrychowicz, M. Denil, S. Gomez, M. W. Hoffman, D. Pfau,
+T. Schaul, and N. de Freitas. Learning to learn by gradient descent
+by gradient descent. In Advances in Neural Information Processing
+Systems, pages 3981–3989, 2016.
+[3] E. A. Antonelo and B. Schrauwen. On learning navigation behaviors
+for small mobile robots with reservoir computing architectures. IEEE
+Trans. on Neural Net. and Learn. Systems, 26(4):763–780, 2015.
+[4] M. Bellemare, S. Srinivasan, G. Ostrovski, T. Schaul, D. Saxton, and
+R. Munos. Unifying count-based exploration and intrinsic motivation.
+In Proc. of Neural Inform. Process. Systems, pages 1471–1479, 2016.
+[5] B. Bischoff, D. Nguyen-Tuong, I. Lee, F. Streichert, A. Knoll, et al.
+Hierarchical reinforcement learning for robot navigation. In Proc. of
+European Symposium on Artiﬁcial Neural Networks, 2013.
+[6] C. Cadena, L. Carlone, H. Carrillo, Y. Latif, D. Scaramuzza, J. Neira,
+I. Reid, and J. J. Leonard. Past, present, and future of simultaneous
+localization and mapping: Toward the robust-perception age. Trans-
+actions on Robotics, 32(6):1309–1332, 2016.
+[7] C. Chen, A. Seff, A. Kornhauser, and J. Xiao. Deepdriving: Learning
+affordance for direct perception in autonomous driving. In Proc. of
+IEEE Intl. Conference on Computer Vision, pages 2722–2730, 2015.
+[8] H.-T. Chiang, N. Malone, K. Lesser, M. Oishi, and L. Tapia. Path-
+guided artiﬁcial potential ﬁelds with stochastic reachable sets for
+motion planning in highly dynamic environments. In Proc. IEEE Int.
+Conf. Robot. Autom. (ICRA), pages 2347–2354, 2015.
+
+================================================================================
+PAGE 10
+================================================================================
+
+TABLE II
+BASELINES
+Name
+Citation
+Baseline for
+Comment
+RL
+[25] [12]
+P2P
+Hand-tuned DDPG like the local planner used in [12].
+APF
+[23]
+P2P
+Artiﬁcial potential ﬁelds.
+DWA
+[14]
+P2P
+Dynamic Window Approach (DWA) .
+BC
+[33]
+P2P
+Behavior cloning. Same neural network architecture and environment.
+RL
+[25]
+PF
+Same as the AutoRL PF, buth with the hand-selected parameters.
+PRM-APF
+[8]
+PF
+Guidance path provided by PRMs, and APF follows the path.
+PRM-DWA
+[14]*
+PF
+Guidance path provided by PRMs, and DWA follows the path.
+PRM-RL
+[12]
+PF
+Guidance path provided by PRMs, and RL follows the path between the waypoints.
+[9] H.-T. L. Chiang, B. HomChaudhuri, L. Smith, and L. Tapia. Safety,
+challenges, and performance of motion planners in dynamic environ-
+ments.
+In Proc. of International Symposium of Robotics Research,
+pages 1–16, 2017.
+[10] F. Fathinezhad, V. Derhami, and M. Rezaeian.
+Supervised fuzzy
+reinforcement learning for robot navigation. Applied Soft Computing,
+40:33–41, 2016.
+[11] A. Faust, H.-T. Chiang, N. Rackley, and L. Tapia. Avoiding moving
+obstacles with stochastic hybrid dynamics using pearl: preference
+appraisal reinforcement learning.
+In Proc. IEEE Int. Conf. Robot.
+Autom. (ICRA), pages 484–490, 2016.
+[12] A. Faust, O. Ramirez, M. Fiser, K. Oslund, A. Francis, J. Davidson,
+and L. Tapia.
+PRM-RL: Long-range robotic navigation tasks by
+combining reinforcement learning and sampling-based planning. In
+Proc. IEEE Int. Conf. Robot. Autom. (ICRA), pages 5113–5120,
+Brisbane, Australia, 2018.
+[13] C. Florensa, D. Held, M. Wulfmeier, M. Zhang, and P. Abbeel. Reverse
+curriculum generation for reinforcement learning.
+In S. Levine,
+V. Vanhoucke, and K. Goldberg, editors, Proceedings of the 1st Annual
+Conference on Robot Learning, volume 78 of Proceedings of Machine
+Learning Research, pages 482–495. PMLR, 13–15 Nov 2017.
+[14] D. Fox, W. Burgard, and S. Thrun. The dynamic window approach to
+collision avoidance. IEEE Robot. Auto. Mag., 4(1):23–33, Mar 1997.
+[15] W. Gao, D. Hsu, W. S. Lee, S. Shen, and K. Subramanian. Intention-
+net: Integrating planning and deep learning for goal-directed au-
+tonomous navigation. In S. Levine, V. Vanhoucke, and K. Goldberg,
+editors, Proceedings of the 1st Annual Conference on Robot Learning,
+volume 78 of Proceedings of Machine Learning Research, pages 185–
+194. PMLR, 13–15 Nov 2017.
+[16] D. Golovin, B. Solnik, S. Moitra, G. Kochanski, J. Karro, and
+D. Sculley. Google vizier: A service for black-box optimization. In
+Proc. of ACM Intl. Conference on Knowledge Discovery and Data
+Mining, pages 1487–1495. ACM, 2017.
+[17] A.
+Graves,
+M.
+G.
+Bellemare,
+J.
+Menick,
+R.
+Munos,
+and
+K. Kavukcuoglu. Automated curriculum learning for neural networks.
+In Intl. Conference on Machine Learning, pages 1311–1320, 2017.
+[18] N. Hansen, A. Ostermeier, and A. Gawelczyk.
+On the adaptation
+of arbitrary normal mutation distributions in evolution strategies: The
+generating set adaptation. In Proc. of the Intl. Conference on Genetic
+Algorithms, pages 57–64, 1995.
+[19] D. Helbing and P. Molnar. Social force model for pedestrian dynamics.
+Physical review E, 51(5):4282, 1995.
+[20] B. Ivanovic, J. Harrison, A. Sharma, M. Chen, and M. Pavone. Barc:
+Backward reachability curriculum for robotic reinforcement learning.
+CoRR, abs/1806.06161, 2018.
+[21] K. Judah, A. P. Fern, P. Tadepalli, and R. Goetschalckx. Imitation
+learning with demonstrations and shaping rewards. In C. E. Brodley
+and P. Stone, editors, AAAI, pages 1890–1896, 2014.
+[22] L. E. Kavraki, P. ˇSvestka, J. C. Latombe, and M. H. Overmars. Proba-
+bilistic roadmaps for path planning in high-dimensional conﬁguration
+spaces. IEEE Trans. Robot. Automat., 12(4):566–580, 1996.
+[23] O. Khatib. Real-time obstacle avoidance for manipulators and mobile
+robots. Int. J. Robot. Res., 5(1):90–98, 1986.
+[24] S. M. LaValle and J. James J. Kuffner.
+Randomized kinodynamic
+planning. Int. J. Robot. Res., 20(5):378–400, 2001.
+[25] T. P. Lillicrap, J. J. Hunt, A. Pritzel, N. Heess, T. Erez, Y. Tassa,
+D. Silver, and D. Wierstra. Continuous control with deep reinforce-
+ment learning. arXiv preprint arXiv:1509.02971, 2015.
+[26] E. Marder-Eppstein, E. Berger, T. Foote, B. Gerkey, and K. Konolige.
+The ofﬁce marathon: Robust navigation in an indoor ofﬁce environ-
+ment. In Proc. IEEE Int. Conf. Robot. Autom. (ICRA), pages 300–307,
+2010.
+[27] D. K. E. D. Melonee Wise, Michael Ferguson and D. Dymesich.
+Fetch & freight: Standard platforms for service robot applications.
+In Workshop on Autonomous Mobile Service Robots held at the 2016
+International Joint Conference on Artiﬁcial Intelligence, 2016.
+[28] V. Mnih, K. Kavukcuoglu, D. Silver, A. A. Rusu, J. Veness, M. G.
+Bellemare, A. Graves, M. Riedmiller, A. K. Fidjeland, G. Ostrovski,
+et al.
+Human-level control through deep reinforcement learning.
+Nature, 518(7540):529–533, 2015.
+[29] A. Mousavian, A. Toshev, M. Fiser, J. Kosecka, and J. Davidson.
+Visual representations for semantic target driven navigation. CoRR,
+abs/1805.06066, 2018.
+[30] A. Y. Ng, D. Harada, and S. Russell. Policy invariance under reward
+transformations: Theory and application to reward shaping. In ICML,
+volume 99, pages 278–287, 1999.
+[31] M. Olsen, N. Siegelmann-Danieli, and H. Siegelmann. Robust artiﬁcial
+life via artiﬁcial programmed death. Artif. Intell., 172(6):884 – 898,
+2008.
+[32] M. Pfeiffer, M. Schaeuble, J. I. Nieto, R. Siegwart, and C. Cadena.
+From perception to decision: A data-driven approach to end-to-end
+motion planning for autonomous ground robots. Proc. IEEE Int. Conf.
+Robot. Autom. (ICRA), pages 1527–1533, 2017.
+[33] D. A. Pomerleau. Efﬁcient training of artiﬁcial neural networks for
+autonomous navigation. Neural Comput., 3(1):88–97, Mar. 1991.
+[34] E. Real, S. Moore, A. Selle, S. Saxena, Y. L. Suematsu, J. Tan,
+Q. V. Le, and A. Kurakin. Large-scale evolution of image classiﬁers.
+In D. Precup and Y. W. Teh, editors, Proceedings of the 34th Intl.
+Conference on Machine Learning, volume 70 of Proceedings of Ma-
+chine Learning Research, pages 2902–2911, International Convention
+Centre, Sydney, Australia, 06–11 Aug 2017. PMLR.
+[35] J. H. Reif and H. Wang.
+Social potential ﬁelds: A distributed
+behavioral control for autonomous robots. Robotics and Autonomous
+Systems, 27(3):171–194, 1999.
+[36] Sergio Guadarrama, Anoop Korattikara, Oscar Ramirez, Pablo Cas-
+tro, Ethan Holly, Sam Fishman, Ke Wang, Ekaterina Gonina, Chris
+Harris, Vincent Vanhoucke, Eugene Brevdo.
+TF-Agents: A library
+for reinforcement learning in tensorﬂow. https://github.com/
+tensorflow/agents, 2018.
+[37] W. D. Smart and L. P. Kaelbling. Effective reinforcement learning
+for mobile robots. In Robotics and Automation, 2002. Proceedings.
+ICRA’02. IEEE International Conference on, volume 4, pages 3404–
+3410. IEEE, 2002.
+[38] P. Su, D. Vandyke, M. Gaˇsi´c, N. Mrkˇsi´c, T. Wen, and S. Young.
+Reward shaping with recurrent neural networks for speeding up on-
+line policy learning in spoken dialogue systems. In Proc. of Special
+Interest Group on Discourse and Dialogue, pages 417–421, 2015.
+[39] A. Tamar, Y. Wu, G. Thomas, S. Levine, and P. Abbeel. Value iteration
+networks. In Proc. of Neural Info. Proc. Sys., pages 2154–2162, 2016.
+[40] J. X. Wang, Z. Kurth-Nelson, D. Tirumala, H. Soyer, J. Z. Leibo,
+R. Munos, C. Blundell, D. Kumaran, and M. Botvinick. Learning to
+reinforcement learn. arXiv preprint arXiv:1611.05763, 2016.

@@ -1,0 +1,2901 @@
+PAPER ID: 2010.08199v1
+NUMBER OF PAGES: 30
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Noname manuscript No.
+(will be inserted by the editor)
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+Why Online Decision Trees Perform So Well
+Chaitanya Manapragada · Geoﬀrey I Webb ·
+Mahsa Salehi · Albert Bifet
+Received: date / Accepted: date
+Abstract Keywords Concept Drift · Hoeﬀding Tree · Explainability
+Hoeﬀding trees are the state-of-the-art methods in decision tree learning for evolving data
+streams. These very fast decision trees are used in many real applications where data is created in
+real-time due to their eﬃciency. In this work, we extricate explanations for why these streaming
+decision tree algorithms for stationary and nonstationary streams (HoeﬀdingTree and Hoeﬀdin-
+gAdaptiveTree) work as well as they do. In doing so, we identify thirteen unique unspeciﬁed design
+decisions in both the theoretical constructs and their implementations with substantial and con-
+sequential eﬀects on predictive accuracy—design decisions that, without necessarily changing the
+essence of the algorithms, drive algorithm performance. We begin a larger conversation about ex-
+plainability not just of the model but also of the processes responsible for an algorithm’s success.
+1 Introduction
+Algorithm design is, for now, mostly a manual, creative process; proposed strategies usually have
+major components assumed to cause the bulk of a behavior. But are we certain of our understanding
+of the causal relationships underpinning algorithmic performance?
+A learning system may consist of many components, all interacting in complex ways with exist-
+ing mechanisms and leading to a system that is diﬃcult to comprehend. Further, implementation
+details are quite often open to interpretation—it would be extremely restricting to formally specify
+all aspects of implementation. Given a published algorithm, unspeciﬁed diﬀerences in implementa-
+tion decisions may lead to—overall—hugely diﬀering behavior and may be best termed unspeciﬁed
+strategies.
+Minor aspects of theory and implementation may be considered irrelevant to the essence of
+the algorithm but may silently exert tremendous inﬂuence on measured objectives. For instance,
+Chaitanya Manapragada, GeoﬀWebb, Mahsa Salehi
+Monash University, Australia
+E-mail: FirstName.LastName@monash.edu
+Albert Bifet
+University of Waikato, New Zealand
+E-mail: abifet@waikato.ac.nz
+arXiv:2010.08199v1  [cs.LG]  16 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+2
+Chaitanya Manapragada et al.
+we show that though Hoeﬀding Tree constitutes a major advance in incremental learning due to
+the introduction of the Hoeﬀding Test, a minor detail in how node statistics are initialized upon
+node creation has a signiﬁcant role to play in its performance. This “minor detail” pertaining
+the initialization of node statistics is not considered a key aspect of the algorithm. It is merely
+a convenience. But it is a convenience that has a strikingly large impact on the performance of
+HoeﬀdingTree, as we demonstrate in Section 3.
+The complexity of interactions between components of a learning system is such that the most
+unassuming of algorithm components may interact with other parts of the system to produce unex-
+plained variations of performance. While these are subsumed into the overall aesthetic and direction
+of the algorithm developer and the algorithm itself, thus resisting straightforward detection, they
+warrant study and explanation, especially so when eﬀects are unexpectedly signiﬁcant. It is with this
+rationale that we study the benchmark MOA (Bifet, Holmes, et al. 2010) implementations of two
+state-of-the-art stream learning methods: Hoeﬀding Tree (Domingos and Hulten 2000), and Hoeﬀd-
+ing Adaptive Tree (Bifet and Gavald`a 2009). We ﬁnd that simple design decisions in the algorithms
+and their respective implementations that are well within the scope of reasonable interpretation
+lead to substantial and consequential variations in prequential accuracy.
+The main contributions of this paper are the following:
+1. Identiﬁcation of unspeciﬁed design decisions in Hoeﬀding Tree and Hoeﬀding Adaptive Tree
+2. A thorough experimental study of how such unspeciﬁed features, individually and in combina-
+tion, inﬂuence algorithm behavior and prequential error performance
+3. Suggestions for unspeciﬁed features that may be worth formally inducting into the algorithms
+4. A discriminative testbench that helped us identify diﬀerences in behavior and prequential error
+performance
+The outline of this paper is as follows: Section 2 presents Background and Related Work; Section
+3 details unspeciﬁed features and emergent behaviors due to them in the MOA implementation of
+Hoeﬀding Tree; Section 4 details unspeciﬁed features and emergent behaviors due to them in the
+MOA implementation of Hoeﬀding Adaptive Tree; and ﬁnally Section 5 contains our Conclusions.
+2 Background and Related Work
+2.1 Batch learning origins of Decision Trees
+Decision trees were some of the earliest mechanisms identiﬁed (Earl B Hunt 1962) as highly inter-
+pretable models for the representation and storage of knowledge. This representation of knowledge
+was initially in the form of a simple binary tree. All of the data were collected at the “root” ver-
+tex of the tree; then, the datapoints were separated into the two child vertices (“nodes”) based
+on a decision pertaining to the value of each datapoint. For instance, with unidimensional data
+(x1, x2...xm) obtained from the real line observed at the root node Nroot, the data point xi might
+assigned to the child node on the left NLeft if less than 0, and to the node on the right NRight
+if greater than or equal to zero. Further subdivision may be possible in recursive manner. This
+binary data structure is easily generalised—the data may also be multivariate and nominal (e.g.
+xi = (Sunny, Cold, Windy)), and trees are not required to be binary (for instance they may be
+ternary—with the root having child nodes NRight, NMiddle, NLeft).
+Algorithms for the construction of decision trees were consequently proposed; major milestones
+begin in 1966 with the Concept Learning System by Hunt et al. (Earl Busby Hunt, Marin, and
+
+================================================================================
+PAGE 3
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+3
+Stone 1966), followed on by Quinlan in 1979 with ID3 (J Ross Quinlan 1979; J Ross Quinlan 1983;
+J. R. Quinlan 1986), Breiman in 1984 with Classiﬁcation and Regression Trees (CART) (Breiman
+1984), and C4.5 by Quinlan in 1992 (J Ross Quinlan 1992).
+These algorithms share a common core instrumentation; a split criterion determines how each
+node, starting with the root, splits data that have ﬁltered to it; child nodes are created, and the
+tree is thus recursively grown. Early systems assumed data could be perfectly separated, and that
+data and trees were both binary; however, CART (Breiman 1984) and C4.5 (J Ross Quinlan 1992)
+were robust systems that did not make assumptions of perfect data separability, pruned themselves
+to avoid overﬁtting, allowed multivariate and nominal data, and thus were suitable for a wide range
+of applications.
+C4.5 by Ross Quinlan has remained a widely used decision tree algorithm for batch learning—a
+learning paradigm in which all of the data is available at once. It uses Information Gain as the
+heuristic for deciding best splits. Information Gain tells us what the relative class purity of two
+given class distributions is (the idea is that “purer” class distributions contain less information—one
+needs a shorter message to represent the fact that all instances belong to a class, and a longer one
+to represent a spread).
+As previously mentioned, tree classiﬁers are grown by “splitting” nodes, starting at an initial
+node, the root. Each split at a node corresponds to dividing the instance space with decision
+boundaries that provide an optimal separation of classes based on some convenient measure of
+separation such as Information Gain or Gini coeﬃcient, creating corresponding child nodes from
+which the sub-division process may continue.
+The class purity of the distribution at a node is compared with the aggregate class purity of
+the distributions resulting from a split in order to compute Information Gain. The Information
+Gains due to several attributes being considered at a node are then compared to ﬁnd the best
+one. Simplifying Quinlan’s terminology and notation from (p21-22) (J Ross Quinlan 1992), the
+information (or entropy) of a class distribution at a node N is IN = Pc
+i=1 −pi log pi, where pi is
+the probability observing class i at node N and c is the number of classes. This characterization
+encapsulates neatly the notion of a “pure” node having low information—for a one-class distribution,
+it is easy to observe that information evaluates to 0.
+If node N were now split on attribute A leading to j child nodes, the information contained
+in each of the child nodes is INj
+A = Pc
+i=1 −p
+Nj
+A
+i
+log p
+Nj
+A
+i
+, and the Information Gain is given by
+P
+j INj
+A −IN. Finding the attribute A that maximises gain is used as a heuristic in C4.5 and similar
+algorithms to determine the best split.
+Classiﬁcation and Regression Trees (CART) (Breiman 1984), which use the Gini impurity in-
+stead of Information Gain as a splitting heuristic, (Breiman 1984) precede C4.5. In this work, we
+focus our discussion around Information Gain, though it applies equally to Gini-based trees.
+Applying C4.5 or CART to a streaming setting is not straightforward; the main problem is that
+of anytime prediction. How many examples does one need to see before deciding that one has enough
+data accumulated to create a reliable model? Do we need separate training, validation and test sets
+in a streaming scenario? How frequently does one need to update this model in order to optimize
+prediction accuracy? Should one use a sequence of sliding windows? How does one address concept
+drift in streams? These are the questions that online decision trees address—a set of questions
+rather diﬀerent to those centred around data scarcity that apply to the batch paradigm.
+
+================================================================================
+PAGE 4
+================================================================================
+
+4
+Chaitanya Manapragada et al.
+2.2 Online Decision Trees
+In learning from potentially inﬁnite data streams, it is imperative that instances are not stored. One
+potential solution is to learn in multiple passes with sets of stored instances; this raises the question
+of what the ideal working instance repository size must be—that is, how many instances should be
+stored at any given time?—a ﬁnicky hyperparameter. Such a choice would require a signiﬁcant space
+overhead and unduly inﬂuence the method’s anytime predictions—predictions requested on-demand
+during the continuous learning process, a standard expectation of online learners.
+A one-pass solution, wherein each example is processed exactly once, is ideal for such settings;
+HoeﬀdingTree was one of several attempts (Schlimmer and Fisher 1986; Utgoﬀ1989) to provide a
+one-pass solution, and the ﬁrst one-pass learner to provide guarantees on deviation of the tree from
+the batch tree—the hypothetical tree that would be learned if all inﬁnite examples from a stationary
+distribution were made available at once. Hoeﬀding Tree uses a statistical test—the Hoeﬀding Test
+(Domingos and Hulten 2000; Hoeﬀding 1963)—to determine the most appropriate time to split.
+Its success may be attributed to the fact that it provided both a one-pass solution and deviation
+guarantees in the same package.
+Work on scalability of batch learners also helped set the foundation for one-pass learning in
+sequential prediction scenarios. Bootstrapped Optimistic Algorithm for Tree construction (BOAT)
+(Gehrke, Ganti, et al. 1999) represents a typical attempt at learning from a large database that does
+not use a predictive sequential setting, by sampling ﬁxed size chunks that are used to bootstrap
+multiple trees. A “coarse” tree is then extracted, based on the overlapping parts of the bootstrapped
+trees in terms of split decisions; this tree is further reﬁned to produce a ﬁnal tree by passing the whole
+dataset over it. The system is “incremental” in the sense that it can process additional datasets;
+and it is responsive to drift in that the system detects when a new dataset requires a change in
+split criterion at a node through a global assessment of split criterion, and causes a rebuild of the
+subtree rooted at that node. While key ideas that shape later trees are developed in this work, the
+sizes of the initial bootstrap samples are arbitrarily chosen, and concurrently the notion of anytime
+prediction is not entertained—there is no automated way of determining how many examples suﬃce
+to build a ﬁrst reliable tree. Further, the focus is on minimising utilisation of main memory; it is
+assumed that the database D is available for a corrective step in the algorithm. On the other
+hand, Hoeﬀding Tree is truly one-pass, in that it is assumed that an example is seen only once,
+then discarded. Meanwhile, the RainForest framework (Gehrke, Ramakrishnan, and Ganti 2000)
+introduces the idea of storing attribute-value-class counts at nodes, which we see in Hoeﬀding Tree
+as node statistics.
+Hoeﬀding Tree and Hoeﬀding Adaptive Tree (HAT) are state-of-the-art one-pass incremental
+learners for stationary and nonstationary streams respectively; we discuss these methods and brieﬂy
+outline the primary unspeciﬁed eﬀects we observe that inﬂuence prequential accuracy performance.
+2.2.1 Hoeﬀding Tree
+Hoeﬀding Tree (Domingos and Hulten 2000) is an online learning strategy that takes as input a
+stream of instances (i1, i2, ...it, it+1, ...) and incrementally builds a decision tree that oﬀers anytime
+prediction. That is, at any point of time “t”, a regression or class value prediction can be made
+based on the examples in the stream up to that point.
+
+================================================================================
+PAGE 5
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+5
+The provision of deviation guarantees, and the use of statistical tests (the Hoeﬀding Test) to
+make reliable split decisions in a single-pass paradigm made Hoeﬀding Tree a durable baseline
+method that won it the KDD Test of Time award in 2015.
+Unlike batch decision trees, which process all instances at once, online decision trees need to
+decide when they are ready to split a node. That is, they need to decide what value of t in the
+instance stream oﬀers suﬃcient conﬁdence for a reliable decision boundary to be drawn in input
+space by splitting a node. Another way of framing this is thus: assuming a stationary distribution,
+if the entire inﬁnity of instances were ﬁltered down the tree as if in a batch setting, the resulting
+split is the ideal split—and online decision trees aim to approximate such an ideal split as closely
+as possible, but because they have to do so in ﬁnite time, they need to decide at what time t they
+have enough conﬁdence that a proposed split for a node matches the “ideal” split.
+And so: deciding when to split a node is the problem that Hoeﬀding Tree solves in a principled
+and reliable manner; the Hoeﬀding Test is used to determine the likelihood of the true best split—as
+would be obtained by a hypothetical batch tree able to process all inﬁnite examples at once—varying
+from the best split being considered by the algorithm at a given time. When a certain preset level
+of conﬁdence is reached at a node, it is split. Terminals do not have children; they are called “leaf”
+nodes. Leaf nodes are evaluated for splits that may result in a better model.
+In Hoeﬀding Tree, leaf nodes uniquely serve the purpose of “learning”, in the sense of attempting
+to ﬁnd a split point based on examples accumulated at the leaf. Once a learning node has been
+split on, the “split node” that replaces it only serves to ﬁlter down examples. Leaf nodes that serve
+as learning nodes update their statistics—and also make predictions. Learning nodes, in Hoeﬀding
+Tree, are always leaf nodes.
+Statistics that represent the characteristics of the distribution over data attributes and attribute-
+values are stored in lieu of the data at each node. These node statistics help determine what child
+nodes will result in a split on a particular attribute at a learning node. They are used to compute test
+values for the Hoeﬀding Test; splits are made when a new division of the space by a certain attribute
+is ascertained to increase the separation power reliably compared to the next best attribute based
+on the Hoeﬀding Test applied to Information Gain, Gini coeﬃcient, or other measure of comparative
+separation due to the attributes.
+2.2.2 Hoeﬀding Adaptive Tree
+Hoeﬀding Adaptive Tree (HAT) is an adaptive online decision tree based on Hoeﬀding Tree. HAT
+starts growing an alternate subtree when concept drift is detected at a node by ADWIN (Bifet
+and Gavalda 2007) or another change detector, and replaces the original subtree with an alternate
+when the error from the alternate is lower than the error from the main subtree. Till date, it
+remains the best performing single online tree on our expanded concept drift testbench in terms of
+prequential error; we experimented with several strategies to improve performance, such as allowing
+alternates to vote as a form of lookahead and weighting examples at subtrees as a form of subtree-
+level example boosting, only to ﬁnd that unspeciﬁed features already accounted for them to various
+degrees. In Section 4, we explain what these unspeciﬁed features are and how they result in superior
+performance, isolating strategies that boost prequential accuracy.
+
+================================================================================
+PAGE 6
+================================================================================
+
+6
+Chaitanya Manapragada et al.
+Algorithm 2.1: Hoeﬀding Tree, Domingos & Hulten (2000) –Reproduced verbatim from
+original–
+Input: S, a sequence of examples,
+X, a set of discrete attributes,
+G(.), a split evaluation function
+δ, one minus the desired probability of choosing the correct attribute at any given node
+Output: HT, a decision tree.
+begin
+Let HT be a tree with a single leaf l1 (the root).
+Let X1 = X ∪X∅.
+Let G1(X∅) be the G obtained by predicting the most frequent class in S
+foreach class yk do
+foreach value xij of each attribute Xi ∈X do
+Let nijk(l1) = 0
+end
+end
+foreach example (x, y) in S do
+Sort (x, y) into a leaf l using HT
+foreach xij in x such that Xi ∈Xl do
+Increment nijk(l)
+end
+Label l with the majority class among the examples seen so far at l
+if the examples seen so far at l are not all of the same class then
+Compute Gl(Xi) for each attribute Xi ∈Xl −{X∅} using the counts nijk(l)
+Let Xa be the attribute with highest Gl
+Let Xb be the attribute with second-highest Gl
+Compute ϵ using Equation ??
+if Gl(Xa) −Gl(Xb) > ϵ and Xa̸ = X∅then
+Replace l by an internal node that splits on Xa foreach branch of the split do
+Add a new leaf lm and let Xm = X −{X∅} Let Gm(X∅) be the G obtained by
+predicting the most frequent class at lm foreach class yk and each value Xij of each
+attribute Xi ∈Xm −{X∅}]} do
+Let nijk(lm) = 0
+end
+end
+end
+end
+end
+Return HT
+end
+3 Unspeciﬁed and Emergent Behaviors in the MOA implementation of Hoeﬀding Tree
+An online strategy designed for concept drift adapts to the stream in order to predict as well
+as possible as concepts change; an online strategy designed for learning from stationary streams
+assumes an overall unchanging distribution, and prioritizes minimizing deviation from an ideal
+batch learner that has access to the entire stream of inﬁnite size at once. A learner designed for a
+stationary stream can be expected to be stable on the stability-plasticity (Grossberg 1988; Hoens,
+Polikar, and Chawla 2012) spectrum, as it aims to mitigate a reactive change in the model on
+exposure to noise so it can capture the unchanging concept.
+
+================================================================================
+PAGE 7
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+7
+HoeﬀdingTree—the state-of-the-art online learning tree that has served as a base procedure for
+the development of methods for learning from online streams with concept drift—is surprisingly
+responsive to abrupt drifts, in spite of having been designed for learning from stationary streams
+and for very high stability. Abrupt drifts are large shifts in concept over a relatively short period of
+time (Gama, Sebastiao, and Rodrigues 2013; Webb et al. 2016)—in our experimental setup, abrupt
+drifts are considered instantaneous, with the data-generating distribution (“concept”) switching
+instantly to a new one.
+Closer inspection reveals several factors promoting a form of response to drift that we call
+amnesia. By amnesia we refer to the ability of a learner to update its model to better capture the
+present state of the stream by diminishing the inﬂuence of earlier examples—eﬀectively, forgetting
+them to some degree.
+One of the factors leading to the excellent drift response of Hoeﬀding Tree in any reasonable
+implementation is inadvertent inbuilt amnesia—as instances are not stored, and there is no eﬀective
+way to exactly determine node statistics in child nodes resulting from a split, node statistics are
+simply initialised to zero for convenience, eﬀectively deleting history upon splitting. We elaborate
+on this in Section 3.2.
+A second factor that is unique to the MOA interpretation of Hoeﬀding Tree is that it was
+possible to re-split on a used nominal attribute, again contributing to amnesia when it was most
+useful. We explain this in greater depth in Section 3.3.
+A further simpliﬁcation, which we explain in Section 3.4, in the MOA implementation—one
+which contributes to time eﬃciency without changing time complexity or producing a discernible
+change in prequential accuracy—is that Information Gains are not averaged; periodic infogain com-
+putations are considered good enough approximations—as they indeed turn out to be in practice.
+This is a signiﬁcant optimization that could be written into other HoeﬀdingTree implementations.
+Put together, these factors lead to a signiﬁcance performance gain over a base Very Fast Decision
+Tree (VFDT), the implementation of the theoretical Hoeﬀding Tree construct. We use the MOA
+implementation, though some signiﬁcant factors are also part of the original VFML implementation.
+(Section 3.6).
+3.1 Experimental Setup
+We use the Massive Online Analysis (MOA) (Bifet, Holmes, et al. 2010) framework for our experi-
+mentation. MOA provides implementations of Hoeﬀding Tree and Hoeﬀding Adaptive Tree, and a
+number of concept drift streams. For more detailed analysis, we add streams generated by a variant
+of the stream generator from (Webb et al. 2016), which gives us ﬁne control over the generation
+of abrupt drift. We use predictive sequential accuracy—prequential accuracy—as our performance
+measure. This is the cumulative accuracy from a setting where a prediction is oﬀered for each in-
+stance by the learner, and the true value is made available following the prediction. We focus on
+the classiﬁcation problem.
+As a base for our experimentation we use implementations of VFDT and HAT stripped of the
+unspeciﬁed features we have found in the MOA and VFML implementations. All references to
+“VFDT” or “HAT” in our charts and tables refer to an implementation of the core Hoeﬀding Tree
+(Algorithm 2.1) as described in (Domingos and Hulten 2000) and the Hoeﬀding Adpaptive Tree
+algorithm (Bifet and Gavald`a 2009) without any of the unspeciﬁed features that have entered the
+implementations of VFDT and HAT in the form of engineering artifacts.
+
+================================================================================
+PAGE 8
+================================================================================
+
+8
+Chaitanya Manapragada et al.
+We have added as options to these base implementions each of the unspeciﬁed features we have
+identiﬁed in the MOA implementations and in the following sections systematically investigate their
+impact on prequential accuracy.
+3.2 Inherent Amnesia
+HoeﬀdingTree, as a stream learner, is designed to operate with a low, ﬁnite memory requirement.
+Examples are not stored, but statistics about examples are at each node, “node statistics” that help
+determine the resultant class distributions when a chosen attribute is split upon. Node statistics are
+simply representations of the data collected at the node—frequency counts for nominal attribute
+values, and appropriate statistics such as mean for real attribute values. This allows determination
+of the best split attribute—one can choose the attribute that results in maximal class separation.
+A critical side eﬀect of the usage of node statistics is that freshly created nodes have to start
+oﬀwith no node statistics, as there does not appear to be an obviously sound way of redistributing
+node statistics from the parent without storing examples—one needs the examples in order to be
+able to determine an appropriate redistribution of node statistics (by ﬁltering examples down the
+tree).
+Though Hoeﬀding Tree was designed for stationary streams, the consequence of new nodes being
+created without statistics turns out to be a signiﬁcant unplanned advantage in the scenario with
+concept drift; a tree algorithm may “recover” from a concept drift (that is, update its model to be
+current) simply by splitting, leading to amnesia that erases the previous concept—thus modeling
+the novel concept better than expected after a concept drift.
+For example: in an extreme case, suppose previously that all 1000 examples that reached a leaf
+belonged to class A. After drift, all examples reaching the leaf belong to class B. Simply by splitting
+on a now irrelevant attribute, the tree can forget the 1000 examples of class A in the node statistics.
+A further split may be justiﬁed based on the new separable node statistics, and this would render a
+child with a class distribution derived from these fresh node statistics that classify concept B well.
+In order to demonstrate this eﬀect, we built a version of VFDT that does not forget instances,
+so that the node statistics nijk in the children are initialised to counts from all the examples i in
+the stream to date that ﬁlter into the freshly created child nodes, instead of being set to zero.
+We then set up a simple noise-free test stream with drift in the conditional distribution P(Y|X)
+with 5 attributes, 5 nominal values per attribute and 5 classes. The stream is from (Webb et
+al. 2016) and is initialised thus: ﬁrst, a “starting” distribution is created. A random distribution
+over the covariates is created by drawing attribute-value probabilities from a Gamma(1,1) function
+and normalizing them per attribute (every attribute gets a value in every instance); and every
+possible combination of values of the covariates is assigned a random class by drawing an index
+from a uniform distribution. Next, a second, “ﬁnal” distribution after drift is created by randomly
+changing the class assignment, ensuring we pick a class that is not the one that is already chosen.
+The proportion of classes to be changed is provided as an input for drift magnitude.
+Figure 1 plots the prequential accuracies of unmodiﬁed Hoeﬀding Tree and an “eidetic” Hoeﬀding
+Tree that retains instances for initialization of the node statistics nijk on a synthetic stream with
+5 classes, 5 nominal attributes, and 5 values per attribute. An abrupt drift occurs at t = 150, 000
+with the highest possible magnitude of 1.0. The ﬁgure shows that due to the amnesia inherent in
+HoeﬀdingTree, response to drift in terms of recovery in error rate following the abrupt drift is far
+quicker than it is without inherent amnesia.
+
+================================================================================
+PAGE 9
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+9
+Fig. 1 Plot showing a signiﬁcant improvement in drift response resulting from amnesia inherent to HoeﬀdingTree.
+A single abrupt drift occurs at t = 150, 000. VFDT shows a far better recovery in prequential error following the
+drift. ‘E’ and ‘T’ are error and time, respectively, averaged every 1000 steps over 10 randomised streams.
+3.3 MOA implementation: Resplitting on attributes
+If a nominal attribute that has already been used to split on a decision path is reused to split, we
+should achieve no advantage at all and only the disadvantage of making the tree larger. Because
+the value for the previously used nominal attribute has already been decided the ﬁrst time it was
+split upon, “splitting” on it again will make no diﬀerence whatsoever to the sequence of decisions
+down the path, and it will in no way discriminate any set of instances accumulated at the node—all
+instances will contain the same value of the reused attribute! As a result, all examples will pass
+down the same branch below the split—hence the distribution at the new leaf should be identical
+to that at the current one.
+Thus, when a leaf node evaluates multiple split options, it should normally be the case that a
+previously used nominal attribute will oﬀer zero information gain—it has already been conditioned
+upon and hence will all have the same value.
+However, VFDT was designed for stationary streams; at least in the MOA implementation,
+the introduction of concept drift leads to computations of Information Gain taking negative values.
+Because the correctly calculated Information Gain values of 0 obtained through reusing an attribute
+are greater than such negative values, previously used attributes are enabled for reuse—that is, the
+implementation interpretation allows re-“splitting” on the same attribute—with the same previously
+used attribute-value being assigned (as the attribute has already taken it’s value, and with any other
+value an example would end up elsewhere in the tree).
+This re-“splitting” behavior has not been found to manifest in drift-free streams. Concept drift
+triggers it, and the end result is very interesting—amnesia. In the freshly created leaf node on
+a resplit on a previously used attribute, node statistics are zeroed as a consequence of the eﬀect
+described in Section 3.2; this amnesia helps concept drift adaptation, again, by allowing the tree to
+model a newer concept at any future leaves without the weight of the previous concept as the class
+distribution used to predict is derived from the parent’s node statistics, which have been cleared.
+
+================================================================================
+PAGE 10
+================================================================================
+
+10
+Chaitanya Manapragada et al.
+The interaction between inherent amnesia and concept-drift triggered “resplitting” leads over all
+to a better drift response as can be seen in Table 1, which shows an overwhelming win rate on
+our testbench for VFDT that allows resplitting over our base VFDT that does not. The number of
+wins with the resplitting strategy over without it is signiﬁcant in itself, but further consequence is
+found in how this interacts with other unspeciﬁed features in order to produce a universal “win”,
+as demonstrated in Section 3.6.
+As “re-splitting” proves to be a powerful strategy for responding to concept drift, it might
+be instructive to experiment with variations of initializing/zeroing node statistics when a drift is
+detected or suspected in adaptive methods designed speciﬁcally for concept drift. We provide an
+example of doing so in Section 3.7.
+3.4 Infogain approximations
+Hoeﬀding tree is premised upon oﬀering rationalised splits in streaming scenarios using the Hoeﬀd-
+ing Inequality as a test to determine whether a potential split is likely to be the long-term choice
+in a theoretical batch tree built on an inﬁnite stationary stream. Hoeﬀding test is applied with the
+computed prospective infogain diﬀerences between the top two attributes due to a potential split
+at timestep t, ∆Gt, as the random variables.
+The standard use of Hoeﬀding’s inequality would involve taking the mean of all computed info-
+gain diﬀerences ∆Gt over all timesteps (Domingos and Hulten 2000; Hoeﬀding 1963). That is, every
+time the infogain diﬀerence ∆Gt is computed, it is fed into the mean value ∆Gt comprising all ∆Gt
+up until that timestep—the value used in the Hoeﬀding Test to determine the relative superior-
+ity of an attribute. (We use timestep subscripts to clarify the meanings of the random variables.
+Random variables are often assumed to be “taking values in sequence”; this is a misconception. A
+random variable is machinery to represent uncertainty about a particular event, and multiple events
+correspond to diﬀerent random variables, even if drawn from the same distribution—the random
+variable does not take “one value after another”).
+In practice, for the sake of eﬃciency, infogain is only computed at set intervals, such as once
+every 200 timesteps. This implies, for example, that over 10 invocations of the ∆Gt computations
+over 2, 000 timesteps, one would only have n = 10 of the random variables ∆Gt to average. Having
+fewer ∆Gt to average, would mean a potentially longer wait for VFDT for the Hoeﬀding Test to
+become signiﬁcant.
+Both the MOA implementation (Bifet, Holmes, et al. 2010) and the original Very Fast Machine
+Learning (VFML) implementation (Domingos and Hulten 2000) take n to be the number of ex-
+amples (not the number of ∆Gt computations), and use the most recently computed ∆Gt divided
+by n as a proxy for the average ∆Gt, at variance with the published algorithm in (Domingos and
+Hulten 2000).
+In the stationary case, this is perfectly reasonable to do. After all, we do expect ∆Gt to converge
+in the long run, and we do not expect unusually great ﬂuctuations after having observed each
+instance. Therefore, we beneﬁt from quicker decisions in building tree structure as n grows large
+quickly in step with the number of examples and not in step with infogain computations.
+In the drifting scenario, the larger n implies that the much more variable instantaneous infogain
+computations would be accepted faster than theoretically expected by the algorithm in situations
+where drift induces the gap between the best candidate split attribute and the second best one to
+widen. In contrast, averaging would slow down response as one uses a “fuzzy” average of poten-
+tially unhelpful gains over a small n. Table 2 shows us how the unspeciﬁed strategy of infogain
+
+================================================================================
+PAGE 11
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+11
+Table 1 Performance of the “resplitting” strategy: A previously used attribute is “reused”, eﬀectively creating a
+single child with a clean node statistics register
+Streams
+VFDT
+VFDT
+with
+re-
+splitting
+strategy
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.20846
+0.19894
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.22404
+0.22151
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.15251
+0.15239
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.1882
+0.00699
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.11566
+0.11455
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.16785
+0.16458
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.1713
+0.1685
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.1074
+0.10714
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.16309
+0.16005
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.17108
+0.16579
+LEDGeneratorDrift -d 1 -i 2
+0.26093
+0.26093
+LEDGeneratorDrift -d 3 -i 2
+0.26093
+0.26093
+LEDGeneratorDrift -d 5 -i 2
+0.26093
+0.26093
+LEDGeneratorDrift -d 7 -i 2
+0.26093
+0.26093
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.11462
+0.11381
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.2858
+0.28486
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.13821
+0.1377
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.40874
+0.40583
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16284
+0.16284
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16284
+0.16284
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16284
+0.16284
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16284
+0.16284
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.35403
+0.00261
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.37862
+0.00325
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.3504
+0.01316
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.36505
+0.0582
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.39687
+0.15073
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.39622
+0.23007
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.33416
+0.00959
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.40671
+0.34738
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.3309
+0.00937
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.46461
+0.46352
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+0
+24
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value: is
+< 0.00001
+Conﬁdence
+Interval:
+0.88265
+— 1
+approximation fares in terms of increasing prequential accuracy—with 19 wins to 10 losses when
+approximation is not used. Thus there is some evidence to support infogain approximation having
+a positive eﬀect, but it is not conclusive in the case of VFDT.
+3.5 Using number of timesteps instead of weight seen at leaves to determine split evaluation
+Each instance is assumed to be labeled with a class label i, and a separate count ci is maintained
+for each class label at each node, leading to a class distribution.
+
+================================================================================
+PAGE 12
+================================================================================
+
+12
+Chaitanya Manapragada et al.
+Table 2 Performance of the infogain approximation strategy
+Streams
+VFDT
+without
+infogain
+approxi-
+mation
+VFDT
+with
+in-
+fogain
+approxi-
+mation
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.20846
+0.20774
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.22404
+0.22367
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.15251
+0.15228
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.1882
+0.1882
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.11566
+0.11576
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.16785
+0.1681
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.1713
+0.17202
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.1074
+0.10745
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.16309
+0.16251
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.17108
+0.17114
+LEDGeneratorDrift -d 1 -i 2
+0.26093
+0.26086
+LEDGeneratorDrift -d 3 -i 2
+0.26093
+0.26086
+LEDGeneratorDrift -d 5 -i 2
+0.26093
+0.26086
+LEDGeneratorDrift -d 7 -i 2
+0.26093
+0.26086
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.11462
+0.11446
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.2858
+0.28565
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.13821
+0.13867
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.40874
+0.40887
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16284
+0.16276
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16284
+0.16276
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16284
+0.16276
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16284
+0.16276
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.35403
+0.35402
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.37862
+0.37862
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.3504
+0.35104
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.36505
+0.36503
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.39687
+0.39678
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.39622
+0.39635
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.33416
+0.33416
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.40671
+0.40632
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.3309
+0.3312
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.46461
+0.46106
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+10
+19
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.06802
+Conﬁdence
+Interval:
+0.48573
+— 1
+When a split occurs on a node, child nodes are initialised with a class distribution Y derived
+from that of the parent node—the parent class counts ci are distributed among the child nodes
+at their inception. Thus child leaf nodes are initialised with a class distribution that is useful for
+making predictions from the point they are created.
+Because of the class weight due to initialisation, the class weight P ci for classes i seen at
+leaves is generally larger than the actual number of instances seen at the leaf. Thus if the summed
+class weight P ci is used as a proxy for the actual number of instances N seen at the leaf, we will
+generally end up using a larger value than the actual number of instances seen at the leaf. In other
+words, the aggregate of the counts of the classes should add up to the number of instances observed
+
+================================================================================
+PAGE 13
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+13
+(assuming every instance is labeled)—plus the counts carried over from the parents at the time of
+the split.
+Now, the application of the Hoeﬀding Test at a node is based on the number of examples seen
+at a node. Because P ci is generally larger than N, using P ci for the Hoeﬀding Test in lieu of N
+helps increase test conﬁdence faster by sending the signal that a larger number of examples than
+actually observed have been observed. Because the newly created leaf already has node statistics
+nijk set to zero, it should respond more easily to change by splitting. Weighted examples may also
+arise from streams or learners.
+Table 3 shows us how this aﬀects drift streams. The eﬀect is minor and we do not ﬁnd it
+particularly signiﬁcant.
+3.6 Putting it all together
+Individually, the unspeciﬁed strategies from Sections 3.2,3.3, 3.4, 3.5 sometimes lead to signiﬁcant
+performance increases; put together, this gap widens so that a universal “win” is obtained for
+our experiments on this broad, standard concept drift testbench. This attests to the complexity
+that simple design decisions may produce in conjunction, leading to signiﬁcant eﬀects on algorithm
+performance—even in such simple artifacts as decision trees. Table 4 shows us the combined winning
+eﬀect of these unspeciﬁed features for VFDT in the case of streams with concept drift.
+3.7 The Node Evisceration Strategy
+Given the success of the unspeciﬁed inadvertent strategy of resplitting described in Section 3.3, we
+experimented with a deliberate policy of eviscerating nodes instead, that is, when a previously used
+attribute resurfaced as the best, we cleared both node statistics and the class distribution within
+the node instead of allowing redundant “re-splitting” of the node on a used attribute. Table 5 shows
+us that this deliberate policy works out to be immensely successful and would be worth trying for
+users of online decision trees.
+4 Unspeciﬁed and Emergent Behaviors in the MOA implementation of Hoeﬀding
+Adaptive Tree
+We also investigate the success of Hoeﬀding Adaptive Tree (HAT)—the state-of-the-art adaptive
+tree learner—for learning under concept drift. We show that in addition to its main proposed
+strategy of building alternate subtrees upon drift detection and replacing mainline subtrees with
+alternates with lower error, HAT’s excellent performance is inﬂuenced, to various degrees, by factors
+such as:
+• Alternate voting, explained in Sections 4.2, 4.3, and 4.4
+• Partial weighting of examples at leaves, explained in Section 4.5
+• Eﬀects from the VFDT base—explained in Sections 4.1, 4.7, 4.11
+We elaborate on these mechanisms, perform comparisons with and without unspeciﬁed strategies
+enabled, and show the eﬀects each strategy has on prequential error. We also describe unspeciﬁed
+features that do not result in signiﬁcant eﬀects.
+
+================================================================================
+PAGE 14
+================================================================================
+
+14
+Chaitanya Manapragada et al.
+Table 3 Using weightSeen instead of number of timesteps
+Streams
+VFDT
+with
+num-
+ber
+of
+timesteps
+VFDT
+with
+weight-
+Seen
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.20846
+0.2078
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.22404
+0.22403
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.15251
+0.15253
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.1882
+0.1882
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.11566
+0.11565
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.16785
+0.16801
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.1713
+0.17145
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.1074
+0.10744
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.16309
+0.16287
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.17108
+0.17075
+LEDGeneratorDrift -d 1 -i 2
+0.26093
+0.26093
+LEDGeneratorDrift -d 3 -i 2
+0.26093
+0.26093
+LEDGeneratorDrift -d 5 -i 2
+0.26093
+0.26093
+LEDGeneratorDrift -d 7 -i 2
+0.26093
+0.26093
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.11462
+0.11458
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.2858
+0.2862
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.13821
+0.13852
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.40874
+0.40853
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16284
+0.16274
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16284
+0.16274
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16284
+0.16274
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16284
+0.16274
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.35403
+0.35403
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.37862
+0.37862
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.3504
+0.3504
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.36505
+0.36505
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.39687
+0.39687
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.39622
+0.39622
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.33416
+0.33416
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.40671
+0.40671
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.3309
+0.3309
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.46461
+0.46461
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+6
+11
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.16615
+Conﬁdence
+Interval:
+0.41971
+— 1
+4.1 Resplitting on nominal attributes
+This unspeciﬁed feature of MOA-VFDT is responsible for a signiﬁcant performance gain for HAT.
+As explained in Section 3.4, nominal attributes that have been used once to split are “reused”, in
+that a single child is created if a previously used attribute leads to greater Information Gain than any
+other attribute under drifting streams. This turns out to be a particularly eﬀective performance
+booster, as it forces the creation of a fresh leaf with empty node statistics, implying that every
+iteration of self-splitting leads to telescoping amnesia in the node statistics. We need the node
+statistics to compute Information Gain; when these are set to zero, we are eﬀectively working with
+
+================================================================================
+PAGE 15
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+15
+Table 4 All three unspeciﬁed strategies put together
+Streams
+VFDT
+VFDT:
+unspec-
+iﬁed
+strategies
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.20846
+0.1977
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.22404
+0.22123
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.15251
+0.15237
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.1882
+0.00699
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.11566
+0.11464
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.16785
+0.16436
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.1713
+0.16945
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.1074
+0.10723
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.16309
+0.15871
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.17108
+0.16479
+LEDGeneratorDrift -d 1 -i 2
+0.26093
+0.26087
+LEDGeneratorDrift -d 3 -i 2
+0.26093
+0.26087
+LEDGeneratorDrift -d 5 -i 2
+0.26093
+0.26087
+LEDGeneratorDrift -d 7 -i 2
+0.26093
+0.26087
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.11462
+0.11331
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.2858
+0.28356
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.13821
+0.13803
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.40874
+0.40593
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16284
+0.16271
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16284
+0.16271
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16284
+0.16271
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16284
+0.16271
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.35403
+0.00263
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.37862
+0.00328
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.3504
+0.01349
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.36505
+0.05837
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.39687
+0.15038
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.39622
+0.23056
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.33416
+0.0096
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.40671
+0.34814
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.3309
+0.00948
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.46461
+0.4605
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+0
+32
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value: is
+< 0.00001
+Conﬁdence
+Interval:
+0.91063
+— 1
+a blank slate, having deleted the historical node statistics that would otherwise retain information
+from older concepts. In addition, further splits will also have a predictor—a class distribution—
+derived solely from the freshly cleared node statistics of the parent that represent the post-drift
+concept. This enables learning a newer concept rapidly and is useful particularly in concept drift
+settings, more so for HAT than for VFDT, as is clear from our results. Table 6.
+
+================================================================================
+PAGE 16
+================================================================================
+
+16
+Chaitanya Manapragada et al.
+Table 5 Clearing node statistics and Class distributions
+Streams
+VFDT
+VFDT
+with
+de-
+liberate
+node
+clearing
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.20846
+0.17856
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.22404
+0.22004
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.15251
+0.14994
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.1882
+0.00435
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.11566
+0.11429
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.16785
+0.16007
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.1713
+0.1639
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.1074
+0.10719
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.16309
+0.15347
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.17108
+0.15901
+LEDGeneratorDrift -d 1 -i 2
+0.26093
+0.26093
+LEDGeneratorDrift -d 3 -i 2
+0.26093
+0.26093
+LEDGeneratorDrift -d 5 -i 2
+0.26093
+0.26093
+LEDGeneratorDrift -d 7 -i 2
+0.26093
+0.26093
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.11462
+0.11451
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.2858
+0.28429
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.13821
+0.13853
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.40874
+0.40525
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16284
+0.16284
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16284
+0.16284
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16284
+0.16284
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16284
+0.16284
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.35403
+0.00233
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.37862
+0.00344
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.3504
+0.01317
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.36505
+0.05836
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.39687
+0.15157
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.39622
+0.23064
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.33416
+0.00933
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.40671
+0.34795
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.3309
+0.00972
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.46461
+0.46356
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+1
+23
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the column is likely to have an equal number of “wins” as the
+strategy being compared against on the left.
+Test Statistics
+p-value: is
+< 0.00001
+Conﬁdence
+Interval:
+0.81711
+— 1
+4.2 Alternate Voting
+HAT makes use of change detectors at each node to determine whether a concept drift has occurred.
+Upon detecting a concept drift, an alternate subtree is grown. After a set period, the alternate
+subtree is made eligible to replace the mainline subtree if it has lower prequential error. Alternates
+are only speciﬁed to be potential replacements, not to vote. After all, it is possible that an alternate
+is grown as a result of a false drift detection due to noise.
+However, should alternates be allowed to vote, they can represent a lookahead ability; while the
+model currently holds on to an older concept due to underlying statistical considerations of the
+
+================================================================================
+PAGE 17
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+17
+Table 6 Performance of the resplitting on nominal attributes strategy
+Streams
+HAT
+that
+does
+not
+“re-
+split”
+on
+nominal
+attributes
+HAT
+that
+“re-
+splits” on
+nominal
+attributes
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.13645
+0.12454
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.10104
+0.09866
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.12579
+0.11207
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.00215
+0.00213
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.10801
+0.10875
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.11934
+0.11823
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.1198
+0.11948
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.10588
+0.10693
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.11254
+0.11008
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10767
+0.1049
+LEDGeneratorDrift -d 1 -i 2
+0.26137
+0.26137
+LEDGeneratorDrift -d 3 -i 2
+0.26137
+0.26137
+LEDGeneratorDrift -d 5 -i 2
+0.26137
+0.26137
+LEDGeneratorDrift -d 7 -i 2
+0.26137
+0.26137
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.13508
+0.1197
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.19549
+0.19199
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.16636
+0.15267
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.33926
+0.33877
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16279
+0.16337
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16279
+0.16337
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16279
+0.16337
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16279
+0.16337
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00185
+0.00085
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.0016
+0.00087
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00252
+0.00169
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00425
+0.00404
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01212
+0.01228
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.01687
+0.01675
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00177
+0.00095
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.06662
+0.06643
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00177
+0.00113
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.34892
+0.34892
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+7
+20
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.00958
+Conﬁdence
+Interval:
+0.5677 —
+1
+HoeﬀdingTree base, exploratory submodels that catch on to fresh concepts may represent the best
+future state of the tree in concordance with ongoing concept drift. Giving these alternates a say in
+model predictions would be dependent on the scenario: it is a tradeoﬀbetween identifying subtrees
+that represent new concepts early and allowing in predictions from subtrees built as a result of
+noise.
+Alternates voting was one of the unspeciﬁed features in the original implementation of HAT.
+We have distilled this feature in order to study it in isolation.
+
+================================================================================
+PAGE 18
+================================================================================
+
+18
+Chaitanya Manapragada et al.
+Table 7 Performance of the single alternate voting strategy: a single alternate may be grown and allowed to vote.
+While the base algorithm makes no provision for alternates voting, allowing them to do so provides the system with
+a form of lookahead wherein alternate subtrees under development—concepts being developed as potential future
+replacements—begin to take part in providing predictions instead of waiting until a replacement has taken place to
+start doing so.
+Streams
+HAT
+HAT with
+a
+single
+voting
+alternate
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.13645
+0.13643
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.10104
+0.10615
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.12579
+0.12538
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.00215
+0.00136
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.10801
+0.10576
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.11934
+0.11606
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.1198
+0.11681
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.10588
+0.10412
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.11254
+0.10947
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10767
+0.1047
+LEDGeneratorDrift -d 1 -i 2
+0.26137
+0.26123
+LEDGeneratorDrift -d 3 -i 2
+0.26137
+0.26123
+LEDGeneratorDrift -d 5 -i 2
+0.26137
+0.26123
+LEDGeneratorDrift -d 7 -i 2
+0.26137
+0.26123
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.13508
+0.13109
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.19549
+0.18094
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.16636
+0.16503
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.33926
+0.32535
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16279
+0.16251
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16279
+0.16251
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16279
+0.16251
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16279
+0.16251
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00185
+7e-04
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.0016
+0.00056
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00252
+0.00144
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00425
+0.00475
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01212
+0.01389
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.01687
+0.01978
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00177
+0.00049
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.06662
+0.07347
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00177
+0.00037
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.34892
+0.35605
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+6
+26
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.00027
+Conﬁdence
+Interval:
+0.66313
+— 1
+Table 7 compares a baseline, standardized HAT (without the HoeﬀdingTree unspeciﬁed eﬀects
+described in Sections 3.3, 3.4, and 3.5 or the other unspeciﬁed HAT features described in this
+section), with a version of HAT where only a single alternate is grown and allowed to vote.
+It is clear from Table 7 that allowing alternates to vote is beneﬁcial for prequential accuracy on a
+standard testbench of drifting streams; we also notice a clear trend where increasing dimensionality
+of the data leads to loss of performance for the alternate voting strategy (as seen in the last ten
+rows).
+
+================================================================================
+PAGE 19
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+19
+The base strategy wins on streams with greater data dimensionality. The recurrent abrupt drift
+streams are notated with the number of attributes, followed by the number of values per attribute,
+and the number of classes; a 5x4x3 stream has 5 nominal attributes, 4 values per attribute, and 3
+possible classes. The experimental results in Table 7 show us that the base HAT strategy wins on
+5x5x5, 4x4x4, 3x3x5, 3x3x4, and 3x3x3 streams, and the Random Tree Generator stream; in this
+test setting, it loses on those streams with under 21 degrees of freedom.
+Given that the high-dimensional recurrent drift streams are noise free, we hypothesize that the
+eﬀect due to alternate voting—an aggressive lookahead strategy—results in higher bias (implying a
+larger bias space or set of hypothesis functions to choose from). In increasingly higher dimensional
+scenarios, the larger bias—and the ability to traverse it thanks to model adaptation—would lead
+to overﬁtting recent examples and thus a drop in prequential accuracy performance.
+Without the results on high dimensional streams, the alternate voting strategy never loses!
+Thus on a typical concept drift testbench found in the literature that does not include a high
+dimensional recurrent abrupt drift generator, the alternate voting strategy leads to almost universal
+outperformance over standard HAT. It might be interesting to explore the extent to which existing
+results on the standard testbench generalize to higher dimensionality.
+Our conclusion with respect to unspeciﬁed alternate voting is that it has a profound, fundamental
+impact on the performance of HAT, in a positive sense on a standard concept drift testbench.
+It should be noted that some of the results look identical; this is likely an issue with the lack
+of model diversity in those generating models in spite of parametrization. In particular, LED and
+Waveform drift streams show little variance in learner performance.
+4.3 Alternates of alternates
+Table 8: In addition to the losses on higher dimensional streams, enabling alternates to sprout
+their own alternates leads to losses on both the RBF parametrizations with fewer (10) centroids,
+irrespective of drift rate (0.001, 0.0001). We oﬀer this observation without explanation; it merits
+further study. Overall, our conclusion based on this testbench is that this unspeciﬁed strategy does
+not provide improvement in prequential accuracy.
+4.4 Alternates of alternates allowed, but only single leaf alternates do not vote
+This is the unspeciﬁed voting strategy followed in the implementation used to report results in
+the original paper; alternates are allowed to vote, and alternates may grow alternates, which are
+also allowed to vote—but only if the alternates are not simple leaves but have more structure.
+Table 9 demonstrates that, interestingly, this strategy registers fewer wins than when alternates
+are allowed to vote regardless of how simple their structure (which we have examined in Table
+8); relative performance on tree-based streams does not change, but the strategy underperforms
+across the board—on gradual drift from the Hyperplane generator, on LED, RBF and Waveform
+streams. The implication is that the lookahead provided by single-leaf alternates is valuable in
+drifting environments. Note again repetitiveness on the Waveform and LED streams.
+
+================================================================================
+PAGE 20
+================================================================================
+
+20
+Chaitanya Manapragada et al.
+Table 8 Performance of the multiple alternates voting strategy: multiple alternates may be grown and allowed to
+vote
+Streams
+HAT with
+multiple
+voting
+alternates
+HAT with
+single
+voting
+alternate
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.13643
+0.13643
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.10663
+0.10615
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.12538
+0.12538
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.00136
+0.00136
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.10562
+0.10576
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.11571
+0.11606
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.11705
+0.11681
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.1044
+0.10412
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.10963
+0.10947
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10469
+0.1047
+LEDGeneratorDrift -d 1 -i 2
+0.26127
+0.26123
+LEDGeneratorDrift -d 3 -i 2
+0.26127
+0.26123
+LEDGeneratorDrift -d 5 -i 2
+0.26127
+0.26123
+LEDGeneratorDrift -d 7 -i 2
+0.26127
+0.26123
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.13617
+0.13109
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.18238
+0.18094
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.17105
+0.16503
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.32534
+0.32535
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16234
+0.16251
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16234
+0.16251
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16234
+0.16251
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16234
+0.16251
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+7e-04
+7e-04
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00056
+0.00056
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00157
+0.00144
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00793
+0.00475
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01693
+0.01389
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.0212
+0.01978
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00049
+0.00049
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.07469
+0.07347
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00037
+0.00037
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.35638
+0.35605
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+8
+17
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.05388
+Conﬁdence
+Interval:
+0.49636
+— 1
+4.5 Partial weighting
+Weighting examples is a common strategy to force a learner to focus on some examples more so
+than others. For instance, online boosting (Oza 2005) weights misclassiﬁed examples higher than
+correctly classiﬁed ones, creating a virtual “heavier” history for examples that are being misclassiﬁed
+to aid learners in classifying them correctly if the reason for the misclassiﬁcation happens to be
+sparsity of examples complicated by noisy observations.
+Table 10 demonstrates that, with HAT, using a Poisson(1) weighting for examples at leaves
+reverses the losing trend due to only letting single leaf alternates vote (25 wins, up from 17 — see
+
+================================================================================
+PAGE 21
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+21
+Table 9 Performance of the mutiple alternates voting strategies: when single leaves are not allowed to vote, and
+when they are
+Streams
+HAT with
+multiple
+voting al-
+ternates,
+excepting
+single
+leaves
+HAT with
+multiple
+voting al-
+ternates,
+including
+single
+leaves
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.1364
+0.13643
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.10284
+0.10663
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.1256
+0.12538
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.002
+0.00136
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.13141
+0.10562
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.12012
+0.11571
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.12594
+0.11705
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.13913
+0.1044
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.11189
+0.10963
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10566
+0.10469
+LEDGeneratorDrift -d 1 -i 2
+0.26138
+0.26127
+LEDGeneratorDrift -d 3 -i 2
+0.26138
+0.26127
+LEDGeneratorDrift -d 5 -i 2
+0.26138
+0.26127
+LEDGeneratorDrift -d 7 -i 2
+0.26138
+0.26127
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.14943
+0.13617
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.19643
+0.18238
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.20134
+0.17105
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.33891
+0.32534
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16866
+0.16234
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16866
+0.16234
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16866
+0.16234
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16866
+0.16234
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00159
+7e-04
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00147
+0.00056
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00246
+0.00157
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00699
+0.00793
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01497
+0.01693
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.01796
+0.0212
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00149
+0.00049
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.06767
+0.07469
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00148
+0.00037
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.34955
+0.35638
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+7
+25
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.00105
+Conﬁdence
+Interval:
+0.6281 —
+1
+Table 9 in Section 4.4); some instances are weighted more than others at leaves, prioritising them.
+A Poisson(1) weighting assigns weights to examples stochastically—the weight is randomly drawn
+from the Poisson(1) distribution, with a mean value of 1, and otherwise taking nonnegative integer
+values. This strategy is followed in the original HAT implementation with the likely intention of
+creating a semblance of ensemble like diversity within subtrees. Given the seeming success of this
+unspeciﬁed strategy, it might be worthwhile exploring other Poisson values—Poisson(1) evaluates
+to 0 about a third of the time, so a third of all instances are not counted at leaves.
+
+================================================================================
+PAGE 22
+================================================================================
+
+22
+Chaitanya Manapragada et al.
+Table 10 Performance of the partial weighting strategy: leaves are weighted Poisson(1)
+Streams
+HAT with
+multiple
+voting al-
+ternates,
+excepting
+single
+leaves
+...With
+partial
+weighting
+enabled
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.1364
+0.13354
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.10284
+0.10111
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.1256
+0.12522
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.002
+0.00205
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.13141
+0.15097
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.12012
+0.14423
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.12594
+0.12496
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.13913
+0.13817
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.11189
+0.11276
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10566
+0.10773
+LEDGeneratorDrift -d 1 -i 2
+0.26138
+0.26114
+LEDGeneratorDrift -d 3 -i 2
+0.26138
+0.26114
+LEDGeneratorDrift -d 5 -i 2
+0.26138
+0.26114
+LEDGeneratorDrift -d 7 -i 2
+0.26138
+0.26114
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.14943
+0.1475
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.19643
+0.18406
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.20134
+0.19871
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.33891
+0.32724
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16866
+0.1749
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16866
+0.1749
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16866
+0.1749
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16866
+0.1749
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00159
+0.00154
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00147
+0.00135
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00246
+0.00185
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00699
+0.00698
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01497
+0.01312
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.01796
+0.01528
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00149
+0.00146
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.06767
+0.05249
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00148
+0.00143
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.34955
+0.28932
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+9
+23
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.01003
+Conﬁdence
+Interval:
+0.56055
+— 1
+4.6 Using weight accumulated at leaves to measure split evaluation intervals instead of number of
+instances seen
+If examples at leaves are weighted, and split evaluation is done at intervals of a certain amount
+of weight seen, weighted examples will cause more frequent splitting. As Poisson(1) is used for
+weighting, on the whole, the eﬀects should be negligible. As with VFDT, we ﬁnd (Table 11) that
+there is no notable eﬀect on the synthetic streams due to replacing a weight-based split evaluation
+timer (as in the original implementation) with an instance based one.
+
+================================================================================
+PAGE 23
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+23
+Table 11 Using getweightSeen instead of nodeTime: No measurable diﬀerence in prequential accuracy
+Streams
+HAT with
+nodeTime
+HAT with
+getWeight-
+Seen
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.13645
+0.13645
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.10104
+0.10104
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.12579
+0.12579
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.00215
+0.00215
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.10801
+0.10801
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.11934
+0.11934
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.1198
+0.1198
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.10588
+0.10588
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.11254
+0.11254
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10767
+0.10767
+LEDGeneratorDrift -d 1 -i 2
+0.26137
+0.26137
+LEDGeneratorDrift -d 3 -i 2
+0.26137
+0.26137
+LEDGeneratorDrift -d 5 -i 2
+0.26137
+0.26137
+LEDGeneratorDrift -d 7 -i 2
+0.26137
+0.26137
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.13508
+0.13508
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.19549
+0.19549
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.16636
+0.16636
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.33926
+0.33926
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16279
+0.16279
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16279
+0.16279
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16279
+0.16279
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16279
+0.16279
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00185
+0.00185
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.0016
+0.0016
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00252
+0.00252
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00425
+0.00425
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01212
+0.01212
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.01687
+0.01687
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00177
+0.00177
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.06662
+0.06662
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00177
+0.00177
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.34892
+0.34892
+4.7 Averaged Information Gain
+According to the original speciﬁcation, Information Gain needs to be averaged across all timesteps,
+as explained in Section 3.4. Table 12 shows us that the HAT approximation strategy of using the
+latest computed infogain divided by the number of instances results in a net performance gain in
+prequential accuracy. Instantaneous Information Gain should be higher than a smoothed average if
+there is a trend favoring an attribute—which is particularly relevant in drifting settings.
+4.8 Split replacement behaviors—1
+The original HAT exhibits some split replacement behaviors that appear to be detrimental to its
+performance under certain conditions. When a root level alternate leaf node lRA is ready to split,
+it replaces the root node Root. Note that replacement shouldn’t be occuring unless the alternate
+has better accuracy!
+Table 13 studies the replacement of the root by a root level alternate when the alternate splits,
+with all of the VFDT unspeciﬁed features enabled. It is clear that this behavior leads to a signiﬁcant
+
+================================================================================
+PAGE 24
+================================================================================
+
+24
+Chaitanya Manapragada et al.
+Table 12 Averaging Information Gain
+Streams
+HAT
+HAT with
+averaged
+infogain
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.13645
+0.13871
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.10104
+0.10079
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.12579
+0.12578
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.00215
+0.00215
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.10801
+0.10832
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.11934
+0.11929
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.1198
+0.11979
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.10588
+0.1063
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.11254
+0.11148
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10767
+0.1083
+LEDGeneratorDrift -d 1 -i 2
+0.26137
+0.26121
+LEDGeneratorDrift -d 3 -i 2
+0.26137
+0.26121
+LEDGeneratorDrift -d 5 -i 2
+0.26137
+0.26121
+LEDGeneratorDrift -d 7 -i 2
+0.26137
+0.26121
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.13508
+0.1372
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.19549
+0.19518
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.16636
+0.16541
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.33926
+0.33939
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16279
+0.1625
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16279
+0.1625
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16279
+0.1625
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16279
+0.1625
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00185
+0.00183
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.0016
+0.00161
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00252
+0.0028
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00425
+0.00421
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01212
+0.0118
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.01687
+0.01646
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00177
+0.00176
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.06662
+0.06559
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00177
+0.00173
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.34892
+0.34081
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+8
+23
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.00534
+Conﬁdence
+Interval:
+0.58234
+— 1
+drop in performance. The explanation could lie in the fact that all of the knowledge in the form of
+subtree structure accumulated under the root is prematurely lost.
+4.9 Split replacement behaviors—2
+When a leaf alternate lA of a mainline node notRoot1 that is not the root splits, it replaces the
+corresponding mainline subtree of notRoot1—again, it is not meant to do so until it has sprouted a
+subtree with higher accuracy. We study these behaviors with respect to a HAT with all the VFDT
+unspeciﬁed behaviors enabled.
+
+================================================================================
+PAGE 25
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+25
+Table 13 When an root alternate splits, it replaces the root
+Streams
+HAT with
+VFDT
+unspec-
+iﬁed
+features
+...with
+added
+root
+sub-
+stitution
+when root
+alternate
+splits
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.11303
+0.11828
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.09855
+0.09855
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.11203
+0.11203
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.00213
+0.00177
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.10882
+0.10884
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.11838
+0.11855
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.11943
+0.11982
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.10675
+0.10696
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.11007
+0.11033
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10528
+0.10551
+LEDGeneratorDrift -d 1 -i 2
+0.26121
+0.26121
+LEDGeneratorDrift -d 3 -i 2
+0.26121
+0.26121
+LEDGeneratorDrift -d 5 -i 2
+0.26121
+0.26121
+LEDGeneratorDrift -d 7 -i 2
+0.26121
+0.26121
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.11975
+0.11975
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.19195
+0.19142
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.15236
+0.15236
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.33901
+0.3385
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16349
+0.16367
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16349
+0.16367
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16349
+0.16367
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16349
+0.16367
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00087
+0.00093
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00083
+0.00097
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00161
+0.00152
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00412
+0.00416
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01182
+0.0117
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.0164
+0.01642
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00101
+0.00101
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.06557
+0.06557
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00104
+0.00101
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.34081
+0.34081
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+15
+6
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.9867
+Conﬁdence
+Interval:
+0.13245
+— 1
+Table 14 studies the replacement of the mainline subtrees by alternates when the alternates
+split. This also turns out to be detrimental—lookahead in these cases is too rapid.
+4.10 Split replacement behaviors—3
+Following on from Sections 4.8 and 4.9, we should expect the combination of premature root re-
+placement and premature non-root replacement should lead to an even larger drop in prequential
+
+================================================================================
+PAGE 26
+================================================================================
+
+26
+Chaitanya Manapragada et al.
+Table 14 When a non-root alternate splits, it replaces its corresponding mainline node
+Streams
+HAT with
+VFDT
+unspec-
+iﬁed
+features
+...with
+substi-
+tution
+of
+main-
+line
+node
+when
+al-
+ternate
+splits
+(not
+root
+level)
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.11303
+0.11167
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.09855
+0.1128
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.11203
+0.11727
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.00213
+0.00211
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.10882
+0.11003
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.11838
+0.11828
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.11943
+0.11889
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.10675
+0.10986
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.11007
+0.11003
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10528
+0.10476
+LEDGeneratorDrift -d 1 -i 2
+0.26121
+0.26129
+LEDGeneratorDrift -d 3 -i 2
+0.26121
+0.26129
+LEDGeneratorDrift -d 5 -i 2
+0.26121
+0.26129
+LEDGeneratorDrift -d 7 -i 2
+0.26121
+0.26129
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.11975
+0.12437
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.19195
+0.19145
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.15236
+0.15928
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.33901
+0.33875
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16349
+0.17113
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16349
+0.17113
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16349
+0.17113
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16349
+0.17113
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00087
+0.00085
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00083
+0.00084
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00161
+0.00164
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00412
+0.00405
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01182
+0.01201
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.0164
+0.01832
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00101
+0.00098
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.06557
+0.0675
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00104
+0.00106
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.34081
+0.34213
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+21
+11
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.97495
+Conﬁdence
+Interval:
+0.20618
+— 1
+accuracy. Table 15 studies the case with both replacement of the mainline subtrees by alternates
+when the alternates split, and of the root when a root alternate splits. Interestingly, combining
+these strategies leads to an improvement over each strategy alone as shown in Tables 13 and 14!
+While it does not perform signiﬁcantly better than our rewritten baseline HAT, this can tip results
+in studies that focus mainly on naive rankings of algorithm pergormance.
+
+================================================================================
+PAGE 27
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+27
+Table 15 When an root alternate splits, it replaces the root; similarly, when any alternate splits, it replaces it’s
+corresponding mainline node
+Streams
+HAT
+HAT
+with
+pre-
+mature
+replace-
+ment
+by
+alternates
+at
+all
+levels
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.13098
+0.12793
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.0994
+0.12227
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.11224
+0.11853
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.00187
+0.00188
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.11936
+0.11644
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.13425
+0.1241
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.13181
+0.12509
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.13868
+0.11753
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.11149
+0.11526
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10533
+0.10867
+LEDGeneratorDrift -d 1 -i 2
+0.26118
+0.26124
+LEDGeneratorDrift -d 3 -i 2
+0.26118
+0.26124
+LEDGeneratorDrift -d 5 -i 2
+0.26118
+0.26124
+LEDGeneratorDrift -d 7 -i 2
+0.26118
+0.26124
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.13354
+0.12037
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.18126
+0.18017
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.19556
+0.15522
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.32677
+0.32757
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.17888
+0.17118
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.17888
+0.17118
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.17888
+0.17118
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.17887
+0.17118
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00065
+0.00068
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00068
+0.00062
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00167
+0.00122
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00642
+0.00307
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01252
+0.0093
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.01473
+0.01475
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00069
+0.00073
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.05099
+0.05314
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00079
+0.00078
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.28127
+0.28637
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+15
+17
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.43003
+Conﬁdence
+Interval:
+0.37339
+— 1
+4.11 Eﬀects from HoeﬀdingTree
+Table 16 shows us that adding just the unspeciﬁed features from HoeﬀdingTree is beneﬁcial for
+HAT, as it was found to be for VFDT.
+There are many more combinations and possibilities to study—given there are 9 options, a
+simple binomial sum gives us 19,863 possibilities to study. It is possible there are scenarios in which
+split replacement behaviors lead to an improvement under concept drift on the testbench.
+
+================================================================================
+PAGE 28
+================================================================================
+
+28
+Chaitanya Manapragada et al.
+Table 16 With and without unspeciﬁed VFDT features
+Streams
+HAT
+HAT with
+VFDT
+unspec-
+iﬁed
+features
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (AgrawalGenerator -f 2 -i 2) -d
+(AgrawalGenerator -f 3 -i 3)
+0.13645
+0.11303
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (RandomTreeGenerator -r 1 -i 1) -d
+(RandomTreeGenerator -r 2 -i 2)
+0.10104
+0.09855
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (SEAGenerator -f 2 -i 2) -d (SEAGen-
+erator -f 3 -i 3)
+0.12579
+0.11203
+RecurrentConceptDriftStream -x 200000 -y 200000 -z 100 -s (STAGGERGenerator -i 2 -f 2) -d
+(STAGGERGenerator -i 3 -f 3)
+0.00215
+0.00213
+HyperplaneGenerator -k 10 -t 0.0001 -i 2
+0.10801
+0.10882
+HyperplaneGenerator -k 10 -t 0.001 -i 2
+0.11934
+0.11838
+HyperplaneGenerator -k 10 -t 0.01 -i 2
+0.1198
+0.11943
+HyperplaneGenerator -k 5 -t 0.0001 -i 2
+0.10588
+0.10675
+HyperplaneGenerator -k 5 -t 0.001 -i 2
+0.11254
+0.11007
+HyperplaneGenerator -k 5 -t 0.01 -i 2
+0.10767
+0.10528
+LEDGeneratorDrift -d 1 -i 2
+0.26137
+0.26121
+LEDGeneratorDrift -d 3 -i 2
+0.26137
+0.26121
+LEDGeneratorDrift -d 5 -i 2
+0.26137
+0.26121
+LEDGeneratorDrift -d 7 -i 2
+0.26137
+0.26121
+RandomRBFGeneratorDrift -s 0.0001 -k 10 -i 2 -r 2
+0.13508
+0.11975
+RandomRBFGeneratorDrift -s 0.0001 -k 50 -i 2 -r 2
+0.19549
+0.19195
+RandomRBFGeneratorDrift -s 0.001 -k 10 -i 2 -r 2
+0.16636
+0.15236
+RandomRBFGeneratorDrift -s 0.001 -k 50 -i 2 -r 2
+0.33926
+0.33901
+WaveformGeneratorDrift -d 1 -i 2 -n
+0.16279
+0.16349
+WaveformGeneratorDrift -d 3 -i 2 -n
+0.16279
+0.16349
+WaveformGeneratorDrift -d 5 -i 2 -n
+0.16279
+0.16349
+WaveformGeneratorDrift -d 7 -i 2 -n
+0.16279
+0.16349
+AbruptDriftGenerator -c -o 1.0 -z 2 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00185
+0.00087
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.0016
+0.00083
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 2 -r 2 -b 200000 -d Recurrent
+0.00252
+0.00161
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 3 -r 2 -b 200000 -d Recurrent
+0.00425
+0.00412
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 4 -r 2 -b 200000 -d Recurrent
+0.01212
+0.01182
+AbruptDriftGenerator -c -o 1.0 -z 3 -n 3 -v 5 -r 2 -b 200000 -d Recurrent
+0.01687
+0.0164
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00177
+0.00101
+AbruptDriftGenerator -c -o 1.0 -z 4 -n 4 -v 4 -r 2 -b 200000 -d Recurrent
+0.06662
+0.06557
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 2 -v 2 -r 2 -b 200000 -d Recurrent
+0.00177
+0.00104
+AbruptDriftGenerator -c -o 1.0 -z 5 -n 5 -v 5 -r 2 -b 200000 -d Recurrent
+0.34892
+0.34081
+A bold value indicates higher accuracy, and bold italics indicate a tie.
+Unique Wins
+6
+26
+The test is a one-tailed binomial test to determine the probability that the
+strategy in the rightmost column would achieve so many wins if wins and
+losses were equiprobable.
+Test Statistics
+p-value:
+0.00027
+Conﬁdence
+Interval:
+0.66313
+— 1
+5 Conclusions
+It is instructive to understand why a particular implementation of a proposed strategy works in
+terms of both unspeciﬁed features and intended mechanisms. We ﬁnd that both VFDT and HAT
+have unspeciﬁed features that interact in complex ways to determine algorithm performance under
+concept drift.
+In studying HAT, we came to understand the eﬀects due to VFDT; in particular, the signiﬁcance
+of inadvertent amnesia both by design of Hoeﬀding Tree (the theoretical artifact VFDT implements)
+and by design of VFDT-MOA (due to resplitting on used attributes). Proceeding along this line
+
+================================================================================
+PAGE 29
+================================================================================
+
+Emergent and Unspeciﬁed Behaviors in Streaming Decision Trees
+29
+of inquiry, we also found that both major VFDT implementations (VFML and MOA) do not
+average infogain. Given Hoeﬀding Bound itself might not be suitable to use in the current context
+(Rutkowski et al. 2012), we ﬁnd the approximations in computing the Hoeﬀding Bound are generally
+eﬀective and harmless... with the added beneﬁt of better performance on drifting streams.
+We ﬁnd the VFDT strategies of erasing node statistics through resplitting and approximating
+infogains individually somewhat eﬀective, but signiﬁcantly so when combined in terms of evoking a
+good response to concept drift from both VFDT, and HAT which derives from VFDT. We also ﬁnd
+that the unspeciﬁed strategy of allowing alternates to vote in HAT signiﬁcantly improves perfor-
+mance on streams with concept drift, with other strategies such as weighting leaves or optimistically
+early replacement of subtrees turning out to be beneﬁcial or detrimental. We note that there are
+potentially thousands of possible interactions that need to be studied in order to extricate the true
+breadth of performance characteristics of simple strategies such as VFDT and HAT, and the choice
+of testbench adds further complexity to the conclusions one can draw.
+A standardised, rationalised testbench that accounts for data stream characteristics does not
+exist in spite of decades of development in the ﬁeld; we hope to have made a start in oﬀering such
+a testbench.
+In practice, we suggest that the node evisceration strategy proposed in Section 3.7 is integrated
+into standard Hoeﬀding Tree (and consequently into HAT) when they are expected to encounter
+concept drift, and that not averaging information gain 3.4 should continue being used in place
+of averaging information gain given the lack of evidence for adverse eﬀect. However, it might be
+instructive to look for speciﬁc cases in which an eﬀect is observed due to not averaging information
+gain. We also recommend that HAT is used with a single alternate until the eﬀects of using multiple
+alternates are studied in greater depth, and that split replacement behaviors are normalised in
+general use (without the unspeciﬁed behaviors in Sections 4.1, 4.8, and 4.9), but that the mixture
+of unspeciﬁed strategies in Section 4.10 be studied in more detail.
+It would be of immense utility to distil unspeciﬁed features from other basic machine learning
+methods so we may further our understanding of how learning strategies work.
+References
+Bifet, Albert and Ricard Gavalda (2007). “Learning from time-changing data with adaptive win-
+dowing”. In: Proceedings of the 2007 SIAM International Conference on Data Mining. SIAM,
+pp. 443–448.
+Bifet, Albert and Ricard Gavald`a (2009). “Adaptive learning from evolving data streams”. In:
+International Symposium on Intelligent Data Analysis. Springer, pp. 249–260.
+Bifet, Albert, GeoﬀHolmes, et al. (2010). “Moa: Massive online analysis”. In: Journal of Machine
+Learning Research 11.May, pp. 1601–1604.
+Breiman, Leo (1984). “Classiﬁcation and regression trees”. In.
+Domingos, Pedro and GeoﬀHulten (2000). “Mining high-speed data streams”. In: Proceedings of the
+sixth ACM SIGKDD international conference on Knowledge discovery and data mining. ACM,
+pp. 71–80.
+Gama, Jo˜ao, Raquel Sebastiao, and Pedro Pereira Rodrigues (Mar. 2013). “On Evaluating Stream
+Learning Algorithms”. In: Mach. Learn. 90.3, pp. 317–346. issn: 0885-6125. doi: 10.1007/
+s10994-012-5320-9. url: http://dx.doi.org/10.1007/s10994-012-5320-9.
+
+================================================================================
+PAGE 30
+================================================================================
+
+30
+Chaitanya Manapragada et al.
+Gehrke, Johannes, Venkatesh Ganti, et al. (1999). “BOAT—Optimistic Decision Tree Construc-
+tion”. In: Proceedings of the 1999 ACM SIGMOD International Conference on Management of
+Data. SIGMOD ’99. Philadelphia, Pennsylvania, USA: ACM, pp. 169–180. isbn: 1-58113-084-8.
+doi: 10.1145/304182.304197. url: http://doi.acm.org/10.1145/304182.304197.
+Gehrke, Johannes, Raghu Ramakrishnan, and Venkatesh Ganti (2000). “RainForest—a framework
+for fast decision tree construction of large datasets”. In: Data Mining and Knowledge Discovery
+4.2-3, pp. 127–162.
+Grossberg, Stephen (1988). “Nonlinear neural networks: Principles, mechanisms, and architectures”.
+In: Neural networks 1.1, pp. 17–61.
+Hoeﬀding, Wassily (1963). “Probability inequalities for sums of bounded random variables”. In:
+Journal of the American statistical association 58.301, pp. 13–30.
+Hoens, T Ryan, Robi Polikar, and Nitesh V Chawla (2012). “Learning from streaming data with
+concept drift and imbalance: an overview”. In: Progress in Artiﬁcial Intelligence 1.1, pp. 89–101.
+Hunt, Earl B (1962). “Concept learning: An information processing problem.” In.
+Hunt, Earl Busby, Janet Marin, and Philip James Stone (1966). Experiments in Induction. Academic
+Press. url: https://books.google.com.au/books?id=60NDAAAAIAAJ.
+Oza, Nikunj C. (Oct. 2005). “Online Bagging and Boosting”. In: International Conference on Sys-
+tems, Man, and Cybernetics, Special Session on Ensemble Methods for Extreme Environments.
+Ed. by Mo Jamshidi. New Jersey: Institute for Electrical and Electronics Engineers, pp. 2340–
+2345.
+Quinlan, J Ross (1979). “Discovering rules by induction from large collections of examples”. In:
+Expert systems in the micro electronics age.
+— (1983). “Learning eﬃcient classiﬁcation procedures and their application to chess end games”.
+In: Machine learning. Springer, pp. 463–482.
+— (1992). C4.5: programs for machine learning. San Mateo, CA: Morgan Kaufmann. url: http:
+//cds.cern.ch/record/2031749.
+Quinlan, J. R. (1986). “Induction of Decision Trees”. In: MACH. LEARN 1, pp. 81–106.
+Rutkowski, Leszek et al. (2012). “Decision trees for mining data streams based on the McDiarmid’s
+bound”. In: IEEE Transactions on Knowledge and Data Engineering 25.6, pp. 1272–1279.
+Schlimmer, Jeﬀrey C and Douglas Fisher (1986). “A case study of incremental concept induction”.
+In: AAAI. Vol. 86, pp. 496–501.
+Utgoﬀ, Paul E (1989). “Incremental induction of decision trees”. In: Machine learning 4.2, pp. 161–
+186.
+Webb, Geoﬀrey I et al. (2016). “Characterizing concept drift”. In: Data Mining and Knowledge
+Discovery 30.4, pp. 964–994.

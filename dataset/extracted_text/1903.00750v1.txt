@@ -1,0 +1,1042 @@
+PAPER ID: 1903.00750v1
+NUMBER OF PAGES: 8
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Lexicographically Ordered Multi-Objective Clustering
+Sainyam Galhotra∗, Sandhya Saisubramanian∗, Shlomo Zilberstein
+College of Information and Computer Sciences, University of Massachusetts Amherst
+{sainyam, saisubramanian, shlomo}@cs.umass.edu
+Abstract
+We introduce a rich model for multi-objective clus-
+tering with lexicographic ordering over objectives
+and a slack. The slack denotes the allowed multi-
+plicative deviation from the optimal objective value
+of the higher priority objective to facilitate im-
+provement in lower-priority objectives.
+We then
+propose an algorithm called Zeus to solve this class
+of problems, which is characterized by a makeshift
+function.
+The makeshift ﬁne tunes the clusters
+formed by the processed objectives so as to improve
+the clustering with respect to the unprocessed ob-
+jectives, given the slack. We present makeshift for
+solving three different classes of objectives and an-
+alyze their solution guarantees. Finally, we empiri-
+cally demonstrate the effectiveness of our approach
+on three applications using real-world data.
+1
+Introduction
+Identifying graph clusters, which are groups of similar or re-
+lated entities [Jain et al., 1999], is being increasingly em-
+ployed for data-driven decision making in high-impact ap-
+plications such as health care [Haraty et al., 2015] and ur-
+ban mobility [Kumar et al., 2016; Saisubramanian et al.,
+2015]. Clustering with multiple objectives [Law et al., 2004;
+Handl and Knowles, 2007] helps improve robustness of the
+solution and has proven to be beneﬁcial in many applica-
+tions such as resource sharing [Chen et al., 2011], fair-
+ness [Chierichetti et al., 2017], and team formation [Farhadi
+et al., 2012]. For example, consider a group of six friends
+who want to carpool to work in two cars (Figure 1). When
+clustering for carpooling, it is important to minimize the max-
+imum distance traveled by the driver (o1) and balance the
+cluster sizes (o2).
+Existing techniques that support multi-objective clustering
+(MOC) either leverage a scalarization function, which com-
+bines the multiple objectives into a single objective, or ﬁnd
+clusters in parallel for each objective and combine the results
+using different approaches such as ﬁtness function [Jiamthap-
+thaksin et al., 2009; Veldt et al., 2018; Handl and Knowles,
+2007; Pizzuti, 2018; Saha et al., 2018]. Finding a suitable
+∗The ﬁrst two authors have contributed equally to this work.
+(a) Problem
+(b) o1
+(c) o1, o2
+(d) o1 > o2
+(e) Objective values
+Figure 1: An example of single and multi-objective clustering
+for the carpooling problem. Each edge weight denotes the
+pairwise distances between the nodes and all pairs which are
+not connected by an edge have a distance of 67.
+scalarization is non-trivial due to the large space of Pareto
+optimal solutions that may need to be explored [Handl and
+Knowles, 2007; Wray et al., 2015; Zhou et al., 2011]. Many
+algorithms employ a heuristic approach to prune the space of
+Pareto optimal solutions, making it difﬁcult to provide any
+theoretical guarantees on the results. When combining solu-
+tions from solving multiple objectives in isolation, it is not
+clear how the solution to one objective affects another ob-
+jective since the clusters formed may be arbitrarily worse
+with respect to other objectives. For the carpooling exam-
+ple, clusters formed by optimizing independently for o1 (us-
+ing Vazirani (2013)) and MOC{o1, o2} (using Ding (2018))
+are shown in Figures 1(b) and 1(c), and the corresponding
+objective values are tabulated in Figure 1(e). In single objec-
+tive clustering, the solution is far from optimal for o2. The
+distance traveled is much larger with MOC since it optimizes
+both the objectives together.
+We address these concerns by considering a lexicographic
+ordering over objectives, which offers a natural way to de-
+scribe optimization problems [Rangcheng et al., 2001; Wray
+et al., 2015]. This is motivated by the observation that many
+multi-objective problems are characterized by an inherent
+arXiv:1903.00750v1  [stat.ML]  2 Mar 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+lexicographic ordering over objectives, which offers a prin-
+cipled approach to evaluate candidate solutions. In fact, for
+the carpooling scenario, clusters that optimize for both o1 and
+o2 in the order o1 >o2 (Figure 1(d)) achieve the best trade-off
+between the two objectives.
+We introduce Relaxed Lexicographic Multi-Objective
+Clustering (RLMOC), a generalized model that supports
+clustering with any ﬁnite number of objectives and is char-
+acterized by a slack variable.
+The lexicographic ordering
+enforces a preference over objectives that are satisﬁed by
+the solution. Strict lexicographic ordering often reduces the
+space for forming clusters that satisfy lower-priority objec-
+tives, which we alleviate by using a slack. The slack, for each
+objective, is a multiplicative approximation factor denoting
+the upper limit on the acceptable loss in the solution quality
+from the optimal, thus offering more ﬂexibility for clustering.
+For example, in clustering for supply-demand matching, there
+is always a trade-off among optimizing for distance, load bal-
+ance, and cost. When optimizing the distance is less critical,
+allowing for a slack helps improve load balancing and cost.
+RLMOC generalizes (lexicographic) multi-objective cluster-
+ing and single-objective clustering, since their solutions can
+be achieved by appropriately modifying the slack.
+We propose the Zeus algorithm that solves (relaxed)
+LMOC problem by sequentially processing the different ob-
+jectives to form clusters. This is facilitated by a makeshift
+subroutine that processes the clusters formed by the previous
+objective so as to improve the clustering with respect to the
+current objective, as long as the loss in solution quality does
+not violate the slack. By varying the list of objectives, their
+ordering, and the allowed slack, a wide range of problems
+can be efﬁciently represented by our model. In this paper, we
+discuss in detail the makeshifts for resource sharing, fairness,
+team formation, and K-center objectives, and analyze their
+theoretical guarantees.
+Our primary contributions are: (i) introducing the lexico-
+graphic multi-objective clustering with slack (Section 2); (ii)
+presenting Zeus algorithm, makeshift functions for solving
+various classes of problems, and analyzing their theoretical
+guarantees (Section 3); and (iv) empirical results on three do-
+mains with different combinations of objectives (Section 4).
+2
+Problem Formulation
+Consider a collection of n points V = {v1, v2, . . . , vn}, along
+with a pairwise distance metric d : V × V →R.
+Let
+H =G(V, E, d) be a graph with E ⊆V × V capturing pair-
+wise relationships such as ‘do u, v ∈V know each other?’.
+Let χ denote a function that maps each node to the different
+set of attributes1. Given a graph instance H and an integer
+k, the goal is to construct clusters C ={C1, C2, . . . , Ck} that
+partition V into k disjoint subsets by optimizing an objective
+function. Given a graph H and a set of clusters C, the objec-
+tive function (o) returns an objective value as a real number,
+o(H, C) →R, which helps compare different clustering tech-
+niques. C(u) denotes the cluster corresponding to u∈V .
+1H comprises of various attributes like E, d and χ. Only the
+attributes optimized by the objectives are required to be known.
+Our work focuses on using a lexicographic collection of
+these objectives to optimize the set of clusters obtained.
+Given an ordered set of objectives O = ⟨o1, o2, . . . , or⟩,
+the lexicographic preference enforces the following priority:
+o1 > o2 > . . . > or. We now deﬁne a mechanism to compare
+two different sets of clusters to identify a lexicographically
+superior set of clusters and use it to deﬁne the Lexicographic
+Multi-Objective Objective Clustering (LMOC).
+Deﬁnition 1 (Lexicographically Superior). Given two sets of
+clusters C1 and C2 that optimize for a lexicographically or-
+dered set of objectives O = ⟨o1, o2, . . . or⟩over a graph H,
+C1 is lexicographically superior to C2 (C1 > C2) if there ex-
+ists 0 ≤t ≤r such that oj(H, C1) = oj(H, C2), ∀0 < j < t
+and ot(H, C1) > ot(H, C2) whenever ot is a maximization
+objective (and the opposite if ot is a minimization objective).
+Deﬁnition 2 (Lexicographic Multi-Objective Clustering:
+LMOC(H, k, O)). Given a graph H = G(V, E, d), an or-
+dered set of objectives O = ⟨o1, o2, . . . , or⟩, and an integer
+k, the goal is to ﬁnd a set of k-clusters C = {C1, C2, . . . , Ck}
+such that there does not exist any other set of k-clusters which
+are lexicographically superior to C.
+The LMOC generalizes single objective clustering problem
+and satisﬁes the following properties:
+• Optimizing the same objective multiple times is equiv-
+alent to optimizing for the same objective once,
+LMOC(H, k, ⟨o1, o2, o1⟩) = LMOC(H, k, ⟨o1, o2⟩);
+• The objective value of optimal clusters returned by
+LMOC(H, k, ⟨o1, o2⟩) for o2 is not less than the objec-
+tive value of optimal clusters for single objective prob-
+lem that minimizes o2.
+• The clusters returned by LMOC are sensitive to the
+order in which objective functions are considered,
+LMOC(H, k, ⟨o1, o2⟩)̸ = LMOC(H, k, ⟨o2, o1⟩); and
+• LMOC(H, k, ⟨o1, −o1⟩) = LMOC(H, k, ⟨o1⟩).
+Given the complexity of identifying a global superior set
+of clusters, we deﬁne Relaxed Lexicographic Multi-Objective
+Clustering problem (RLMOC) that is characterized by an or-
+dered set of slack values, ∆= ⟨δ1, δ2, . . . , δr⟩with δi ≥0.
+The slack values denote the multiplicative approximation fac-
+tor corresponding to each objective in the lexicographic or-
+der.
+Therefore, a solution C is considered to be valid iff
+oj(H, C) ≥δj × oj(H, C∗), ∀j ≤r when oj is a maxi-
+mization objective (and oj(H, C) ≤δjoj(H, C∗) if oj is a
+minimization objective), where C∗is a globally lexicograph-
+ically superior set of clusters. The goal is to return any sin-
+gle set of clusters from the space of possible solutions. Ev-
+ery RLMOC is an LMOC when δi = 1, 1 ≤i ≤r and the
+properties described for LMOC can be translated for the re-
+laxed version as well. Given the NP-hardness of identifying
+optimal clusters (globally superior) with respect to classical
+objectives (k-center, k-median, k-means), higher values of δi
+enable trading solution quality for faster computations. In the
+following section, we describe an approach to solve RLMOC.
+3
+Solution Approach
+In this section, we present the Zeus algorithm to solve the RL-
+MOC problem. Given H, the algorithm initializes each node
+
+================================================================================
+PAGE 3
+================================================================================
+
+Algorithm 1 Zeus(H, k, O, ∆)
+1: C ←Initialize each node in a separate cluster
+2: for oi ∈O do
+3:
+C ←makeshift oi (H, C)
+4:
+if slack violated(C, oi, δi) then
+5:
+C ←local search (C, δi, oi)
+6:
+end if
+7: end for
+8: return C;
+to be present in its own separate cluster and sequentially pro-
+cesses the objective functions (Algorithm 1). This is achieved
+by employing a makeshift subroutine that processes the previ-
+ously formed clusters to satisfy the current objective. In each
+application of the makeshift, the goal is to obtain a set of clus-
+ters that do not violate the slack values of any of the processed
+objectives. The slack violated function calculates the
+objective value of the clustering and estimates if the corre-
+sponding slack is violated2. When any of the slack values are
+violated by the makeshift, the clusters are post-processed us-
+ing a local search algorithm to improve the violated objective
+function, without affecting the quality with respect to other
+objectives. The local search function aims to improve
+the solution by moving one node at a time from its original
+cluster to any other cluster and terminates when a solution
+that does not violate the slack is found or when any move-
+ment of the nodes does not result in an improvement. Zeus
+supports any combination of objectives since the makeshift is
+independent of the sequence of objectives considered.
+3.1
+Makeshift
+The makeshift is a critical component of Zeus in solving RL-
+MOC. Since the makeshift modiﬁes the clusters formed us-
+ing previously processed objective to satisfy the current ob-
+jective, they are naturally dependent on the objective func-
+tion for efﬁciency. It is relatively easier to design makeshifts
+for the classical clustering objectives such as K-center, K-
+median, and K-means. When using a combination of classical
+and ancillary clustering objectives, the makeshift for the an-
+cillary objective depends on the classical clustering objective
+as well. In the rest of the paper, we focus on three ancillary
+objectives that are widely used in real-world applications that
+beneﬁt from multiple objectives [Zhou et al., 2011], each in
+combination with the K-center objective. A brief description
+of how our makeshifts can be adapted for other classical clus-
+tering objectives is discussed in the appendix.
+k-Center
+It is one of the most widely studied objectives in the litera-
+ture [Vazirani, 2013], where the goal is to identify k nodes
+as cluster centers (say S, |S| = k) and assign each node to
+the closest cluster center such that the maximum distance of
+any node from its cluster center is minimized. The objective
+value is calculated as:
+okC(H, C) = max
+u∈V min
+v∈S d(u, v).
+2Since calculating the optimal objective value can be NP-hard,
+theoretical guarantees are leveraged to estimate the optimal value.
+Algorithm 2 makeshift RS(H, C)
+E′ ←φ, H′ ←(V, E′)
+for u ∈V do
+v ←argminv∈V {d(u, v) | (u, v) ∈E}
+E′ ←E′ ∪{(u, v)}
+end for
+E′ ←sortDescending(E′)
+for e ∈E′ do
+if E′ \ {e} is a valid edge cover then
+E′ ←E′ \ {e}
+end if
+end for
+C ←connected components(H′)
+return C;
+A simple greedy algorithm provides a 2-approximation for
+the k-center problem and it is NP-hard to ﬁnd a better approx-
+imation factor [Vazirani, 2013]. The greedy algorithm initial-
+izes each point to be in its own cluster and chooses the ﬁrst
+center randomly. In each subsequent iteration, all nodes are
+assigned to the already identiﬁed centers. The node which
+is farthest from the currently assigned center is selected as
+the new cluster center. The makeshift algorithm for k-center
+leverages this to identify the cluster centers. Whenever the in-
+put to k-center is a collection of clusters formed by previously
+processed objectives, the makeshift post-processes these clus-
+ters by reassigning nodes such that the set of nodes which
+were clustered together before processing k-center belong to
+the same cluster.
+Resource Sharing (RS)
+The objective in resource sharing, oRS, is to maximize the
+number of nodes that have at least one of its neighbors in the
+same cluster. The objective value is calculated as:
+oRS(H, C) = |{u : ∃v ∈C(u), (u, v) ∈E}|
+|V |
+.
+Clustering for RS is widely used in distributed computing and
+cache management where each compute node in the network
+is assigned to one of the caches [Chu et al., 2007].
+For the sake of clarity, we introduce the makeshift (Algo-
+rithm 2) assuming each node is in its own cluster but this can
+be modiﬁed to work with situations when there are multiple
+nodes clustered together. The makeshift ﬁrst iterates over V
+and constructs a subgraph H′ by considering the minimum
+weight edge for every node (Lines 2-5). The edges E′ are
+a valid edge-cover of the graph H (Lemma 3). The edges
+are sorted in decreasing order of their weights and the re-
+dundant edges are then removed, while ensuring that E′ is
+a valid edge-cover. The set of nodes that belong to the same
+connected component in H′ are considered to belong to the
+same cluster (Line 12). Hence the clusters generated by Algo-
+rithm 2 are star-shaped with the star centers acting as cluster
+centers and the maximum length of any path in H′ is two
+(Lemma 4). Algorithm 2 is highly efﬁcient with a run time
+polynomial in |E|, and hence O(|V |2) in the worst case.
+Lemma 3. Algorithm 2 produces optimal edge cover that
+minimizes the maximum weight of any edge in E′.
+
+================================================================================
+PAGE 4
+================================================================================
+
+Proof. To show that Algorithm 2 produces optimal edge
+cover that minimizes the maximum weight edge, we ﬁrst
+show that it produces a valid edge cover. The algorithm con-
+structs E′ with the minimum weight edge for all v ∈V (Lines
+3-5) and any redundant edge, which does not violate the edge
+cover condition, is removed (Line 6). Thus, E′ is a valid edge
+cover. We now prove by contradiction that E′ is optimal. Let
+E∗be an edge cover with a smaller value of the maximum
+weight edge. Hence, there exists an edge e=(u, v)∈E∗with
+d(u, v) < d(u′, v′), ∀(u′, v′) ∈E′. However, for the node
+u, the algorithm selected (u, v′) for the edge cover (Lines
+3-6), which we have shown to be a valid edge cover. Hence,
+d(u, v)≥d(u, v′) is a contradiction, proving that Algorithm 2
+produces optimal maximum edge cover.
+Lemma 4. The maximum length of any path in H′(V, E′),
+formed by Algorithm 2, is two.
+Proof. We prove by contradiction that the maximum
+path length in H′(V, E′) is two.
+Upon termination
+of the algorithm, let there exist a path P with edges:
+{(u1, u2), (u2, u3), (u3, u4), . . . , (ut, ut+1)} and t > 2. Re-
+moving the edge (u2, u3) from P would still result in an edge
+cover. However, Algorithm 2 evaluates every edge in E′ and
+only retains the edges if the edge cover is not violated (Lines
+9-13). Hence, this is a contradiction as the E′ \ {(u2, u3)}
+cannot be a valid edge cover. Hence, the maximum length of
+all paths in H′(V, E′) is two.
+The following theorem proves that the set of clusters re-
+turned by Algorithm 2 are optimal with respect to oRS and
+bounds the solution quality.
+Theorem 5. The clustering C returned by Zeus when O =
+⟨RS, kC⟩has objective values oRS(H, C) = OPTRS and
+okC(H, C) = 3 OPT⟨RS,kC⟩in the worst case, where OPTo
+is the optimal objective value for the objective function o.
+Proof. Let C = {C1, C2, . . . , Ck} be the clusters returned by
+Zeus with O = ⟨RS, kC⟩and C′ be the clusters generated on
+processing RS (and E′ be the edges in the edge cover). Since
+E′ is the optimal edge cover (by Lemma 3) and the pair of
+nodes that are connected in the edge cover are present in the
+same ﬁnal cluster, the objective value of C with respect to RS
+is the optimal objective value.
+Lemma 3 shows that the weight of any edge e ∈E′ is
+less than the maximum weight of an edge in the optimal
+solution. Hence, d(e) ≤OPTO, ∀e ∈E′ and Lemma 4
+guarantees that the clusters generated by RS are star-shaped.
+When Zeus processes k-center objective, the the distance be-
+tween any pair of points is less than 2OPTkC [Vazirani,
+2013]. Using the second property of LMOC, we know that
+2OPTkC ≤2OPTO. It then iterates over the leaves in the
+stars of C′ and assigns them to the same cluster as that of the
+center of its star in C. Using triangle inequality, the distance
+of these leaves from the center of their new cluster is less than
+the sum of ‘distance between the leaf and center of the star
+(say a)’ and ‘distance between center of the star and its clus-
+ter center (say b)’. Since (a) ≤OPTO and (b) ≤2OPTO.
+Hence, the maximum distance of any point from its cluster
+center is less than 3OPTO.
+Algorithm 3 makeshift F(H, C)
+1: for r∗= binary search in [0, max{d(u, v)}] do
+2:
+E′ ←φ
+3:
+for (u, v) ∈E do
+4:
+if d(u, v) ≤r∗then
+5:
+E′ ←E′ ∪(u, v)
+6:
+end if
+7:
+end for
+8:
+C ←Matching(G(V,E’))
+9: end for
+10: return C, E′;
+This shows that the slack is not violated for O = ⟨RS, kC⟩
+whenever δRS ≤1 and δkC ≥3. Additionally, δRS > 1
+is infeasible as the objective value can never be greater than
+the optimal value and δkC < 2 is also infeasible due to
+NP-hardness of approximating k-center problem. Hence, the
+slack is violated only when 2 ≤δkC ≤3 in which case the
+local search technique helps improve the solution.
+Fairness (F)
+Minimizing bias to improve fairness is gaining increased at-
+tention as it is critical for many real-world settings. However,
+fairness in clustering remains under-explored. Let each node
+in the graph H have a sensitive attribute, say color which can
+‘Blue’ (B) or ‘Purple’ (P). Given such a characteristic, recent
+work has focused on forming clusters such that every cluster
+has equal fraction of nodes with ‘Blue’ attribute [Chierichetti
+et al., 2017]. This is a form of group fairness, studied in the
+literature [Galhotra et al., 2017]. Another setting studied in
+the literature considers individual fairness, where two nodes
+possessing similar attributes but different color should not be
+discriminated [Galhotra et al., 2017]. We consider a fairness
+objective, oF , which ensures that each node from the minority
+group (say ‘Blue’) is matched to at least one neighbor from
+the majority group (‘Purple’) and all the matched pairs (de-
+noted by E′) belong to the same cluster. The objective value
+is calculated as:
+oF (H, C) = |{u :u∈B, (u, v)∈E′, v ∈C(u) ∩P}|
+|B|
+.
+Algorithm 3 describes the mechanism to match the nodes
+with ‘Blue’ color to the nodes with ‘Purple’ color. Let r∗
+denote the optimal value of the maximum distance between
+any pair of matched vertices. The optimal distance is initial-
+ized to the maximum distance between any pair of vertices,
+r∗= max(u,v)∈E{d(u, v)}, and is reﬁned iteratively. The al-
+gorithm constructs an unweighted bipartite graph with ‘Blue’
+nodes on one side (B) and ‘Purple’ on the other side (P) and
+a pair is connected if the corresponding edge distance is less
+than r∗. It then performs a maximum bipartite matching by
+adding a source node, s, and a sink node, t. The nodes in B
+are connected to s and the nodes in P are connected to t, with
+an edge of unit capacity. Executing bipartite matching on this
+instance guarantees a that every node in B is matched with
+some node in P. In each subsequent iteration, r∗is updated
+by performing binary search, which helps quickly identify the
+smallest r∗that guarantees ﬁnding an optimal matching.
+
+================================================================================
+PAGE 5
+================================================================================
+
+Theorem 6. The clustering C returned by Zeus when O =
+⟨F, kC⟩has objective values oF (H, C)
+=
+OPTF and
+okC(H, C) = 3 OPT⟨F,kC⟩in the worst case, where OPTo
+is the optimal objective value for the objective function o.
+Proof. Let C = {C1, C2, . . . , Ck} be the clusters returned by
+Zeus with O = ⟨F, kC⟩and C′ be the clusters generated on
+processing F (and E′ be the edges in the matching returned).
+Since E′ is the optimal maximum matching and the pair of
+nodes that are connected in the matching are present in the
+same ﬁnal cluster, the objective value of C with respect to F
+is the optimal objective value.
+Since we perform a binary search to identify the smallest
+value of r∗that returns the maximum matching, the weight
+of any edge e ∈E′ is not greater than the maximum weight
+of an edge in the optimal solution. Hence, d(e) ≤OPTO,
+∀e ∈E′. When Zeus processes k-center objective, the dis-
+tance between any pair of points is less than 2OPTkC [Vazi-
+rani, 2013]. Using the second property of LMOC, we know
+that 2OPTkC ≤2OPTO. It then iterates over the nodes in
+the components of C′ and assigns all matched nodes to the
+same cluster in C. Using triangle inequality, the distance of
+these leaves from the center of their new cluster is less than
+the sum of ‘distance between the leaf and center of the star
+(say a)’ and ‘distance between center of the star and its clus-
+ter center (say b)’. Since (a) ≤OPTO and (b) ≤2OPTO.
+Hence, the maximum distance of any point from its cluster
+center is less than 3OPTO.
+This shows that the slack is not violated for O = ⟨F, kC⟩
+whenever δF ≤1 and δkC ≥3. Additionally, δF > 1 is
+infeasible as the objective value can never be greater than
+the optimal value and δkC < 2 is also infeasible due to
+NP-hardness of approximating k-center problem. Hence, the
+slack is violated only when 2 ≤δkC ≤3 in which case the
+local search technique helps improve the solution.
+Team Formation (TF)
+This objective is motivated by applications that require form-
+ing teams (clusters) such that certain attributes (experts in dif-
+ferent ﬁelds) are equally represented across all clusters, ir-
+respective of their connectivity with other nodes. Consider
+a scenario where each node has an attribute X such that
+X(u) = True denotes that u is an expert in X, and a non-
+expert otherwise. We consider X to be a binary variable but
+it can be extended to work when there are multiple attributes,
+each having multiple values. The team formation objective
+aims to form clusters with equal fraction of experts; each
+cluster has (approximately) |X|
+k
+nodes from X, with X ⊆V
+denoting the experts. The objective value is:
+oT F (H, C) = maxC∈C |{u : u ∈C, X(u) = True}|
+minC∈C |{u : u ∈C, X(u) = True}| .
+In order to handle the team formation objective along with
+k-center objective, Algorithm 4 ﬁrst performs constrained k-
+center on the set of vertices that are experts, X(u) = True.
+This step ensures that the k clusters generated are of equal
+size. When X = V , this objective is equivalent to generating
+balanced clusters (example in Figure 1), for which the current
+Algorithm 4 makeshift TF (H, C, X ⊆V )
+1: C ←balanced k-center on X
+2: for u ∈V do
+3:
+v ←arg min{d(u, v) | v ∈X}
+4:
+C ←C ∪{u} | v ∈C
+5: end for
+6: return C;
+best solution is a 4-approximation of the clusters on V [Ding,
+2018]. Every node in V \ X is assigned to the cluster corre-
+sponding to the closest node in X. The time complexity of
+Algorithm 4 is O(|V |k).
+Theorem 7. The clustering C returned by Zeus when O =
+⟨TF, kC⟩has objective values oT F (H, C) = OPTT F and
+okC(H, C)=10 OPT⟨T F ,kC⟩in the worst case, where OPTo
+is the optimal objective value for the objective function o.
+Proof. First, we try to estimate the optimal distance of points
+in X from their corresponding centers. Then, we evaluate the
+distance of points in V \ X from their corresponding centers.
+Let C∗be the optimal set of clusters that optimize TF and
+kC objectives with the k-center objective value r∗. Hence the
+pairwise distance between any pair of nodes in X that belong
+to the same cluster is ≤2r∗. Restricting C∗to the set of
+nodes in X is a valid solution with respect to TF objective.
+Hence, the set of optimal clusters, on the nodes of X will
+have k-center objective value O ≤2r∗. Using latest result for
+balanced k-center problem, which is 4-approximation [Ding,
+2018], we get d(u, c(u)) ≤4O ≤8r∗, ∀u, c(u) ∈X, where
+c(u) is the center of the cluster corresponding u.
+Additionally, C∗ensures that ∀u ∈V \X, there exists some
+node in v ∈X having a distance less than 2r∗. Since Algo-
+rithm 4 identiﬁes the closest node in X (Line 3), d(u, v) ≤
+2r∗, u ∈V and v ∈X. Using triangle inequality, the dis-
+tance of any node v from the corresponding center is less than
+d(v, c(v)) ≤d(u, v) + d(u, c(u)) = 8r∗+ 2r∗= 10r∗.
+This shows that the slack is not violated for O = ⟨TF, kC⟩
+whenever δT F ≤1 and δkC ≥10. Furthermore, δT F > 1 is
+infeasible as the objective value cannot be greater than the
+optimal value and δkC < 2 is infeasible as it is NP-hard to
+get a better approximation [Vazirani, 2013]. In general, if an
+algorithm that guarantees α−approximation for equal cluster
+k-center algorithm can be devised, then Algorithm 4 is guar-
+anteed to provide an approximation ratio of 2α+2. Assigning
+a node v ∈V \ X to the closest cluster center improved the
+solution quality empirically, even though it does not alter the
+theoretical guarantee. We employ this optimization in our ex-
+periments.
+4
+Experimental Results
+We conduct extensive experiments to evaluate Zeus and the
+proposed makeshifts on three real world datasets with the
+objectives discussed in the earlier section. Fairness (F), re-
+source sharing (RS), and Team formation (TF) objectives are
+considered as o1 with K-center (KC) as o2, with the lexico-
+graphic order o1 > o2. The ⟨F, KC⟩objectives are eval-
+
+================================================================================
+PAGE 6
+================================================================================
+
+ 0
+ 0.1
+ 0.2
+ 0.3
+ 0.4
+ 0.5
+ 0.6
+ 0
+ 10 20 30 40 50 60 70 80
+(a) oF 
+oF
+Number of clusters
+OPTF
+ 0.75
+ 0.8
+ 0.85
+ 0.9
+ 0.95
+ 1
+ 0
+ 10 20 30 40 50 60 70 80
+(b) okC 
+okC
+Number of clusters
+Zeus
+ 0
+ 0.2
+ 0.4
+ 0.6
+ 0
+ 10
+ 20
+ 30
+ 40
+ 50
+ 60
+(c) oF - small dataset
+oF
+Number of clusters
+B1
+ 0.75
+ 0.8
+ 0.85
+ 0.9
+ 0.95
+ 1
+ 0
+ 10
+ 20
+ 30
+ 40
+ 50
+ 60
+(d) okC - small dataset
+okC
+Number of clusters
+B2
+MOC
+Figure 2: Solution quality of various approaches corresponding to fairness and k-center objectives, ⟨F, KC⟩.
+ 0
+ 2
+ 4
+ 6
+ 8
+ 10
+ 12
+ 14
+ 0
+ 5
+ 10
+ 15
+ 20
+ 25
+ 30
+ 35
+ 40
+(a) oTF
+oTF
+Number of clusters
+OptTF
+Zeus
+ 0.6
+ 0.65
+ 0.7
+ 0.75
+ 0.8
+ 0.85
+ 0.9
+ 0.95
+ 1
+ 0
+ 5
+ 10 15 20 25 30 35 40
+(b) okC
+okC
+Number of clusters
+B1
+B2
+Figure 3: Solution quality of various approaches correspond-
+ing to team formation and k-center objectives, ⟨TF, KC⟩.
+uated on the Pokec social network dataset3. The goal is to
+form clusters such that for every female in a cluster, there
+is at least one male neighbor in the same cluster, while op-
+timizing for K-center. The ⟨RS, KC⟩objectives are eval-
+uated on the academic conference dataset4, to identify con-
+ferences that can co-occur or be co-located. The ⟨TF, KC⟩
+objectives are evaluated on the adult dataset5. The goal is
+to form teams such that nodes with “tech-suppport” attribute
+are equally distributed across clusters, while optimizing for
+K-center. For the resource sharing application, the distances
+are estimated using an embedding in Euclidean space. For
+fairness and team formation, Jaccard distances are used.
+We compare the results produced by Zeus with that of three
+baselines: (B1) a greedy algorithm that optimizes o1 indepen-
+dently; (B2) optimizing k-center objective, o2 (using [Vazi-
+rani, 2013]); and (MOC) a greedy approach that optimizes
+for both the considered objectives, with equal weight to each
+objective. The results are compared across different value of
+k ≥2 and different slack values. Unless otherwise speciﬁed,
+all algorithms were implemented by us in Python using the
+networkx library on a 8GB RAM laptop and the reported re-
+sults are on 1000 nodes.
+4.1
+Discussion
+Solution Quality
+Figure 2 compares the performance of
+Zeus with the three baselines for O=⟨F, KC⟩with slack val-
+ues ∆= ⟨1, 3⟩(as guaranteed by Theorem 6). OptF denotes
+3https://snap.stanford.edu/data/soc-Pokec.html
+4https://core.ac.uk/services#dataset
+5https://archive.ics.uci.edu/ml/machine-learning-
+databases/adult/
+ 0.97
+ 0.975
+ 0.98
+ 0.985
+ 0.99
+ 0.995
+ 1
+ 0
+ 10 20 30 40 50 60 70 80
+(a) oRS
+oRS
+Number of clusters
+OptRS
+Zeus
+ 1
+ 1.05
+ 1.1
+ 1.15
+ 1.2
+ 1.25
+ 1.3
+ 1.35
+ 1.4
+ 1.45
+ 1.5
+ 0
+ 10 20 30 40 50 60 70 80
+(b) okC
+okC
+Number of clusters
+B1
+B2
+Figure 4: Solution quality of various approaches correspond-
+ing to resource sharing and k-center objectives, ⟨RS, KC⟩.
+ 0
+ 0.1
+ 0.2
+ 0.3
+ 0.4
+ 0.5
+ 0.6
+ 0
+ 10 20 30 40 50 60 70 80
+(a) oF
+oF
+Number of clusters
+<1,3>
+<0.5,2>
+ 0.7
+ 0.75
+ 0.8
+ 0.85
+ 0.9
+ 0.95
+ 1
+ 0
+ 10 20 30 40 50 60 70 80
+(b) okC
+okC
+Number of clusters
+B1
+B2
+Figure 5: Effect of slack on ⟨F, KC⟩.
+the optimal fairness objective value on the Pokec dataset. It is
+evident that Zeus achieves optimal value for fairness and its
+performance with respect to o2 is closer to that of B2, which
+optimizes for o2 alone. The MOC baseline (MOC) did not
+ﬁnd clusters even after 24 hours on this problem. Therefore,
+we compare its results on a smaller subset of this dataset with
+100 nodes (3c, 3d). MOC performs well for k-center objec-
+tive but signiﬁcantly compromises the solution quality for o1.
+Figure 3 shows results for O = ⟨TF, KC⟩with slack val-
+ues ∆= ⟨1, 10⟩(as guaranteed by Theorem 7). OptT F de-
+notes the optimal team formation objective value on the adult
+dataset. Zeus performs similar to OptT F for all values of k
+and B2 provides solutions that are far from optimal for oT F .
+For the KC objective, B2 performs better than Zeus, as ex-
+pected, and Zeus is better than B1. Although the worst case
+approximation guarantee of Zeus is 10 times worse than that
+of the optimal (Thrm. 7), it performs better in practice. Fig-
+ure 4 shows the results for O = ⟨RS, KC⟩with slack values
+∆= ⟨1, 3⟩(as guaranteed by Theorem 5). OptRS denotes
+the optimal resource sharing objective value on the confer-
+
+================================================================================
+PAGE 7
+================================================================================
+
+ence dataset. It is evident that Zeus performs consistently
+better than the baselines for all values of k.
+MOC did not converge on the full dataset for the team for-
+mation and resource sharing objectives but the results on 100
+nodes were similar to that of fairness. Overall, Zeus consis-
+tently performs better than all three baselines, on all data sets
+in our experiments and for all values of k. These experiments
+demonstrate the effectiveness of Zeus in optimizing multiple
+objectives, given a lexicographic order.
+Slack Altering the slack from ⟨1, 3⟩to ⟨0.5, 2⟩improves the
+performance of Zeus on oKC. Zeus performs similar to B2 on
+oKC, while performing better than B2 on oF (Figures 6a, 6b).
+For the sake of consistency, we consider only feasible slack
+values. This demonstrates that by increasing the slack corre-
+sponding to o1, clustering with respect to lower-priority ob-
+jectives can be improved. Similar results were observed for
+O=⟨TF, KC⟩and O=⟨RS, KC⟩.
+Runtime In our experiments, the run time of Zeus is linear
+in k and Zeus took at most 30 minutes to form clusters for all
+values of k and across all datasets.
+5
+Conclusion and Future Work
+We introduce the relaxed multi-objective clustering, a general
+model for clustering with multiple objectives, given a lexico-
+graphic order and slack. By altering the slack and the lex-
+icographic order, a wide range of real-world problems can
+be efﬁciently modeled using RLMOC. We also present Zeus,
+an efﬁcient algorithm that processes the different objective
+functions sequentially and leverages a makeshift subroutine
+to modify the clusters for a particular objective. Theoretical
+properties are discussed for the three makeshifts described in
+the paper. Our empirical results show that Zeus effectively
+optimizes the objectives, in terms of solution quality and run
+time. Identifying makeshift for various other objectives is an
+interesting problem for future work.
+References
+[Chen et al., 2011] Wen-Yen Chen, Yangqiu Song, Hongjie
+Bai, Chih-Jen Lin, and Edward Y. Chang. Parallel spectral
+clustering in distributed systems. IEEE transactions on
+pattern analysis and machine intelligence, 33(3):568–586,
+2011.
+[Chierichetti et al., 2017] Flavio Chierichetti, Ravi Kumar,
+Silvio Lattanzi, and Sergei Vassilvitskii. Fair clustering
+through fairlets. In Advances in Neural Information Pro-
+cessing Systems, 2017.
+[Chu et al., 2007] Rui Chu, Nong Xiao, and Xicheng Lu. A
+clustering model for memory resource sharing in large
+scale distributed system. In Proceedings of the IEEE Inter-
+national Conference on Parallel and Distributed Systems,
+2007.
+[Ding, 2018] Hu Ding. Faster balanced clusterings in high
+dimension. CoRR, 2018.
+[Farhadi et al., 2012] Farnoush Farhadi, Elham Hoseini, Sat-
+tar Hashemi, and Ali Hamzeh.
+Teamﬁnder:
+A co-
+clustering based framework for ﬁnding an effective team
+of experts in social networks. In Proceedings of the 12th
+IEEE International Conference on Data Mining Work-
+shops, 2012.
+[Galhotra et al., 2017] Sainyam Galhotra, Yuriy Brun, and
+Alexandra Meliou. Fairness testing: Testing software for
+discrimination. In Proceedings of the 11th Joint Meeting
+on Foundations of Software Engineering, 2017.
+[Handl and Knowles, 2007] Julia
+Handl
+and
+Joshua
+Knowles.
+An evolutionary approach to multiobjec-
+tive clustering.
+IEEE Transactions on Evolutionary
+Computation, 11(1):56–76, 2007.
+[Haraty et al., 2015] Ramzi
+A.
+Haraty,
+Mohamad
+Dimishkieh, and Mehedi Masud.
+An enhanced k-
+means clustering algorithm for pattern discovery in
+healthcare data.
+International Journal of Distributed
+Sensor Networks, 2015.
+[Jain et al., 1999] Anil K. Jain, M. Narasimha Murty, and
+Patrick J. Flynn. Data clustering: A review. ACM Com-
+puting Surveys, 31(3):264–323, 1999.
+[Jiamthapthaksin et al., 2009] Rachsuda
+Jiamthapthaksin,
+Christoph F. Eick, and Ricardo Vilalta.
+A framework
+for multi-objective clustering and its application to
+co-location mining. In Proceedings of the International
+Conference on Advanced Data Mining and Applications,
+2009.
+[Kumar et al., 2016] Dheeraj Kumar, Huayu Wu, Yu Lu,
+Shonali Krishnaswamy, and Marimuthu Palaniswami. Un-
+derstanding urban mobility via taxi trip clustering. In Pro-
+ceedings of the 17th IEEE International Conference on
+Mobile Data Management, 2016.
+[Law et al., 2004] Martin H.C. Law, Alexander P. Topchy,
+and Anil K. Jain. Multiobjective data clustering. In Pro-
+ceedings of the IEEE Conference on Computer Vision and
+Pattern Recognition, 2004.
+[Pizzuti, 2018] Clara Pizzuti. Evolutionary computation for
+community detection in networks:
+A review.
+IEEE
+Transactions on Evolutionary Computation, 22(3):464–
+483, 2018.
+[Rangcheng et al., 2001] Jia Rangcheng, Ding Yuanyao, and
+Tang Shaoxiang. The discounted multi-objective markov
+decision model with incomplete state observations: lexico-
+graphically order criteria. Mathematical Methods of Op-
+erations Research, 2001.
+[Saha et al., 2018] Sriparna Saha, Sayantan Mitra, and Ste-
+fan Kramer.
+Exploring multiobjective optimization for
+multiview clustering. ACM Transactions on Knowledge
+Discovery from Data (TKDD), 12(4):44, 2018.
+[Saisubramanian et al., 2015] Sandhya
+Saisubramanian,
+Pradeep Varakantham, and Hoong Chuin Lau. Risk based
+optimization for improving emergency medical systems.
+In Proceedings of the 29th AAAI Conference on Artiﬁcial
+Intelligence, 2015.
+[Vazirani, 2013] Vijay V. Vazirani.
+Approximation Algo-
+rithms. Springer Science & Business Media, 2013.
+
+================================================================================
+PAGE 8
+================================================================================
+
+[Veldt et al., 2018] Nate Veldt, David F. Gleich, and An-
+thony Wirth. A correlation clustering framework for com-
+munity detection. In Proceedings of the 27th Conference
+on World Wide Web (Web Conference), 2018.
+[Wray et al., 2015] Kyle Hollins Wray, Shlomo Zilberstein,
+and Abdel-Illah Mouaddib. Multi-objective MDPs with
+conditional lexicographic reward preferences.
+In Pro-
+ceedings of the 29th Conference on Artiﬁcial Intelligence,
+2015.
+[Zhou et al., 2011] Aimin Zhou, Bo-Yang Qu, Hui Li, Shi-
+Zheng Zhao, Ponnuthurai Nagaratnam Suganthan, and
+Qingfu Zhang. Multiobjective evolutionary algorithms: A
+survey of the state of the art. Swarm and Evolutionary
+Computation, 1(1):32–49, 2011.
+A
+Modiﬁcation of Objectives
+In this section, we describe variations of resource sharing and
+fairness objective functions and how the proposed makeshifts
+can be modiﬁed to work for these new objectives.
+Resource Sharing (RS). The RS objective function de-
+scribed in Sec 3.1 tries to ensure that every node has at least
+one neighbor in the same cluster. A generalization of RS con-
+siders a scenario where every node has at least γ neighbors in
+the same cluster. Let r∗denote the optimal value of the max-
+imum distance between any pair of matched vertices. The
+optimal distance is initialized to the maximum distance be-
+tween any pair of vertices, r∗= max(u,v)∈E{d(u, v)}, and
+is reﬁned iteratively. In order to account for this modiﬁed ob-
+jective, we can modify Algorithm 2 such that the edges with
+weight more than r∗are pruned. If the graph formed by resid-
+ual graphs is a valid edge cover where each node has degree
+more than γ, then r∗is valid. In each subsequent iteration, r∗
+is updated by performing binary search, which helps quickly
+identify the smallest r∗that guarantees ﬁnding a valid edge
+cover.
+Fairness. The fairness objective can be modiﬁed to handle
+applications where the goal is to match α members of minor-
+ity group to β members of majority group. Another modiﬁ-
+cation is to consider more than two groups of members and
+the goal is be to construct a matching between all pairs of
+such groups. These variations can he handled easily by the
+makeshift described in Section 3.1 that calculates b-matching
+for the nodes in the dataset. Figure 6 demonstrates the behav-
+ior of Zeus on the modiﬁed fairness objective where 2 nodes
+from B are matched with 2 nodes of P.
+B
+Makeshift for Other Classical Clustering
+Objectives
+Section 3.1 in the main paper describes the makeshifts for
+different set of objectives studied in the literature, when
+employed along with k-center objective. We now describe
+the variation of all these objectives for k-median objective.
+The algorithm proposed by Vazirani et al.
+(2013) is one
+of the popularly used approaches for performing k-median
+(kM) clustering. This algorithm can be used as the makeshift
+ 0
+ 0.02
+ 0.04
+ 0.06
+ 0.08
+ 0.1
+ 0.12
+ 0.14
+ 0
+ 5
+ 10 15 20 25 30 35 40
+(a) oF
+oF
+Number of clusters
+Zeus
+ 0.8
+ 0.85
+ 0.9
+ 0.95
+ 1
+ 0
+ 5
+ 10 15 20 25 30 35 40
+(b) okC
+okC
+Number of clusters
+B1
+B2
+Figure 6: Results on modiﬁed Fairness objective.
+for kM. We show ways to adapt the makeshift with respect
+to resource sharing, fairness, and team formation objectives
+when applied along with k-median objective.
+Resource Sharing. The makeshift proposed in Sec 3.1 for
+resource sharing and k-center works well for the k-median
+objective as well. This is because the algorithm returns the
+optimal edge-cover, which minimizes the maximum weight
+of any edge in the edge cover along with the sum of weights
+of edges in the cover.
+Fairness. The makeshift proposed in Sec 3.1 for fairness
+and k-center can be modiﬁed to work with the k-median
+objective. The same algorithm works for k-median with a
+slight modiﬁcation that all edges (u, v) are considered while
+computing the matching and the weight on each edge d(u, v)
+acts as the cost of the edge. With this construction of the
+bipartite graph, the minimum cost matching is generated.
+This matching guarantees that the total distance between any
+pair of matched vertices in minimized.
+Team Formation. Instead of running k-center algorithm on
+the set of nodes in X, we run the k-median algorithm and the
+makeshift works the same way as described in Algorithm 4.

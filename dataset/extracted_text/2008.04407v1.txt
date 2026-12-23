@@ -1,0 +1,656 @@
+PAPER ID: 2008.04407v1
+NUMBER OF PAGES: 6
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Fault-Tolerant Control of Degrading
+Systems with On-Policy Reinforcement
+Learning
+Ibrahim Ahmed ∗Marcos Quiones-Grueiro ∗Gautam Biswas ∗
+∗Institute of Software Integrated Systems, Vanderbilt University,
+Nashville, TN, USA (e-mail: ibrahim.ahmed@vanderbilt.edu,
+marcosqg88@gmail.com, gautam.biswas@vanderbilt.edu).
+Abstract: We propose a novel adaptive reinforcement learning control approach for fault
+tolerant control of degrading systems that is not preceded by a fault detection and diagnosis
+step. Therefore, a priori knowledge of faults that may occur in the system is not required. The
+adaptive scheme combines online and oﬄine learning of the on-policy control method to improve
+exploration and sample eﬃciency, while guaranteeing stable learning. The oﬄine learning phase
+is performed using a data-driven model of the system, which is frequently updated to track the
+system’s operating conditions. We conduct experiments on an aircraft fuel transfer system to
+demonstrate the eﬀectiveness of our approach.
+Keywords: Fault tolerance, Reinforcement learning, Neural networks, Control system design,
+Machine learning
+1. INTRODUCTION
+All systems are susceptible to degradation of components
+during system operation. With time, the degradation
+may increase to start impacting system operations. Fault-
+tolerant control (FTC) is deﬁned as the ability of a system
+to continue operation under faulty conditions (Blanke
+et al., 1997). The performance may be sub-optimal but the
+system degrades gracefully, and catastrophic failures are
+avoided. FTC systems are being applied to a wide range of
+industrial and transportation applications, primarily due
+to increased safety and reliability demands (Zhang and
+Jiang, 2008).
+Blanke et al. (1997) surveys the architecture of traditional
+FTC systems with two components: (1) detection and di-
+agnosis systems, and (2) accommodation of faults to avoid
+complete system failures. Fail-safe systems are diﬀerent
+from FTC systems because they introduce component re-
+dundancies to prevent failure conditions from occurring in
+the ﬁrst place. Thus, FTC approaches work to mitigate the
+eﬀects of faults after they occur, and require comparatively
+fewer hardware add-ons to the system.
+Noura et al. (2000) discusses FTC for sensor and actuator
+faults. For sensor faults, the controller does not respond,
+as the fault only impacts the perception of state. For
+actuator faults, the control law has to be modiﬁed. In both
+cases, accurate fault detection and diagnosis methods are
+required. In (Zhang and Jiang, 2003; Jiang and Zhang,
+2006), performance degraded reference models are used
+to develop a FTC system. Once a fault is diagnosed, a
+reference model matching the fault signature is employed
+for control. This can be applied to progressively degrading
+systems by generating reference models corresponding to
+various levels of degradation. This approach, however,
+requires a priori knowledge of possible faults as well as
+a set of accurate system models for diﬀerent degrading
+conditions.
+Reinforcement learning (RL)-based control is an active
+area of research. RL relies on feedback from past expe-
+riences to generate future control actions in an automatic
+fashion. It has been applied to robotics (Kober et al.,
+2013), board games (Silver et al., 2018), and smart build-
+ings (Naug et al., 2019). Lewis et al. (2012) discusses RL
+methods to design optimal and adaptive controllers. Adap-
+tive controllers learn from a system model on the ﬂy, but
+at the cost of true optimality in control. Liu et al. (2016)
+focuses on speeding neural network training so the data-
+driven system model can be updated regularly in response
+to faults. Responses to incipient and abrupt faults are
+demonstrated for a non-linear system. Zhao et al. (2017)
+develops an RL-based fault-tolerant controller for actuator
+faults. A cost function is formulated by combining two
+terms: the cumulative sum of the eﬀect of actuator faults
+on system’s performance, and the eﬀort of the control
+action over time. Overall, the goal is to minimize the cost
+function over the possible action space.
+In our previous work, Ahmed et al. (2018), we developed a
+RL-based fault-tolerant controller to accommodate abrupt
+faults. Faults were simulated on a fuel transfer system
+of a C-130 aircraft. A value iteration algorithm was used
+with a polynomial action-value function to derive a con-
+trol policy. The controller showed better robustness to
+Gaussian sensor noise in comparison to model-predictive
+control (MPC). The proposed algorithm learned a policy
+oﬄine with a priori knowledge of faults applied to a system
+model.
+In this work, we extend our previous work and develop
+an online adaptive RL control algorithm for degrading
+arXiv:2008.04407v1  [eess.SY]  10 Aug 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+systems with the goal of extending remaining useful life of
+a system, or providing suﬃcient time to continue degraded
+but safe operations till the system undergoes maintenance.
+Online RL-based control oﬀers several advantages. By
+learning from past experience, it can adapt to changing
+system dynamics without changing design-time parame-
+ters, unlike classic control approaches like proportional
+integral derivative (PID) control. Moreover, compared to
+MPC schemes, a complex non-linear and non-convex opti-
+mization problem does not have to be solved online. This
+implies that the computational power required may be
+signiﬁcantly less for RL-based control approaches during
+online operation.
+The main contributions of this paper are the following:
+(1) the use of RL to learn a fault-tolerant controller that
+does not require a priori knowledge of faults, or a fault
+detection and diagnosis step; and (2) the combination of
+online and oﬄine policy learning to improve exploration
+and sample eﬃciency while guaranteeing stable learning.
+We demonstrate the eﬀectiveness of the proposed approach
+by applying it to a complex non-linear system under
+diﬀerent degrading conditions. We believe that this is a
+ﬁrst application of an online/oﬄine RL control scheme to
+FTC.
+The paper is organized as follows. First, the RL principles
+and the learning algorithm employed in this work are
+described. Then, the physics-based hybrid model of the
+operations for an aircraft fuel transfer system is presented.
+We devise methods for seeding diﬀerent incipient faults
+into the system. This is followed by a description of
+the FTC controller design using a mixed learning RL
+approach. The experiments and results are presented next
+to demonstrate empirically how the proposed controller
+adapts to diﬀerent incipient fault scenarios. In the last
+section, we present the conclusions and directions for
+future work.
+2. REINFORCEMENT LEARNING
+Reinforcement learning (RL) straddles the divide between
+supervised and unsupervised learning. In RL, unlike su-
+pervised learning, there are no solutions to learn from.
+However, a feedback or reward signal is provided for each
+(input, output) pair, such that a mapping can be created
+between inputs and outputs, from which the highest total
+reward can be learned over time.
+An RL problem comprises of a controller (or an agent) and
+a system (or the environment). The controller can perceive
+the state of the system (xt ∈X). The controller acts on the
+system by generating an action (ut). The system responds
+by evolving its state (xt+1) and generating a reward (or
+feedback) signal (rt+1). This cycle of perception, action,
+and reward completes a single interaction which is typi-
+cally called experience. An episode in RL lasts from an
+initial state and ends when some terminal condition is
+reached.
+The goal of RL is to derive an optimal policy π∗. A policy
+function maps a state to an action π : x →u. An optimal
+action is one such that the total expected future rewards
+are maximized. The total expected future reward from a
+state under an optimal policy is deﬁned as its true value
+V ∗(x). Delayed rewards may be discounted by a factor
+γ ∈[0, 1] to emphasize immediacy.
+V ∗(xt) = max
+u (E[r + γV ∗(xt+1)])
+(1)
+The return of a state x0 under any policy Rπ(x0) is the
+cumulative discounted reward by following that policy
+from that state. The expected return under a policy is
+the estimated value of a state.
+Rπ(xt) =
+X
+t
+(γtrt+1), V π(xt) = E[Rπ(xt)]
+(2)
+In policy gradient algorithms (Sutton et al., 2000), the
+policy function is parameterized πθ(x) : x →u and learned
+through gradient ascent on the expected returns. The
+magnitude of change in policy parameters from previous
+version θk to the next θk+1 is governed by the step size α.
+θk+1 = θk + α∇θE[V πθ(x)]
+(3)
+Proximal Policy Optimziation (PPO)
+PPO is a policy gradient algorithm that can be used for
+systems with either discrete or continuous action spaces
+(Schulman et al., 2017). PPO is an actor-critic algorithm,
+where the policy function πθ(x) and value function Vθ(x)
+are both parametrized. By modeling V π(x), the algorithm
+does not need to play out multiple trajectories of a policy
+to estimate a state’s value. PPO can be classiﬁed as an on-
+policy reinforcement learning method because the updates
+of the policy are based on the experiences collected under
+the up-to-date policy. Learning through policy gradient
+methods is challenging because they are sensitive to the
+choice of update step size, i.e. too small a step makes
+convergence extremely slow (requiring thousands of inter-
+actions with the environment), and too big a step makes
+them prone to divergence. Thus, researchers have sought
+strategies to make the step size sensitive to the learning
+process. This is the idea behind PPO. PPO diﬀerentiates
+itself from other on-policy, policy gradient algorithms like
+Trust Region Policy Optimization (TRPO) by having a
+computationally simpler estimation of the step size.
+PPO includes mechanisms to constrain the update step
+size while using ﬁrst-order optimizers, like the gradient
+descent method, by formulating the following objective
+function:
+θk+1 = arg max
+θ
+Ex,u∼πθk [L(x, u, θ, θk)] s.t.
+L(x, u, θ, θk) = min
+"
+(Rπθk (x)−Vθk(x)) · πθ(u|x)
+πθk(u|x),
+(Rπθk (x)−Vθk(x)) · clip
+ πθ(u|x)
+πθk(u|x), 1 −ϵ, 1 + ϵ)
+#
+,
+(4)
+where ϵ, called the penalty coeﬃcient, is the hyper-
+parameter that controls how much the new policy is al-
+lowed to diﬀer from the old one. If the probability ratio
+between the new policy and the old policy falls outside
+
+================================================================================
+PAGE 3
+================================================================================
+
+the range [(1 −ϵ), (1 + ϵ)] then the clip function is applied
+to cut-oﬀthe update step size.
+Oﬀ-policy and On-policy updates
+For learning a control policy, the choice of oﬀ-policy versus
+on-policy updates is related to the bias-variance trade-
+oﬀ(Sigaud and Stulp, 2019). Oﬀ-policy RL algorithms,
+such as those based on Q-learning, perform policy updates
+by reusing samples from previously collected experiences
+generated by a diﬀerent policy, which are typically stored
+in a replay buﬀer. Oﬀ-policy updates allow for greater
+exploration of states, but such updates introduce a bias,
+especially for time-varying systems, where the experiences
+used for the updates may have been generated under a
+diﬀerent operating condition for the system. The bias
+in the update step can make the policy sub-optimal or
+even divergent. Conversely, on-policy RL algorithms allow
+for more stable learning. However, they are less sample
+eﬃcient since more interactions with the environment are
+required to converge.
+Oﬄine and online updates
+In this paper we propose a mixed learning scheme. We
+employ a data-driven model of the system. The same
+on-policy learning algorithm (PPO) is used to improve
+the current policy but the interactions are performed
+oﬄine with the system’s model periodically to improve
+the exploration process. The model is updated (relearned)
+at frequent periodic intervals to reﬂect changes in the
+system as it degrades over time. Employing a model as an
+oﬄine environment allows the controller more interactions
+to experience system behavior and feedback. Thus, it is
+more sample eﬃcient.
+3. FUEL TRANSFER SYSTEM
+This section describes the operations of a simpliﬁed fuel
+transfer system for C-130 cargo planes (see Fig. 1) that
+we use for our case study. The system comprises of six fuel
+tanks, three on either side of the fuselage. The geometry
+of tanks is assumed to be identical with a cross section
+c. Under normal operations the fuel in the tanks on each
+side are pumped into the corresponding engines. All six
+tanks are also connected to each other through a common
+fuel conduit, and ﬂows between the tanks are controlled
+by valves. The fuel exchange between tanks, when the
+corresponding valves are open, is governed by the pressure
+diﬀerential between the tanks. An optimal distribution of
+fuel maintains the centre of gravity in the aircraft, while
+keeping the mass distributed across the fuel tanks for
+stability.
+During operation, the pumps maintain a ﬂow rate from the
+active tanks based on the fuel demand of the engines. The
+transfer paradigm ﬁrst delivers fuel from the two innermost
+tanks to the engines, and then switches to the outer tanks.
+Valves are only opened to transfer fuel to the engines
+or to redistribute fuel between tanks through the shared
+conduit. The ﬂow rate from and into tanks is governed
+by the gravitational potential of fuel and the resistance of
+valves. When valves are opened, the tank with the highest
+potential becomes the ﬂow source, while the remainder of
+tanks with valves open become sinks. The ﬂow rate into
+Fig. 1. Simpliﬁed fuel system schematics. The controller
+manages valves and can observe fuel tank levels. Net
+outﬂow to engines via pumps is controlled indepen-
+dently. Pumps drain tanks innermost ﬁrst.
+sinks is proportional to the potential diﬀerence with the
+source and inverse of the valve resistance along the ﬂow
+path. The ﬂow rate from each source tank is proportional
+to the inverse of its valve resistance.
+The state x of the system is described by six fuel tank
+levels. The action space u is six-dimensional and binary,
+corresponding the status of each valve. A “0” means closed
+and a “1” means open.
+Multiple degradation points are present in the fuel transfer
+system. Valve resistances rv in tanks can increase due
+to deposition of residue over time. Pumping capacity of
+engines p can deteriorate over time due to wear and tear
+of the pumps. Similarly fuel demand d of the engines
+can increase unevenly as the engines age and become
+more ineﬃcient. Unless the nominal control paradigm is
+modiﬁed, this will also cause fuel imbalance.
+In this paper, as an approximation, system degradation
+is modeled as a linear function of time. Degradation is
+modeled separately for engines and tanks. The degradation
+factors for engines and tanks (DE, DT ) are the time it
+takes for a particular system parameter to increase by a
+100% (rv, d) or decrease by a 100% (p) from its initial
+nominal value.
+4. APPROACH
+The control loop is discussed in this section. This paper
+proposes an on-policy reinforcement learning-based con-
+trol loop with a mixed learning scheme. The control policy
+is updated based on interactions with the real system
+(online). Intermittent periods of oﬄine updates are also
+carried based on interactions with a data-driven model of
+the degrading system. The model is periodically updated
+to account for changing conditions in the system due to
+degradation. The controller logic is presented in Algorithm
+1, with the overview illustrated in ﬁgure 2.
+During operation, the controller for the fuel transfer sys-
+tem follows the derived policy function. Each interaction
+is cached. After tupdate interactions, the policy function
+is updated online. After an interval tonline interactions, a
+data-driven model of the system is learned from cached
+experience. Oﬄine, the controller updates its policy using
+the model for toffline interactions.
+Using an oﬄine learning phase addresses the problem of
+sample ineﬃciency of on-policy reinforcement learning al-
+gorithms. This is due to two reasons: (1) during operation,
+
+================================================================================
+PAGE 4
+================================================================================
+
+Fig. 2. An overview of the proposed approach. The con-
+troller learns from the system and its data-driven
+model model to improve sample eﬃciency. Online
+control may proceed while the controller trains oﬄine
+on the model in the background.
+the size of experience of on-policy controllers is limited
+by the frequency of interactions with the system; and (2)
+on-policy controllers, by design, are restricted to applying
+a single policy during learning and operation. Therefore,
+they cannot beneﬁt from sampling alternative behaviours.
+Given the availability of an accurate model of the system,
+the controller is free to interact at a frequency of its
+choosing, bounded by two criteria: (1) that a dynamic
+model of the system is suﬃciently accurate to derive an
+“optimal” policy −degradation of components in the
+system may cause the model to become inaccurate, so the
+model is re-learnt at frequent periodic intervals. And (2)
+computational resources.
+A fully connected neural network is employed as a system
+model. The next state of the system solely depends on its
+current state and action taken. The sampling frequency of
+the data is high enough to capture system dynamics and
+there are no time delays. Furthermore, the state and action
+spaces are compact. This satisﬁes the requirements of
+the universal approximation theorem for neural networks
+(Cybenko (1989)).
+5. EXPERIMENTS
+5.1 Environment Formulation
+The fuel transfer model is considered as the controller’s
+environment. An episode begins when the fuel tanks are
+at capacity, i.e., at the beginning of an aircraft ﬂight, with
+the assumption that the system is operating nominally.
+The episode ends when total fuel in the tanks is less than
+the total demand from engines, implying that the pilot
+would have maneuvered the aircraft to land just before this
+situation occurred, which would cause the aircraft to crash.
+The environment is run for 10 intervals of tonline = 512
+steps each. A single interval contains multiple episodes.
+After each interval, the system is degraded. For oﬄine
+learning, the controller interacts with the model for an
+interval of toffline = 2048 steps.
+The objective of the controller is to maintain aircraft
+stability (i.e., center of gravity) even under degrading fault
+conditions in the aircraft. The reward function, deﬁned in
+equation 5, is comprised of three variables: (1) centre of
+gravity (rcg), (2) variance of fuel distribution rvar, and
+(3) the proportion of open valves (ru). A centre of gravity
+Algorithm 1 Proposed reinforcement learning-based con-
+trol loop.
+Require: tonline
+▷Duration of online control
+Require: toffline
+▷Duration of oﬄine learning
+Require: tanks, engines degradation factors
+Require: oﬄine ∈True, False
+1: initialize policy function π, system model
+2: loop
+3:
+degrade system
+4:
+for t = 0 to tonline do
+5:
+Apply control action u = π(x) from state
+6:
+Cache experience (states, actions, rewards)
+7:
+if
+mod t, tupdate = 0 then
+8:
+Update policy π given system
+9:
+end if
+10:
+end for
+11:
+if oﬄine=True then
+12:
+Update system model from cache
+13:
+Clear cache
+14:
+for t = 0 to toffline do
+15:
+Apply control action u = π(x)
+16:
+if
+mod t, tupdate = 0 then
+17:
+update policy π given system model
+18:
+end if
+19:
+end for
+20:
+end if
+21: end loop
+close to the longitudinal axis of the aircraft contributes
+to lateral stability. Similarly, concentration of mass about
+the wing tips for forward-swept wings makes the plane
+more stable (Goraj and Zakrzewski (2005)). Finally, it is
+desirable to have a minimal number of valves open for fuel
+transfer so that ﬂuid mass does not shift when a plane
+maneuvers in air. Fuel tanks were assumed to be equally
+spaced, unit distance apart from each other about the
+fuselage axis. The moment arms of fuel tanks are given
+by m = (−3, −2, −1, 1, 2, 3).
+The reward function (equation 5) prioritizes a neutral
+centre of mass. ⊙denotes the Hadamard product. Only
+when centre of mass is close to the axis is the variance of
+fuel distribution rewarded. Figure 3 illustrates how reward
+changes over an episode.
+rcg =
+X
+(x ⊙c ⊙m)/(x · c)
+rvar = varx⊙c(x ⊙c ⊙m)
+ru = ¯u
+r =
+
+1 −
+|rcg|
+max m
+
+· rvar −ru
+(5)
+5.2 Data-driven System Model
+A hyperparameter grid search was conducted to obtain
+the most accurate model architecture for the fault-free
+fuel transfer system. Training data was generated from the
+model for 50 episodes. Random actions were chosen, which
+persisted for at most half an episode length. We noted that
+increasing the width of networks improved performance
+more than increasing depth. The best performance model
+had 2 hidden layers of 64 units each with Rectiﬁed Linear
+Unit (ReLU) activations. It was trained with an Adam
+
+================================================================================
+PAGE 5
+================================================================================
+
+Fig. 3. Comparison of rewards per step over an episode
+between nominal and degraded operation with open
+and closed valves. The left-most engine is degraded.
+This causes fuel on left tanks to drain faster. As the
+centre of gravity shifts to the right, the contribution
+of variance is scaled down.
+optimizer learning algorithm with early stopping and a
+learning rate of 10−3. A coeﬃcient of determination of
+0.996 was achieved with cross-validated data. Models used
+in the following experiments were initialized to the learned
+parameters from this model.
+5.3 A single fault: engine degradation
+For the trial, a degrading fault was introduced in the left-
+most engine, (E1) with degradation factor DE[E1] = 20.
+The system degraded linearly with each interval.
+Figure 4 illustrates controller performance under progress-
+ing degradation over multiple intervals. When all valves
+are closed, the fuel distribution is no longer symmetric
+and the centre of gravity shifts to the right. Average re-
+wards per step rapidly decline with increasing degradation.
+However, fuel does not freely ﬂow between tanks, so the
+variance remains large, hence the high initial rewards when
+faults are minor. When all valves are open, fuel is able to
+freely move between tanks. The distribution of fuel is kept
+symmetric about the longitudinal axis. This also means
+that fuel rushes to median tanks as they drain ﬁrst. This
+is penalized by the variance term rvar in the reward.
+Figure 5 shows control actions over one episode at the
+highest degradation. The RL agent maintains a better
+balance than when all valves are open or closed at high
+levels of degradation. Valves open for tanks on the opposite
+side to equalize fuel distribution, as incentivized by rcg.
+Of note is how tank 5’s valve is primarily opened up to
+transfer fuel to tank 3 (Open valves are illustrated by the
+white spaces in the tank level plots in ﬁgure 5). This allows
+tank 6 to maintain its fuel mass and earn the reward rvar
+for a high distribution variance.
+5.4 Multiple faults: Engine and tank degradation
+Another trial was carried out where the leftmost engine
+was degraded the same as before. Additionally the valves
+and resistances for tanks 5 and 6 were degraded with a
+factor DT [T5, T6] = 20. Figure 4 shows that the diﬀerence
+in performance between online-only and online+oﬄine
+control schemes is less noticeable under multiple faults,
+but still outperforms baseline.
+Fig. 4. Average rewards per time step for each online
+interval as system progressively degrades under a
+single (top) and multiple (bottom) faults.
+Fig. 5. Control of fuel tanks when the leftmost engine is
+degraded.
+Fig. 6. Control of fuel tanks when the leftmost engine and
+two right tanks are degraded.
+5.5 Aggregate performance
+20 trials were carried out and the results averaged. For
+each trial, a valve and and an engine pump (chosen
+randomly) were assigned a degradation factor between
+[10, 30]. Figure 7 shows aggregate performance. Rewards
+earned by RL control do not show deterioration as degra-
+dation increases. RL control with oﬄine learning consis-
+tently outperforms other approaches.
+6. CONCLUSION
+The fault-tolerant control problem has been applied to a
+wide range of transportation and industrial applications
+(Zhang and Jiang, 2008). This paper discusses an on-policy
+reinforcement learning-based fault-tolerant control scheme
+for incipient faults that does not require the fault detection
+
+================================================================================
+PAGE 6
+================================================================================
+
+Fig. 7. Average rewards per time step for each interval of
+tonline steps as system progressively degrades under
+multiple faults. A big contribution to oﬀsets between
+rewards is ru which rewards closed valves.
+and isolation step. Control is tested on a degrading model
+of an aircraft fuel transfer system. The controller is incen-
+tivized to maintain a high fuel distribution variance, centre
+of gravity close to longitudinal axis of the aircraft, and a
+minimal number of open valves. Under these constraints,
+RL control outperforms the baseline case when all valves
+are kept closed. On average, RL-based control shows a
+slower degradation in performance than the baseline cases
+(all valves closed or all valves open).
+Previous methods to fault tolerance require a fault detec-
+tion and isolation or performance monitoring to trigger
+the adaptation schemes (Li et al., 2019; Zhang and Jiang,
+2008). The proposed approach does not rely on fault de-
+tection and isolation to learn control policies under de-
+graded conditions. As the system degrades, the on-policy
+algorithm is able to optimize actions based on changing
+reward signals. In contrast to model-predictive control,
+an optimization problem is not solved at each time step.
+This points towards FTC applications where memory (for
+storing experiences) is abundant and the limiting factor is
+computational power.
+There are several directions for future research. Fault-
+detection mechanisms can be explored, such that oﬄine
+control re-learning is scheduled aperiodically whenever
+faults are detected. The control scheme can also be applied
+to the case of abrupt faults. Finally, a thorough study is
+merited into the choice of reward functions, model archi-
+tecture, and convergence guarantees for a control policy
+across a general class of non-linear hybrid systems. 1
+REFERENCES
+Ahmed, I., Khorasgani, H., and Biswas, G. (2018). Com-
+parison of model predictive and reinforcement learning
+methods for fault tolerant control. IFAC-PapersOnLine,
+51(24), 233–240.
+Blanke, M., Izadi-Zamanabadi, R., Bogh, S.A., and Lunau,
+C.P. (1997). Fault-tolerant control systems - a holistic
+view. Control Eng. Practice, 4(5), 693–702.
+Cybenko, G. (1989). Approximation by superpositions of
+a sigmoidal function.
+Mathematics of control, signals
+and systems, 2(4), 303–314.
+1 Source code for this work can be found at https://git.isis.
+vanderbilt.edu/ahmedi/airplanefaulttolerance/-/tree/ifac2020
+Goraj, Z. and Zakrzewski, P. (2005). Aircraft fuel systems
+and their inﬂuence on stability margin. Prace Instytutu
+Lotnictwa, 29–40.
+Jiang, J. and Zhang, Y. (2006). Accepting performance
+degradation in fault-tolerant control system design.
+IEEE transactions on control systems technology, 14(2),
+284–292.
+Kober, J., Bagnell, J.A., and Peters, J. (2013). Reinforce-
+ment learning in robotics: A survey. The International
+Journal of Robotics Research, 32(11), 1238–1274.
+Lewis, F.L., Vrabie, D., and Vamvoudakis, K.G. (2012).
+Reinforcement learning and feedback control: Using
+natural decision methods to design optimal adaptive
+controllers. IEEE Control Systems Magazine, 32(6), 76–
+105.
+Li, L., Luo, H., Ding, S.X., Yang, Y., and Peng, K. (2019).
+Performance-based fault detection and fault-tolerant
+control for automatic control systems. Automatica, 99,
+308–316.
+Liu, L., Wang, Z., and Zhang, H. (2016). Adaptive fault-
+tolerant tracking control for mimo discrete-time systems
+via reinforcement learning algorithm with less learning
+parameters. IEEE Transactions on Automation Science
+and Engineering, 14(1), 299–313.
+Naug, A., Ahmed, I., and Biswas, G. (2019). Online energy
+management in commercial buildings using deep rein-
+forcement learning. In 2019 IEEE International Confer-
+ence on Smart Computing (SMARTCOMP), 249–257.
+IEEE.
+Noura, H., Sauter, D., Hamelin, F., and Theilliol, D.
+(2000).
+Fault-tolerant control in dynamic systems:
+Application to a winding machine. IEEE control systems
+magazine, 20(1), 33–49.
+Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and
+Klimov, O. (2017). Proximal policy optimization algo-
+rithms. arXiv preprint arXiv:1707.06347.
+Sigaud, O. and Stulp, F. (2019). Policy search in continu-
+ous action domains: an overview. Neural Networks, 113,
+28–40.
+Silver, D., Hubert, T., Schrittwieser, J., Antonoglou, I.,
+Lai, M., Guez, A., Lanctot, M., Sifre, L., Kumaran,
+D., Graepel, T., et al. (2018). A general reinforcement
+learning algorithm that masters chess, shogi, and go
+through self-play. Science, 362(6419), 1140–1144.
+Sutton, R.S., McAllester, D.A., Singh, S.P., and Mansour,
+Y. (2000). Policy gradient methods for reinforcement
+learning with function approximation. In Advances in
+neural information processing systems, 1057–1063.
+Zhang, Y. and Jiang, J. (2003).
+Fault tolerant control
+system design with explicit consideration of performance
+degradation.
+IEEE Transactions on Aerospace and
+Electronic Systems, 39(3), 838–848.
+Zhang, Y. and Jiang, J. (2008).
+Bibliographical review
+on reconﬁgurable fault-tolerant control systems. Annual
+reviews in control, 32(2), 229–252.
+Zhao, B., Liu, D., and Li, Y. (2017). Observer based adap-
+tive dynamic programming for fault tolerant control of
+a class of nonlinear systems. Information Sciences, 384,
+21–33.

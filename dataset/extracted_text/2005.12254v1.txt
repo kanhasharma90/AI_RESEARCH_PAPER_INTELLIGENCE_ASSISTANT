@@ -1,0 +1,984 @@
+PAPER ID: 2005.12254v1
+NUMBER OF PAGES: 17
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Dynamic Value Estimation for Single-Task
+Multi-Scene Reinforcement Learning
+Jaskirat Singh & Liang Zheng
+College of Engineering and Computer Science
+Australian National University
+Canberra, Australia
+jaskirat.singh,Liang.Zheng@anu.edu.au
+Abstract
+Training deep reinforcement learning agents on environments with multiple levels /
+scenes / conditions from the same task, has become essential for many applications
+aiming to achieve generalization and domain transfer from simulation to the real
+world [1,2]. While such a strategy is helpful with generalization, the use of multiple
+scenes signiﬁcantly increases the variance of samples collected for policy gradient
+computations. Current methods continue to view this collection of scenes as a
+single Markov Decision Process (MDP) with a common value function; however,
+we argue that it is better to treat the collection as a single environment with multiple
+underlying MDPs. To this end, we propose a dynamic value estimation (DVE)
+technique for these multiple-MDP environments, motivated by the clustering effect
+observed in the value function distribution across different scenes. The resulting
+agent is able to learn a more accurate and scene-speciﬁc value function estimate
+(and hence the advantage function), leading to a lower sample variance. Our
+proposed approach is simple to accommodate with several existing implementations
+(like PPO, A3C) and results in consistent improvements for a range of ProcGen
+environments and the AI2-THOR framework based visual navigation task.
+1
+Introduction
+While the ﬁeld of reinforcement learning has shown tremendous progress in the recent years, general-
+ization across variations in the environment dynamics remains out of reach for most state-of-the-art
+deep RL algorithms. In order to achieve the generalization objective, many deep RL approaches
+attempt to train agents on environments comprising of multiple levels or scenes from the same
+task [1–5]. Although incorporating a wide source of data distribution in the training itself has shown
+promise in bridging the train and test performance, the inclusion of multiple scenes, each deﬁned
+by a distinct underlying MDP, signiﬁcantly increases the variance of samples collected for policy
+gradient computations [6].
+The current approaches using multi-level environments for training usually deal with the high
+variance problem by deploying multiple actors for collecting a larger and varied range of samples. For
+instance, [1,3] use multiple asynchronous actor critic (A3C) models when training on the AI2-THOR
+framework [7] based visual navigation task. Similarly, [2, 5] deploy parallel workers to stabilize
+policy gradients for multi-level training on procedurally-generated game environments. In most of
+these methods, a signiﬁcant drop in both stability and ﬁnal performance is observed on reducing the
+number of parallel workers.
+As we will show in section 2.2, the theoretical lower bound for sample variance in multi-scene RL
+can be achieved by learning a separate value function for each scene. However, given the lack of
+information about the operational level at test times, most RL generalization benchmarks [2,8–10]
+Preprint. Under review.
+arXiv:2005.12254v1  [cs.LG]  25 May 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+Figure 1: Traditional methods treat the set of training scenes as a single MDP and thus learn a single
+scene-generic value function estimate. In this paper, we argue that a more accurate scene-speciﬁc
+value function can be learned by explicitly treating each scene as a separate MDP. Our dynamic
+model, compresses the information from these scenes into value estimates for a few representative/
+basis MDPs. These basis estimates are then combined based on the similarities between the current
+and the basis MDPs, to yield the ﬁnal value function estimate. Refer section 3 for a mathematical
+treatment of this concept.
+effectively treat the collection of scenes as a single-MDP environment. That is, a common and scene
+generic value function is learned across all levels. We instead argue that a more scene-speciﬁc value
+function estimate can be learned by acknowledging each scene as a separate MDP. For the latter
+treatment, we refer to the corresponding collection of scenes as a multiple-MDP environment.
+In this paper, we propose a dynamic critic model, based on the clustering observed in the value
+function distribution across different scenes. This results in the agent being able to learn a much better
+MDP-speciﬁc value function (and hence the advantage function), leading to lower sample variance
+for policy updates. The ﬁnal proposed model mimics a memory fallback strategy frequently invoked
+in human learning, where the learning agent falls back on its knowledge about critical but similar
+experiences (MDPs) to judge the current situation. Figure 1 presents an overview of our method.
+The main contributions1 of this paper are as follows:
+• Demonstrate the theoretical shortcoming of the traditional value estimation approach for
+multiple-MDP environments.
+• Demonstrate that the true value function distribution forms clusters with multiple modes,
+that are not fully captured by the current CNN or LSTM based critic networks.
+• Propose an alternative critic model for enforcing multi-modal learning, followed by extensive
+analysis for enhanced variance reduction in multi-scene reinforcement learning.
+2
+Preliminaries
+2.1
+Problem Setup
+A typical reinforcement learning problem consists of an environment deﬁned by a single MDP
+M with state space S, transition probabilities Ppst`1|st, atq, reward function rpst, at, st`1q and
+discount factor γ. An agent with action space A interacts with the environment by observing state
+st at each time step t and responds with an action using policy πpa|sq, resulting in a reward of
+rpst, at, st`1q. This process continues until a terminal/ absorbing state is reached and the episode
+ends. The goal of the RL agent is to maximize the cumulative reward R “ řT ´1
+t“0 γtrpst, at, st`1q.
+1We would like to emphasize that though multi-scene leaning helps with generalization, it is not the focus of
+this paper. Instead, we are interested in learning a value function that achieves the theoretical lower bound for
+policy gradient sample variance across different scenes (refer Eq. 5).
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+In contrast, a multiple-MDP environment is characterized by a set of possible MDPs M :
+tM1, M2, ...MNu, each deﬁned by its own state space SM, transition probabilities PMpst`1|st, atq
+and reward function rMpst, at, st`1q. An episode trajectory τ : ps0, a0, s1...sT q can thus be sampled
+using any of the possible MDPs from the set M, with partial or no knowledge of the agent. The goal
+of the agent in this case would be to maximize the expected trajectory rewards for the entire set M,
+i.e. Eτ,M rRτ,Ms.
+2.2
+Variance Reduction in Policy Gradient Algorithms
+For a single-MDP environment, with policy network π (parameterized by θ) and an action-value
+function Qps, aq, a general expression for computing policy gradients with minimal possible sample
+variance [11,12] is given by ,
+∇θJ “ Es,a rp∇θ log πpa|sqq ψps, aqs ,
+(1)
+where ψps, aq “ Qps, aq ´ V psq is known as the advantage function. Similarly for multiple-MDP
+environments, it can be shown that the optimal formulation for minimizing sample variance is given
+by2,
+∇θJ “ Es,a,M rp∇θ log πpa|sqq ψps, a, Mqs ,
+(2)
+where ψps, a, Mq “ Qps, a, Mq ´ V ps, Mq. Here, Qps, a, Mq & V ps, Mq represent the action-
+value and value function respectively for the particular MDP M. However, since most of the times
+knowledge about the operational MDP M, is unknown to the agent, the current policy gradient meth-
+ods continue to use a single value function estimate ˆV psq for variance reduction, which is an estimate
+of the global average over the underlying value function estimates tVM1psq, VM2psq, ..., VMN psqu.
+We now show that such a simpliﬁcation is not necessary and by learning a posterior on the set of a
+few representative MDPs, it is possible to learn a much better estimate for V ps, Mq.
+3
+Our method
+3.1
+Motivation: Clustering Hypothesis
+Unlike multi-task RL, where the agent is trained on a collection of loosely related tasks, we usually
+want to restrict the set of MDPs to a single domain for multi-scene learning. In the case of arcade
+gaming, the domain task would be a particular game, while the set of MDPs would correspond to the
+various levels. For the task of visual navigation, the set of MDPs would correspond to different room
+conditions and setup.
+Hypothesis. If the set of MDPs M : tM1, M2, ..., MNu is related through a common domain task
+and have similar state spaces SM, the value function estimates tVM1psq, VM2psq, ..., VMN psqu for
+a given state s would form clusters.
+Empirical Testing.
+To test our hypothesis,
+we follow the true value function esti-
+mation strategy from Section 6.1, to obtain 50 MDP-speciﬁc value function estimates
+tV ps, M1q, V ps, M2q, ..., V ps, M50qu corresponding to a random selection of 50 levels from the
+CoinRun ProcGen environment [2]. We then use a Gaussian Mixture Model (GMM) for ﬁtting these
+V ps, Miqti P r1, 50su estimates. Results are shown in Fig. 2. We clearly observe that the value
+function estimates form multiple clusters that are not captured by traditional CNN or LSTM based
+critic networks.
+3.2
+Dynamic Value Function Estimation
+The sample variance (ν) of policy gradients deﬁned by Eq. 2, can be approximated as,
+ν « κ . Es,a,M
+“
+ψ2ps, a, Mq
+‰
+“ κ . Es,a,M
+„´
+Qps, a, Mq ´ ˆV ps, Mq
+¯2
+,
+(3)
+2We refer the readers to the supplementary materials for the mathematical proof.
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+State(s)
+Figure 2: (Column 1-2) Results showing (true) value function clustering for an intermediate policy π,
+on a set of randomly selected 50 levels from the CoinRun environment. The true value estimate for
+an agent observing a state image on the left can be characterized by one of the many formed clusters.
+(Column 3) In contrast, the LSTM based value predictions, though showing some variance with MDP
+M, fail to capture the multiple dominant modes exhibited by the true value function distribution.
+where κ “ Es,a,M
+”
+p∇θ log πpa|sqq2ı
+and ˆV ps, Mq represents the predicted value function. Now,
+using the true value function V ps, Mq “ Ea rQps, a, Mqs, Eq. 3 can be decomposed as,
+ν « κ . Es,a,M
+„´
+Qps, a, Mq ´ V ps, Mq ` V ps, Mq ´ ˆV ps, Mq
+¯2
+(4)
+« κ . Es,a,M
+”
+pQps, a, Mq ´ V ps, Mqq2ı
+l
+jh
+n
+minimal possible variance
+` κ . Es,M
+„´
+V ps, Mq ´ ˆV ps, Mq
+¯2
+l
+jh
+n
+prediction error
+`
+*0
+p. . . q.
+(5)
+Thus, the policy gradient sample variance can be minimized by reducing the error between the true
+value function V ps, Mq and the predicted estimate ˆV ps, Mq. While the exact estimation of the
+true value function is infeasible without knowledge of MDP M, we use the results of clustering
+hypothesis in Section 3.1, to assert that the prediction error can be reduced by approximating the
+value function as the mean value of the cluster to which the current MDP belongs.
+Using the results from Fig. 2, it is natural to model the true value function as a Gaussian Mixture
+Model (GMM) like,
+P pV pst, Mq|stq “
+Nb
+ÿ
+i“1
+pi NpV pst, Mq|µi, σ2
+i q.
+(6)
+For the current state, the probability (αi) of MDP M belonging to the ith cluster can be computed
+using the Bayes rule as,
+αipst, Mq “
+pi NpV pst, Mq|µi, σ2
+i q
+ř
+i pi NpV pst, Mq|µi, σ2
+i q.
+(7)
+If we approximate each cluster with its mean value, we can model the predicted value estimate as,
+ˆV pst, Mq “
+Nb
+ÿ
+i“1
+αipst, Mq µipst, Mq.
+(8)
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+However, we note that αi, µi are parameters of the true value function distribution and not available to
+us during training. Nonetheless, they can be learned directly from the state-trajectory pairs tst, τ t´u,
+(τ t´ : ts0, s1, s2....st´1u is the trajectory till time t ´ 1) using a Long Short Term Memory (LSTM)
+network.
+Interestingly, [13] had previously proposed the use of recurrent networks and episode trajectories
+for adapting to environment dynamics. However, as shown in Fig. 2, the vanilla-LSTM based value
+function is usually characterized by a single dominant mode, and fails to capture the multi-modal
+nature of true value function distribution V ps, Mq. Our method explicitly forces multiple dominant
+modes while estimating the cluster means µi and uses episode trajectories to compute assignment of
+the current state sample to each cluster.
+3.3
+Interpretation as Learning Basis MDPs
+The ﬁnal dynamic value function estimation model resulting from Eq.
+8 can also be inter-
+preted as learning a set of basis value function estimates tµ1, µ2, ..., µNbu.
+These estimates
+can be further thought of as estimates of the value function belonging to a set of basis MDPs
+Mb : tMb1, Mb2, ..., MbNb u, which might or might not be subset of the original MDP set M. Eq.
+8 can thus be written as,
+ˆV pst, Mq “
+Nb
+ÿ
+i“1
+PpMbi|st, τ t´q ˆV pst, Mbiq.
+(9)
+Intuitively speaking, given a state of confusion, the agent relies on the value function for the basis
+MDPs along with its past experience from the current episode to form an estimate of the value
+function for the current state. This stems from the fact that not all levels of a game are critical for
+learning and often have repeated situations. The set of basis MDPs thus reﬂects a set of levels with
+varied patterns that are critical for efﬁcient game play.
+4
+Evaluation on OpenAI Procgen Environments
+4.1
+Experimental design
+In order to do a fair estimate of the beneﬁts of the dynamic model, we adhere to the following three
+conﬁgurations (Fig. 3) for training and testing:
+Baseline RL2. The baseline model (Fig. 3a.) closely follows3 the one described in [5]. Both
+actor and critic share an IMPALA-CNN network [14] modeled in the form of an LSTM [13]. The
+output from the LSTM is then fed to both actor and critic separately, and is followed by a single
+fully-connected (FC) layer to compute the action scores and value function estimation, respectively.
+The choice of hyper parameters is kept similar to that described in [5] in order to allow for comparison
+on the baseline values 3, though, local hyper-parameter search was performed for each individual
+game to achieve the best average reward score.
+Dynamic. The dynamic model (Fig. 3b.) is quite similar to the baseline and only requires few
+changes in the critic network to model the dynamic estimate described by Eq. 9. The probabilities
+PpMbi|st, τ t´q are modeled using a fully connected layer followed by a softmax function, while
+the mean estimates ˆV ps, Mbiq are learned using a single fc layer. The choice of hyper-parameter
+Nb is empirically determined using trial and error. For most ProcGen environments, the optimal
+choice for Nb was found to lie within the range r2, 10s. In section 6.2, we demonstrate another way
+of determining the optimum choice for the number of basis clusters Nb.
+Control. We design the control network (see Fig. 3c.) to make sure that the performance gain
+from the dynamic model is not resulting from either (slight) increase in the number of parameters
+(0.41% increase) or changes in hyper-parameter selection. The increased number of parameters is
+compensated by adding a hidden layer with size Nc “ 2Nb in the critic network.
+All 3 conﬁgurations are trained using the Proximal Policy Optimization (PPO [15]) algorithm.
+The algorithm is ran with 4 parallel workers for gradient computations as this is seen to enhance
+3 Cobbe et al. [5] use an IMPALA CNN network as the baseline, while we use an IMPALA CNN-LSTM
+network [13].
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+performance. Each worker is trained for 50M steps, thus equating to a total of 200M steps across all
+the 4 workers. Unless otherwise speciﬁed, the ﬁnal reward scores are reported as the average across 4
+runs and use 500 levels for training.
+Figure 3: Illustration of model design for evaluating performance on the ProcGen environments for
+different conﬁgurations of the critic network: baseline (a), dynamic (b) and control (c). The control
+network (c) uses a second hidden layer to compensate for the additional parameters introduced in the
+dynamic model (b).
+4.2
+Results
+Despite the simplicity of the dynamic model, our method consistently outperforms the standard
+baseline models over a range of procgen environments. The improvements in performance can be
+seen in terms of both sample efﬁciency and the ﬁnal reward score in (Fig. 4). For instance, our
+method results in an 18.2% and 32.3% increase in the average episode reward on the CoinRun and
+CaveFlyer environments, respectively. Finally, the marginal to none gains seen with the control
+network demonstrate that the model complexity does not trivially depend on the number of parameters.
+The dynamic critic network, thus, with its theoretically motivated design from Eq. 9, is better able to
+model the underlying value function distribution V ps, Mq across multiple scenes.
+Figure 4: (Left) Performance comparison for baseline, dynamic and control conﬁgurations of the critic
+network, illustrating differences in sample efﬁciency and total reward score. (Right) Performance
+comparison trend over the number of training levels.
+We also report the trend between dynamic model gains and the number of training levels in Fig. 4.
+On average, the dynamic model leads to signiﬁcant performance gains till 1k training levels. After
+this point, generalization effect kicks in, while the variance introduced in the value function estimates
+due to the increased number of levels saturates 4. For the sake of completeness, we report the ﬁnal
+scores for the baseline and dynamic models on 10 ProcGen environments in Table 1.
+4We refer the readers to the supplementary materials for further explanations.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+ENVIRONMENT
+PPO
+DYNAMIC PPO
+COINRUN
+7.75
+9.16
+CAVEFLYER
+6.82
+9.02
+PLUNDER
+5.88
+7.21
+BIGFISH
+15.41
+18.20
+JUMPER
+6.61
+6.52
+CHASER
+7.41
+9.64
+CLIMBER
+7.50
+8.14
+DODGEBALL
+9.85
+10.14
+FRUITBOT
+4.21
+10.47
+BOSSFIGHT
+10.33
+10.75
+Table 1: Final reward score comparison between PPO and dynamic PPO on 10 ProcGen environments.
+5
+Evaluation on the Visual Navigation Task
+5.1
+Task Deﬁnition
+The task of visual navigation consists of a set of scenes S “ tS1, S2, ...Snu, and a set of possible
+object classes O “ tO1, O2..Omu. Note that the set S is just another annotation for the MDP set
+M “ tM1, M2, ...Mn, u as each scene is characterized by a distinct underlying Markov Decision
+Process (MDP). Each scene Si can have different room setup, distribution of objects and lighting
+conditions.
+A single navigation task T consists of an agent with action space A situated in a random position
+p within the one of the scenes Si. The goal of the agent is to reach an instance of the target class
+Ok (given as a Glove embedding [16]) within a certain number of steps. The agent then continues
+interacting with the environment using a policy πθ until it chooses a termination action. The episode
+is considered a success, if and only if, at the time of termination, the target object is sufﬁciently close
+and in the ﬁeld of view of the agent.
+5.2
+Experimental design
+We use the following 3 metrics for evaluating the results on this task.
+SPL. Success weighted by Path Length (SPL) proposed by [17] measures the navigation efﬁciency
+of the agent and is given by 1
+N
+řN
+i“1 Si
+Li
+maxpPi,Liq.
+Success rate. The average rate of success:
+1
+N
+řN
+i“1 Si.
+Total reward. Average total episode reward:
+1
+N
+řN
+i“1 Ri.
+In above, N is the number of episodes, Si P t0, 1u indicates the success of an episode, Pi is the path
+length, Li is the optimal path length to any instance from the target object class in that scene, and
+Ri is the episode reward. The baseline results are reported using the non-adaptive and self-adapting
+(SAVN) A3C models from [1] with 12 asynchronous workers. We then modify the critic network as
+per Eq. 9 to get the dynamic version for both baselines.
+The agent is trained using the AI2-THOR environment [7] which consists of 120 distinct scenes. A
+train/val/test split of 80:20:20 is used for selecting the best model based on success rate. Note that the
+ﬁnal results are reported after 5M episodes of training which equates to « 72 hours of training time
+on 2 GeForce RTX 2080 Ti GPUs.
+5.3
+Results
+As described in Table 5.3, the dynamic A3C model results in signiﬁcant improvements across all 3
+performance metrics for both self-adaptive and non-adaptive baselines. Furthermore, the dynamic
+model provides a huge boost in the sample efﬁciency (Fig. 5). The dynamic nonadaptive A3C model
+reaches a test success rate of « 30% after only 2M episodes which in contrast with the non-adaptive
+baseline takes around 4M episodes. Similarly, the dynamic model for adaptive A3C achieves a test
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+Method
+SPL
+Success
+Total Reward
+A3C
+14.3
+31.8
+1.413
+Dynamic A3C
+15.4
+36.5
+1.638
+SAVN
+15.19
+37.1
+1.652
+Dynamic SAVN
+14.81
+38.7
+1.824
+Table 2: Comparison on key evaluation metrics for visual navigation. We observe improvements
+when using the dynamic critic network on both the non-adaptive and adaptive baselines.
+Figure 5: Comparing sample efﬁciency at training time for A3C and Dynamic A3C model on the
+visual navigation task.
+success rate of « 40% after only 1M episodes while the corresponding baseline has a success rate of
+only 30.8%. Given the huge amounts of training time required in simulation, the dynamic model can
+be a real asset for applications with strict time constraints. For instance, the high sample efﬁciency is
+useful for quick ﬁne-tuning in mobile navigation robots operating in the real world [18].
+6
+Analysis
+6.1
+Method: Estimating True MDP-Speciﬁc Value Function
+In order to make any comments about the distribution of the value function V ps, Mq over s P
+S & M P M, we ﬁrst need to be able to compute the true scene-speciﬁc value estimates for any
+state s P S and a particular MDP M. While training an expert model for each level [19] is possible,
+it suffers from the following ﬂaws:
+1. The resulting value estimates tV1psq, V2psq, ...Vnpsqu would not be over the same policy π.
+2. The learned CNN weights will only be able to correctly process state images s belonging to
+the MDP speciﬁc state space subset SMi
+We instead propose the following strategy for estimation of true MDP-speciﬁc value function:
+• Train a general actor critic model over the entire set M to learn an intermediate but
+sufﬁciently good policy π.
+• Freeze all the weights except the non-shared critic branch (usually a single fc layer)
+• Fine-tune this semi-frozen network, individually on each MDP Mi using only the critic
+value loss.
+Thus, each of the ﬁnal ﬁne-tuned model learns a value function for the same policy π, but thanks to
+the unaltered CNN weights, is also able to process state images belonging to other MDPs.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+Figure 6: AIC scores for different number of clusters and training levels N. The local minima
+represents the Bayesian optimal choice [21] for number of basis / cluster nodes Nb.
+6.2
+Finding the Optimal Number of Dynamic Nodes
+A critical component in training the dynamic model is the selection of number of base nodes / clusters
+Nb. While it is possible to treat it as another hyper-parameter, we present an alternate approach for
+the same. This approach not only gives us the number of optimal clusters, but also strengthens our
+belief in the function of the proposed critic network.
+Recall that, given our motivation from the clustering hypothesis (Section 3.1), we believe that the
+dynamic critic network learns to model the value function distribution using a Gaussian Model
+Mixture (GMM). The ﬁnal model needs to learn this distribution not just across different MDPs
+belonging to the set M but also for all states s P S. Thus, to ﬁnd out the optimal number of gaussian
+clusters, we begin by approximating the multi-variate distribution V ps, Mq using discrete samples
+tsj, Mi, V psj, Miqu for sj P S & Mi P M.
+For the sample collection, we ﬁrst obtain an intermediate policy π and MDP speciﬁc value estimate
+networks ˆVipsq for a random selection of 500 levels from the CoinRun ProcGen environment, using
+the strategy from Section 6.1. While incorporating the entire state space is infeasible, we try to
+minimize the error by sampling a large collection of 1000 states from the different levels using the
+common policy π. Next for each of these states sj, j P r1, 1000s, we obtain the corresponding level
+speciﬁc value function estimates using ˆVipsjq, i P r1, 500s.
+The generated dataset representing samples from the multi-variate distribution V ps, Mq has shape
+[N x K], where N is number of levels and K is the number of states. The dataset is then ﬁtted using
+a GMM with variable number of components C P r1, 10s. We ﬁnally use the Akaike Information
+Criterion (AIC) from [20], to determine the best selection for the number of components (Fig. 6).
+As shown in Fig. 6, the optimum number of clusters (point of minima in the AIC/N curve) increases
+with the number of training levels. We also note that the AIC/N curve becomes less steep, as the
+number of training levels increases. This implies that given a sufﬁcient number of training levels,
+the dynamic model’s performance shows low sensitivity (higher robustness) to the selection of the
+hyper-parameter Nb.
+6.3
+Visualizing Representative MDPs
+Recall from section 3.3, the dynamic model can be interpreted as learning the value function estimates
+for a set of basis MDPs Mb, which may or may not belong to the original MDP set M. In this
+section, we present a visualization analysis for what each basis/cluster might represent.
+We ﬁrst begin by deﬁning the term “confusion”. An agent is said to be in a state of confusion if
+it is unsure of the cluster/ basis MDP to which the current tst, τ t´u pair belongs. As per Eq. 8,
+the probability of an agent (with state pair tst, τ t´u) choosing a particular cluster i is given by
+αipst, τ t´q, i P r1, Nbs. Thus, a state of complete confusion would be characterized by a uniform
+distribution across the the parameters αi, while a sharp spike in αi distribution indicates low confusion.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+High Confusion
+High Confusion
+High Confusion
+High Confusion
+Figure 7: Analysing “confusion” distribution and cluster speciﬁc “contribution” scores for different
+levels from the CoinRun environment. The states with high confusion usually occur in the middle of a
+level where most of the obstacles are present. We also note that different clusters contribute differently
+to value estimation depending on the underlying scene. The cluster with highest contribution can be
+thought of as representing a basis MDP most similar to the current level.
+Mathematically, confusion δ P r0, 1s for the tst, τ t´u pair can be deﬁned as,
+δpst, τ t´q “
+1
+Nb. ř
+i α2
+i pst, τ t´q.
+(10)
+Figure 8: High and low confusion states for differ-
+ent scenes from the CoinRun environment. The red
+and orange arrows indicate the possible paths that
+the agent might take to avoid the obstacle/enemy.
+Each path corresponds to a distinct value estimate
+for a basis MDP and thus, more possible paths
+indicate higher confusion.
+Fig. 8 shows some states of maximum and minimum confusion for two randomly selected levels from
+the CoinRun environment. States with high confusion usually occur around tricky obstacles or jumps,
+while low confusion states usually occur in simple scenarios, happening mostly at the beginning or
+end of a level.
+Next we deﬁne the “contribution” of a cluster to the value function estimation while navigating a
+particular scene/ level. Intuitively, a cluster with a higher average αi across the episode, should have a
+higher contribution. We would also like to provide more weight-age to cluster contributions for states
+with high confusion, which as shown in Fig. 8, are usually critical for optimal game play. Hence,
+given an episode trajectory τ : ts0, a0, ..., sT u, we deﬁne the weighted contribution ρi for the ith
+cluster as,
+ρipτq “ 1
+T
+Tÿ
+t“1
+δpst, τ t´q αipst, τ t´q.
+(11)
+Fig. 7 shows that, different clusters contribute differently to value estimation on each scene, depending
+on the type of obstacles present. We can further argue that the cluster with the highest contribution
+represents an underlying basis MDP with scene features most similar to the associated level.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+7
+Conclusion
+This paper proposes a dynamic value estimation strategy for multi-scene reinforcement learning. We
+demonstrate that despite the lack of knowledge about the operational scene / level, a more accurate
+scene-speciﬁc value estimate can be learned by utilizing the clustering observed in the value function
+distribution across different scenes. Our dynamic critic network outperforms the current baselines in
+both sample efﬁciency and ﬁnal reward across a range of multi-level ProcGen environments and the
+visual navigation task. Finally, we provide a mechanism for analysing the proposed model in terms
+of “confusion” and “contribution”. This helps us visualize the representative cluster MDPs and gives
+deeper insights into what the dynamic agent truly learns.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+References
+[1] M. Wortsman, K. Ehsani, M. Rastegari, A. Farhadi, and R. Mottaghi, “Learning to learn how
+to learn: Self-adaptive visual navigation using meta-learning,” in Proceedings of the IEEE
+Conference on Computer Vision and Pattern Recognition, pp. 6750–6759, 2019.
+[2] K. Cobbe, O. Klimov, C. Hesse, T. Kim, and J. Schulman, “Quantifying generalization in
+reinforcement learning,” in International Conference on Machine Learning, pp. 1282–1289,
+2019.
+[3] Y. Zhu, R. Mottaghi, E. Kolve, J. J. Lim, A. Gupta, L. Fei-Fei, and A. Farhadi, “Target-
+driven visual navigation in indoor scenes using deep reinforcement learning,” in 2017 IEEE
+international conference on robotics and automation (ICRA), pp. 3357–3364, IEEE, 2017.
+[4] N. Justesen, R. R. Torrado, P. Bontrager, A. Khalifa, J. Togelius, and S. Risi, “Illuminating
+generalization in deep reinforcement learning through procedural level generation,” arXiv
+preprint arXiv:1806.10729, 2018.
+[5] K. Cobbe, C. Hesse, J. Hilton, and J. Schulman, “Leveraging procedural generation to bench-
+mark reinforcement learning,” arXiv preprint arXiv:1912.01588, 2019.
+[6] X. Song, Y. Du, and J. Jackson, “An empirical study on hyperparameters and their interdepen-
+dence for rl generalization,” arXiv preprint arXiv:1906.00431, 2019.
+[7] E. Kolve, R. Mottaghi, W. Han, E. VanderBilt, L. Weihs, A. Herrasti, D. Gordon, Y. Zhu,
+A. Gupta, and A. Farhadi, “Ai2-thor: An interactive 3d environment for visual ai,” arXiv
+preprint arXiv:1712.05474, 2017.
+[8] A. Nichol, V. Pfau, C. Hesse, O. Klimov, and J. Schulman, “Gotta learn fast: A new benchmark
+for generalization in rl,” arXiv preprint arXiv:1804.03720, 2018.
+[9] C. Zhang, O. Vinyals, R. Munos, and S. Bengio, “A study on overﬁtting in deep reinforcement
+learning,” arXiv preprint arXiv:1804.06893, 2018.
+[10] M. Igl, K. Ciosek, Y. Li, S. Tschiatschek, C. Zhang, S. Devlin, and K. Hofmann, “Generalization
+in reinforcement learning with selective noise injection and information bottleneck,” in Advances
+in Neural Information Processing Systems, pp. 13956–13968, 2019.
+[11] E. Greensmith, P. L. Bartlett, and J. Baxter, “Variance reduction techniques for gradient estimates
+in reinforcement learning,” Journal of Machine Learning Research, vol. 5, no. Nov, pp. 1471–
+1530, 2004.
+[12] J. Schulman, P. Moritz, S. Levine, M. Jordan, and P. Abbeel, “High-dimensional continuous
+control using generalized advantage estimation,” arXiv preprint arXiv:1506.02438, 2015.
+[13] Y. Duan, J. Schulman, X. Chen, P. L. Bartlett, I. Sutskever, and P. Abbeel, “Rl2: Fast reinforce-
+ment learning via slow reinforcement learning,” arXiv preprint arXiv:1611.02779, 2016.
+[14] L. Espeholt, H. Soyer, R. Munos, K. Simonyan, V. Mnih, T. Ward, Y. Doron, V. Firoiu, T. Harley,
+I. Dunning, et al., “Impala: Scalable distributed deep-rl with importance weighted actor-learner
+architectures,” in International Conference on Machine Learning, pp. 1407–1416, 2018.
+[15] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, “Proximal policy optimization
+algorithms,” arXiv preprint arXiv:1707.06347, 2017.
+[16] J. Pennington, R. Socher, and C. D. Manning, “Glove: Global vectors for word representation,”
+in Proceedings of the 2014 conference on empirical methods in natural language processing
+(EMNLP), pp. 1532–1543, 2014.
+[17] P. Anderson, A. Chang, D. S. Chaplot, A. Dosovitskiy, S. Gupta, V. Koltun, J. Kosecka, J. Malik,
+R. Mottaghi, M. Savva, et al., “On evaluation of embodied navigation agents,” arXiv preprint
+arXiv:1807.06757, 2018.
+[18] M. Chancán and M. Milford, “From visual place recognition to navigation: Learning
+sample-efﬁcient control policies across diverse real world environments,” arXiv preprint
+arXiv:1910.04335, 2019.
+[19] E. Parisotto, J. L. Ba, and R. Salakhutdinov, “Actor-mimic: Deep multitask and transfer
+reinforcement learning,” arXiv preprint arXiv:1511.06342, 2015.
+[20] H. Akaike, “Factor analysis and aic,” in Selected papers of hirotugu akaike, pp. 371–386,
+Springer, 1987.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+[21] M. Forster and E. Sober, “Aic scores as evidence: a bayesian interpretation,” in Philosophy of
+Statistics, pp. 535–549, Elsevier, 2011.
+[22] R. S. Sutton and A. G. Barto, Reinforcement learning: An introduction. 2018.
+[23] J. Schulman, S. Levine, P. Abbeel, M. Jordan, and P. Moritz, “Trust region policy optimization,”
+in International conference on machine learning, pp. 1889–1897, 2015.
+A
+Policy Gradient Formulation for Multiple-MDP Environments
+The transition from single to multiple-MDP policy gradient formulation is intuitively straightforward,
+however, for the sake of completeness, we provide here a mathematical derivation to justify the claims
+made in the original paper.
+A.1
+Policy Gradient Equation
+Policy gradient algorithms aim to optimize the policy πpa|sq by maximizing the expected trajectory
+reward. For a multiple-MDP environment, the expected reward is over different trajectories τ and the
+set of possible MDPs D. Thus,
+J “ Eτ,MrRτ,Ms,
+(12)
+where Rτ,M is the total reward for a trajectory τ sampled using MDP M. The above equation can
+be broken down as,
+J “
+ÿ
+M
+ÿ
+τ
+Ppτ, Mq Rτ,M.
+(13)
+J “
+ÿ
+M
+PpMq
+˜ÿ
+τ
+Ppτ|Mq Rτ,M
+¸
+.
+(14)
+The term ř
+τ Ppτ|Mq Rτ,M can be understood as the expected reward over trajectories given a ﬁxed
+underlying MDP M. We denote this conditional expectation using JM. Thus,
+JM “
+ÿ
+τ
+Ppτ|Mq Rτ,M
+(15)
+ùñ J “
+ÿ
+M
+PpMq JM.
+(16)
+Computing gradients for both sides with respect to policy parameter θ:
+∇θJ “
+ÿ
+M
+PpMq ∇θpJMq.
+(17)
+Adopting single-MDP policy gradient derivation procedure from [22] for Eq. 15, the gradient with
+respect to JM can be written as:
+∇θpJMq “
+ÿ
+s
+ÿ
+a
+Pps, a|Mq r∇θ log πpa|sqs Qps, a, Mq,
+(18)
+where πpa|sq represents the scene-generic policy function and Qps, a, Mq is the action value function
+for the speciﬁc MDP M. Combining Eq. 17 and 18,
+∇θJ “
+ÿ
+M
+PpMq
+ÿ
+s
+ÿ
+a
+Pps, a|Mq r∇θ log πpa|sqs Qps, a, Mq.
+(19)
+∇θJ “
+ÿ
+M
+ÿ
+s
+ÿ
+a
+Pps, a, Mq r∇θ log πpa|sqs Qps, a, Mq.
+(20)
+Writing Eq. 20 in the form of an expectation mean:
+∇θJ “ Es,a,M rp∇θ log πpa|sqq Qps, a, Mqs .
+(21)
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+A.2
+Variance Reduction
+The goal of variance reduction is to ﬁnd a distribution with same mean as Eq. 21, but reduced
+variance so as to be able to compute the sample mean with minimum error using a limited number of
+samples. In this section, we derive the optimal formulation for variance reduction in multiple-MDP
+environments.
+Lemma 1. Qps, a, Mq can be replaced by ψps, a, Mq “ Qps, a, Mq ´ fps, Mq, where f is any
+general function, without affecting the overall policy gradient from Eq. 21.
+Proof: Let the new policy gradient be ∇θJ1,
+∇θJ1 “ Es,a,M rp∇θ log πpa|sqq ψps, a, Mqs .
+∇θJ1 “ Es,a,M rp∇θ log πpa|sqq pQps, a, Mq ´ fps, Mqqs .
+∇θJ1 “ ∇θJ ´ Es,a,M rp∇θ log πpa|sqq fps, Mqs .
+∇θJ1 “ ∇θJ ´
+ÿ
+M
+ÿ
+s
+ÿ
+a
+Pps, a, Mq p∇θ log πpa|sqq fps, Mq.
+∇θJ1 “ ∇θJ ´
+ÿ
+M
+ÿ
+s
+Pps, Mq fps, Mq
+ÿ
+a
+Ppa|s, Mq r∇θ log πpa|sqs.
+Since we learn a common policy πpa|sq for the entire set of MDPs D, Ppa|s, Mq “ πpa|sq,
+∇θJ1 “ ∇θJ ´
+ÿ
+M
+ÿ
+s
+Pps, Mq fps, Mq
+ÿ
+a
+πpa|sq ∇θ log πpa|sq.
+∇θJ1 “ ∇θJ ´
+ÿ
+M
+ÿ
+s
+Pps, Mq fps, Mq
+˜ÿ
+a
+∇θ πpa|sq
+¸
+.
+∇θJ1 “ ∇θJ ´
+ÿ
+M
+ÿ
+s
+Pps, Mq fps, Mq
+˜
+∇θ
+ÿ
+a
+πpa|sq
+¸
+.
+∇θJ1 “ ∇θJ ´
+ÿ
+M
+ÿ
+s
+Pps, Mq fps, Mq
+:0
+p∇θ.1q.
+ùñ
+∇θJ1 “ ∇θJ .
+Lemma 2. The optimal function fps, Mq which minimizes the sample variance is equal to the
+MDP-speciﬁc value function V ps, Mq.
+Proof:
+For a given tuple ts, a, Mu, the sample value X is given by p∇θ log πpa|sqq ψps, a, Mq. Thus, the
+sample variance can be written down as:
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+V arpXq “ ErX 2s ´ pErXsq2.
+Given that the function fps, Mq is parameterized by φ:
+arg min
+φ
+V arpXq “ arg min
+φ
+`
+ErX 2s ´ pErXsq2˘
+.
+From Lemma 1, we know that the expected value of the samples remains unchanged for any function f.
+ùñ arg min
+φ
+V arpXq “ arg min
+φ
+ErX 2s,
+arg min
+φ
+V arpXq “ arg min
+φ
+Es,a,M
+”
+pp∇θ log πpa|sqq ψps, a, Mqq2ı
+.
+Assuming independence between policy network gradients and the action value function:
+arg min
+φ
+V arpXq “ arg min
+φ
+Es,a,M
+”
+p∇θ log πpa|sqq2ı
+Es,a,M
+“
+ψ2ps, a, Mq
+‰
+,
+arg min
+φ
+V arpXq “ arg min
+φ
+Es,a,M
+“
+ψ2ps, a, Mq
+‰
+,
+arg min
+φ
+V arpXq “ arg min
+φ
+Es,a,M
+”
+pQps, a, Mq ´ fφps, Mqq2ı
+.
+For optimal φ,
+∇φV arpXq “ 0
+ùñ ∇φV arpXq ” ∇φ Es,a,M
+”
+pQps, a, Mq ´ fφps, Mqq2ı
+“ 0.
+2 ∇φf . Es,a,M rfφps, Mq ´ Qps, a, Mqs “ 0.
+ÿ
+M
+ÿ
+s
+ÿ
+a
+Pps, a, Mq rfφps, Mq ´ Qps, a, Mqs “ 0.
+ÿ
+M
+ÿ
+s
+Pps, Mq
+ÿ
+a
+Ppa|s, Mq rfφps, Mq ´ Qps, a, Mqs “ 0.
+ÿ
+M
+ÿ
+s
+Pps, Mq
+«
+fφps, Mq ´
+ÿ
+a
+πpa|sq Qps, a, Mq
+ﬀ
+“ 0.
+ÿ
+M
+ÿ
+s
+Pps, Mq rfφps, Mq ´ V ps, Mqs “ 0.
+Es,M rfφps, Mq ´ V ps, Mqs “ 0.
+The above relation has to hold for any batch sample across s, M, which implies that:
+fφps, Mq “ V ps, Mq .
+Thus, from Lemma 1 & 2, the optimal formulation leading to minimum variance for a multiple-MDP
+environment is given by:
+∇θJ “ Es,a,M rp∇θ log πpa|sqq pQps, a, Mq ´ V ps, Mqqs .
+(22)
+B
+Variance Saturation with Increasing Number of Scenes
+To determine the relationship between sample variance and the number of training levels/scenes,
+we analyse the equivalent sample variance Es,a,Mrψ2ps, a, Mqs while training the RL agent using
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+Variance Saturation
+Variance Saturation
+Variance Saturation
+Variance Saturation
+Figure 9: Demonstrating sample variance
+`
+Es,a,Mrψ2ps, a, Mqs
+˘
+saturation with increasing number
+of training levels. The relative novelty of new experiences decreases as we add more scenes to the
+training data.
+different training level counts. We report the average sample variance across ﬁrst the 5M steps on the
+baseline PPO ( [15]) model in Fig. 9.
+The variance introduced due to the increased number of MDPs, does not increase indeﬁnitely with
+the number of training levels/scenes. Instead, we observe that the sample variance starts hitting a
+plateau after around 1000 training levels (see Fig. 9). Interestingly, [5] also report that, for most
+ProcGen environments, the gap between train and test performance starts reducing around the same
+range of training levels.
+These observations support the intuition that there is a direct correlation between the equivalent
+sample variance Es,a,Mrψ2ps, a, Mqs and the diversity of experiences required for competitive
+generalization 5. Thus, for ProcGen environments, most of the variance in the game scenarios is
+already well captured in the ﬁrst 500 „ 1000 levels and adding further training data does not change
+the statistics of underlying sample pψps, a, Mqq distribution by a signiﬁcant amount. We still do not
+completely understand the slight drop in variance of ψps, a, Mq samples at the end of the curve, and
+believe that further research is necessary to explain this phenomenon.
+C
+Analysing Gains from the Dynamic Model
+The effectiveness of the dynamic model in reducing sample variance, though theoretically sound, is
+quite difﬁcult to demonstrate in practice. This is because as the dynamic agent learns a better policy,
+it starts exploring more areas from the game scenes and thus is coincident with an accompanying
+increase in the sample variance.
+5To be precise, the statement strictly holds when the sample variance Es,a,Mrψ2ps, a, Mqs is computed
+while training using the same network architecture (e.g. IMPALA-CNN, [14]) and algorithm choice (e.g.
+baseline PPO).
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+Figure 10: Dynamic model learns more robust policy updates with lower KL divergence while
+achieving better ﬁnal performance. Refer to the performance comparison between baseline and
+dynamic models in Table 1 and Fig. 4 from the original paper.
+We however observe that the dynamic model leads to a lower KL divergence between the new and old
+policies for the PPO [15] algorithm. Results are shown in Fig. 10. We clearly see that the dynamic
+model consistently achieves lower KL divergence than the baseline models while resulting in a better
+overall episode reward. This mixture of lower KL divergence and better performance indicate that
+the dynamic model is more stable than its baseline counterpart. Figuratively, this implies that the
+dynamic model learns to make much smaller but meaningful steps towards the optimal policy [23].
+17

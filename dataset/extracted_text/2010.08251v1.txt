@@ -1,0 +1,1046 @@
+PAPER ID: 2010.08251v1
+NUMBER OF PAGES: 12
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Filtered Batch Normalization
+Andr´as Horv´ath, Jalal Al-afandi
+Peter Pazmany Catholic University
+Faculty Of Information Technology and Bionics
+Budapest, Hungary
+Email: horvath.andras@itk.ppke.hu,
+alafandi.mohammad.jalal@itk.ppke.hu
+Abstract—It is a common assumption that the activation of
+different layers in neural networks follow Gaussian distribu-
+tion. This distribution can be transformed using normalization
+techniques, such as batch-normalization, increasing convergence
+speed and improving accuracy. In this paper we would like to
+demonstrate, that activations do not necessarily follow Gaussian
+distribution in all layers. Neurons in deeper layers are more
+selective and speciﬁc which can result extremely large, out-of-
+distribution activations.
+We will demonstrate that one can create more consistent mean
+and variance values for batch normalization during training
+by ﬁltering out these activations which can further improve
+convergence speed and yield higher validation accuracy.
+I. INTRODUCTION
+The application of normalization methods is ubiquitous
+in signal processing and has a long history in machine
+learning. Various techniques were introduced in the past decade,
+such as local response normalization, which was one of the
+cornerstone components of AlexNet [1], instance normalization
+[2], which is commonly applied in style transfer networks or
+layer normalization [3], which is mostly applied in recurrent
+neural networks. The most generally applied and in most cases
+best performing normalization technique still remained batch
+normalization (BN), which was introduced in [4].
+Batch normalization became an important building block of
+neural networks in the past ﬁve years. It was demonstrated in
+various tasks that this method can accelerate network training
+and results higher test accuracy in practice, if mini-batch size
+is sufﬁciently high.
+The beneﬁcial effect of batch normalization was introduced
+in [4] hypothesizing that the reduction of internal covariate
+shift -which is the imposed change in the input distribution of
+layers triggered by the updates of the preceding layers - can
+result faster convergence.
+Although [5] demonstrated that mitigating internal covariate
+shift plays only a minor role in the effectiveness of BN,
+it is still beneﬁcial as a regularizer which reparametrizes
+the activations during training to make the optimization
+problem more stable by creating a smoother loss landscape and
+increasing the predictability of gradients rendering a robustness
+against exploding or vanishing gradients, hyperparameters and
+initialization sensitivity.
+BN is useful in training, but can be difﬁcult to be applied dur-
+ing inference, since usually a single input is presented instead
+of mini-batches. Batch re-normalization [6] was introduced to
+mitigate this problem, where instead of the calculated ﬁrst and
+second order moments, smoothed moving averaged mean and
+variance values are used. The same paper also suggested that
+mean and variance values can be inconsistent in case of smaller
+mini-batches, but smoothing them with moving averages can
+help to result more consistent values for normalization.
+In our paper we will demonstrate that BN with or without
+running averages can still result inconsistent mean and variance
+values even with fairly large mini-batches (such as 128 or 256)
+and this is caused by unlikely large activations in the network
+(assuming that they follow Gaussian distribution). If running
+averages are not used in training the output can heavily depend
+on the last training batch, since this will determine the results,
+meanwhile with smoothing this difference is decreased, but
+remains for more iterations. We will demonstrate that the speci-
+ﬁcity of network activations for certain features works against
+the common assumption that activations can be described
+well by Gaussian distributions. Exploiting these facts, we will
+demonstrate a method which ﬁlters out these out-of-distribution
+samples in batch normalization using robust statistics, resulting
+more consistent moments and faster convergence.
+Our method adds an additional mean and variance calculation
+step in training, which does not result a signiﬁcant increase in
+the number of operations in case of complex networks. Also our
+method has no affect on the number of additional operations
+in inference, hence the trained networks can be executed with
+the same computational performance as in the case of BN.
+It was also recently demonstrated that although batch
+normalization is still the best performing approach in case of
+sufﬁciently large mini-batches, the performance can deteriorate
+in case of smaller ones. Unfortunately, in case of complex
+models like Resnet-101 [7] or Mask-RCNN [8] only small
+mini-batches ﬁt in the GPU memory (in case of Mask-RCNN
+with ResNext-101[9] backbone, only mini-batches of two
+images can ﬁt the memory limit of an NVIDIA RTX 2080 TI),
+resulting inferior performance. This can be improved using
+group normalization [10] where the moments for normalization
+are calculated over multiple channels and spatial positions,
+but not over instances of the mini-batch. We will demonstrate
+that our method can improve group normalization as well.
+In theory, our approach -the robust calculation of mean and
+variance values- could be used in other methods as well (such
+as layer normalization and ﬁlter response normalization [11]),
+but the investigation of these possibilities is out of the scope
+arXiv:2010.08251v1  [cs.LG]  16 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+of the current paper.
+Our paper is organized as follows. In Section II we will ﬁrst
+brieﬂy introduce traditional batch normalization and demon-
+strate the caveats of the general assumption, that activations in
+deep neural network follow Gaussian distribution. In Section III
+we will introduce ﬁltered batch normalization: a novel approach
+which calculates robust statistics and results faster convergence.
+In Section IV we will compare our method to traditional batch
+normalization on commonly applied datasets (MNIST [12],
+CIFAR-10 [13], ImageNet 2012 [14], MS-COCO [15]) and
+network architectures (LeNet-5 [16], AlexNet [1], Mask-RCNN
+[8] with ResNext-101 backbone [9], VGG [17] and ResNet-50
+[7]). In Section V we conclude our ﬁndings.
+II. BATCH NORMALIZATION AND THE DISTRIBUTION OF
+NEURAL NETWORK ACTIVATIONS
+A. Batch normalization
+The aim of batch normalization is to result coherent output
+distributions in every iteration at each layer. Assuming that
+network activations follow a Gaussian distribution, which can
+be fully described by the mean and variance values, we can
+transform the output distribution of a network to zero mean
+and variance of one. After calculating the ﬁrst two moments
+(mean and variance), batch normalization scales and shifts the
+activations using trainable parameters maintaining landscape
+ﬂexibility. We also have to note that because of this scaling the
+exact mean and variance which are selected for normalization
+does not matter from an algorithmic point of view, the moments
+just have to be constant to ensure the same output distributions.
+Based on this, batch normalization can be described by the
+following formula:
+yi = γ (xi −µi)
+σi
++ β
+(1)
+Where xi are the activations of layer or kernel i, yi are the
+transformed activations, γ and β are trainable parameters and
+µi and σi are the mean and the standard deviation, which are
+calculated by the following equations:
+µi = 1
+m
+X
+k∈Si
+xk
+(2)
+σi =
+s
+1
+m
+X
+k∈Si
+(xk −µi)2 + ϵ
+(3)
+Where m is the number of neurons in the selected layer
+or kernel, ϵ is a small numerical value to avoid division by
+zero and Si is the set of activations which are selected for
+normalization (this set of activations are determined differently
+in case of group, instance or layer normalization [10]).
+B. Distribution of Neural Network Activations
+It is a common assumption that activations follow Gaussian
+distribution in neural networks before the application of the
+non-linear transfer functions.
+This is true for untrained networks with randomly initialized
+weights following Gaussian distribution, but is also commonly
+hypothesized to be true for networks after or during training
+as well.
+Although this assumption is helpful and led to many
+normalization techniques, it contradicts the assumption that
+neurons or kernels in convolutional neural networks (CNNs)
+are feature or class speciﬁc responding and emitting high
+activations only to certain features. This speciﬁcity is obvious at
+the logit layer: in case of classiﬁcation problems (but similarly
+in detection and segmentation as well) one expects a single
+neuron with large activation, which belongs to the speciﬁc class,
+meanwhile all other neurons should have minimal activations.
+This more Bernoulli-like distribution is compelled on the
+neurons during training.
+The speciﬁcity of deeper kernels was demonstrated in
+visualization of network responses [18] and attribute maps
+[19] which showed that kernels in deeper layers of CNNs are
+feature speciﬁc and output high activations only if the proper
+output class is presented.
+To demonstrate this we have measured the normalized
+activations in each layer in pretrained networks. We have
+selected VGG-16 [17] with batch normalization as a refer-
+ence to investigate the activations in each layer after batch
+normalization on the validation set of ImageNet 2012 [14].
+The weights of the pretrained network were taken from the
+torchivision.models module1 to ensure reproducability.
+We have used this network in inference mode, where
+previously learned constant values are used for normalization
+instead of calculating the current mean and variance. We
+investigated the magnitude of the activations in the batch
+normalization layer before parameters γ and β were applied,
+so all activations should have zero mean and variance of one.
+The activations according to the layers can be seen on Figure 1.
+From this plot one can see that although 68% of the activations
+are in a narrow band (±σ), which results a variance of one,
+there are some activations outside ±7σ in every layer. The three
+fully connected layers at the end of the network have especially
+extreme activations (−140σ), which should not happen in case
+of a Gaussian distribution. These distributions were observed
+with other architectures as well such as in case of ResNext101
+[9], which can be seen in Fig. 2. Although the distribution of
+extremely large activations is different, the presence of these
+values can still be observed (values outside the 40σ band).
+The largest activations were observed at the last layer of the
+bottleneck blocks of the residual structure.
+The presence of values outside the 7σ range should have a
+probability of 1/390,682,215,445. This means that considering
+a layer with 512 kernels and 16x16 positions, a value should
+appear out of every 2,980,668 input images, so even in
+the whole validation set of ImageNet the probability of the
+appearance of such extreme activations is as low as 0.0167. We
+have also investigated VGG-19 and ResNet-50 architectures
+and have observed similar activations.
+1The weights can be downloaded from: https://download.pytorch.org/models/
+vgg16 bn-6c64b313.pth
+
+================================================================================
+PAGE 3
+================================================================================
+
+Fig. 1. This ﬁgure depicts the distribution of the activations in a pretrained
+version of the VGG-16-BN architecture. The dashed lines display the maximum
+and minimum values in each layer, the golden lines contain 98% of the
+activations and 50% of them is in the solid red region. This demonstrates
+that although the data has zero mean and variance of one, it contains outliers
+especially in layers closer to the logit layer.
+Fig. 2. This ﬁgure depicts the distribution of the activations in the ResNext-101
+architecture after every batch normalization. As it can be seen the distribution
+is similar as in case of VGG-16. Although the distribution of the outliers is
+different (in VGG large activations have appeared at deep layers, here the
+distribution of the activations does not seem to be dependent on the layer
+depth. Also the appearance a periodicity can be seen in the minimal/maximal
+activations, which might depend on the position of the convolution in the
+bottleneck block of the residual structure- but wee have not investigated
+this in detail), it is still true that out-of-distribution activations appear in
+the network. We have to emphasize that on this plot only activations after
+convolutional layers are present. 98% can be found in the golden band and
+the middle dark red band contains 75% of the values. The pretrained weights
+of the model were downloaded from: https://download.pytorch.org/models/
+resnext101 32x8d-8ba56ff5.pth
+To demonstrate that apart from these outliers the activations
+are indeed Gaussian we have investigated the distribution of
+a randomly selected (453th) kernel of the 13th layer (last
+convolutional layer) of VGG-16-BN. We have plotted the
+distribution of the activations of this single convolution kernel
+after normalization on the whole validation set which can be
+seen in Figure 3. This distribution can be considered Gaussian
+with rare outliers, but these outliers can have extremely large
+values. To demonstrate the speciﬁcity of this randomly chosen
+kernel, we have also selected all samples from the validation
+set of ImageNet which results an activation larger than 14σ.
+Altogether there were 51 such images and all of them contained
+people with masks. Some randomly selected samples from these
+51 images are also displayed on Figure 3. 51 images out of
+the 50,000 samples of the validation set means that in case of
+batches of 16, the probability that such image will be present
+in the mini-batch is 0.01632. Out of every 61 mini-batch there
+will be one, where extremely large activations (above 14σ)
+will be present, therefore distorted mean and variance values
+will be calculated for the activations forming the Gaussian like
+activations.
+Fig. 3. The bottom subﬁgure displays the density plot of the activations in the
+453th kernel of the 13th (last convolutional) layer of VGG-16-BN. As one can
+see, activations follow Gaussian distribution apart from the extreme outliers,
+meanwhile the top two rows contain images which resulted activations above
+14σ.
+We have also investigated network activations during training
+in the AlexNet architecture on the CIFAR-10 dataset. The
+activations after batch normalization (again without applying
+the γ and β parameters) in the third convolutional layer are
+displayed on Figure 4. As we can easily see, larger and larger
+activations appear in the network during training.
+From the previously presented examples, we can easily
+see that if we disregard these outliers, activations indeed
+form a Gaussian distribution, but including these samples can
+heavily change the calculated mean and variance values during
+normalization. This problem is further exacerbated by the fact
+that training in case of complex networks and datasets happens
+in mini-batches. In most mini-batches, activations will have
+Gaussian distribution, but once a speciﬁc extreme activation
+appears in a channel, it can drastically alter the expected value
+and the variance which are used for normalization.
+To overcome this problem we will introduce ﬁltered batch
+
+================================================================================
+PAGE 4
+================================================================================
+
+Fig. 4. This ﬁgure depicts the distribution of activations of the third convo-
+lutional layer in AlexNet on the CIFAR-10 dataset after batch-normalization
+during training in the ﬁrst 2000 iterations (with batches of 64). The X axes
+contains the training iterations; the Y axes contains the value of the activations.
+The bold lines represent 25%, 50%, 75% of the values, and the fourth lines
+represent the minimum and maximum values. As one can see activations above
+10σ appear in this layer.
+normalization which removes these outliers before the mean
+and variance calculation, therefore resulting more consistent
+distributions over training.
+III. FILTERED BATCH NORMALIZATION
+At the creation of ﬁltered batch normalization our aim was
+to design an algorithm that would ﬁlter out outliers from a
+distribution which can appear with low probability in mini-
+batches, but do not modify the mean and variance values if
+the input is a perfect Gaussian distribution without outliers.
+We were investigating commonly applied methods for robust
+mean and variance calculation [20], throwing out the highest
+and lowest k-percent samples from the data or applying
+winsorization [21], substituting these samples with other values.
+Unfortunately, getting rid of samples or replacing them will
+change the variance in those cases where the activations do not
+contain outliers, determining the optimal value of k is difﬁcult
+and the additional sorting operation of the samples requires
+O(n log n) operations.
+In the ﬁrst step of the algorithm we calculate µi and σi
+values similarly as in equation 2 and 3, but we do not use
+these values directly for normalization. We create a Gaussian
+candidate distribution ˆx′i which might contain outliers, but has
+zero mean and variance of one:
+ˆx′i = 1
+σi
+(xi −µi)
+(4)
+Based on this Gaussian candidate, we create a mask (f(xk))
+to select those values which are only less than Tσ distance
+from the mean value:
+f(xk) =
+(
+1
+if −Tσ ≤ˆx′k ≤Tσ
+0
+if ˆx′k < −Tσ ∨Tσ < ˆx′k
+(5)
+Tσ is a hyperparameter of the algorithm and the performance
+of the algorithm does not depend heavily on its value. As it
+can be seen from the previous example, Tσ = 7 can ﬁlter out
+most outliers in the data.
+We use this mask to calculate the mean and the variance
+only including those which are not considered outliers (which
+are inside the ±Tσ band of the mean value).
+µ′
+i =
+1
+P
+k∈Si
+f(xk)
+X
+k∈Si
+f(xk)xk
+(6)
+σ′
+i =
+v
+u
+u
+t
+1
+P
+k∈Si
+f(xk)
+X
+k∈Si
+f(xk)(xk −µ′
+i)2 + ϵ
+(7)
+µ′
+i and σ′
+i values are used to transform the activations which
+can be calculated similarly to equation 1:
+y′
+i = γ (xi −µ′
+i)
+σ′
+i
++ β
+(8)
+If our loss at the end of the ﬁltered batch normalization
+layer is deﬁned as ℓ, backpropagation of the ﬁltered batch
+normalization layer can be deﬁned by the following equations:
+∂ℓ
+∂σ′i2 = P
+k∈Si
+f(xk) ∂ℓ
+∂y′
+k γ(xk −µ′
+i) −1
+2 (σ′i2 + ϵ)
+−3
+2
+(9)
+∂ℓ
+∂µ′
+i = P
+k∈Si
+f(xk) ∂ℓ
+∂y′
+k γ
+−1
+√
+σ′i2+ϵ +
+∂ℓ
+∂σ′i2
+P
+k∈Si
+−2f(xk)(xk−µ′
+i)
+P
+k∈Si
+f(xk)
+(10)
+∂ℓ
+∂xi =
+∂ℓ
+∂y′
+i γ
+1
+√
+σ′i2+ϵ +
+∂ℓ
+∂σ′i2
+2f(xi)(xi−µ′
+i)
+P
+k∈Si
+f(xk)
++
+∂ℓ
+∂µ′
+i
+1
+P
+k∈Si
+f(xk)
+(11)
+∂ℓ
+∂β =
+X
+k∈Si
+f(xk) ∂ℓ
+∂y′
+k
+(12)
+∂ℓ
+∂γ =
+X
+k∈Si
+f(xk) ∂ℓ
+∂y′
+k
+(xk −µ′
+k)
+σ′
+k
+(13)
+Computation wise, the calculation of this method requires
+only an additional mean and variance calculation in training,
+which is less expensive (O(2n)) than sorting the samples.
+Furthermore, the mean and variance, which can be used directly
+in inference can be learned and smoothed during training with
+moving averages through iterations as it is done in batch re-
+normalization. This means that in inference the application
+of ﬁltered batch normalization does not have any additional
+computational overhead.
+In training, only a minor time increase could be observed: one
+iteration of training with VGG-16 without batch normalization
+took in average 148ms on an NVIDIA GTX 2080 TI using
+Pytroch, which increased to 164ms with batch normalization
+and ﬁnally resulted 172ms using ﬁltered batch normalization.
+
+================================================================================
+PAGE 5
+================================================================================
+
+The additional hyperparameter of the algorithm Tσ can be
+tuned fairly easily. We were typically using values between two
+and seven and have not observed major changes in accuracy.
+We also would like to emphasize that this approach can be
+used together with other methods as well, the important part
+is the ﬁltering step and it can be similarly applied in ﬁlter
+response normalization [11] or group normalization [10].
+IV. RESULTS
+Here we will introduce our main ﬁndings on commonly
+applied network architectures and datasets. We will only list
+the most important hyperparameters of our training algorithms,
+but we would like to emphasize that all of our training
+scripts and codes !!!are shared as supplementary material
+and will be shared publicly in the ﬁnal version. Also in all
+comparisons only the normalization method was changed,
+all other hyperparameters from batch size to optimization
+algorithms remained the same. In all our experiments we
+were using batch re-normalization: smoothing was used during
+training (with an α value of 0.1) to determine the means and
+variances of the batches and these values were calculated during
+training and used as constant values for normalization during
+inference and evaluation.
+A. MNIST
+We have selected the LeNet-5 architecture and the MNIST
+dataset as a proof of concept to validate our method. This
+simple dataset allows for detailed investigations of our method
+using various parameters.
+We have investigated the effect of Tσ parameter on the
+performance of our algorithm and compared it to the traditional
+approach without using batch normalization which we will
+refer to as NO-BN and also to the built-in batch normalization
+algorithm of Pytorch (it uses batch re-normalization and stores
+the momentum of the mean and variance values) which we will
+refer to as (BN). We have used a single batch normalization
+layer between the last two fully connected layers to demonstrate
+its effect without major modiﬁcations in the network.
+The results can be seen in Figure 5, where ﬁltered batch nor-
+malization results higher test accuracies and faster convergence.
+Also one can notice that changing Tσ parameter would only
+affect the test results slightly. Of course with a large enough
+sigma which contains all outliers (e.g. Tσ = 100) we would
+get the original BN method back.
+We have also investigated how the results depend on batch
+sizes and the hyperparameter Tσ. The results are depicted in
+Figure 6. As it can be seen the accuracy after a given number
+of training iterations depends heavily on the size of the mini-
+batch, but changing the parameter Tσ does not cause drastic
+alterations in accuracy.
+In [5] a thorough investigation has been conducted searching
+for the reasons behind the success of BN. The authors
+demonstrate that inner covariate shift has only a tenuous effect
+and BN mostly helps by creating a smooth loss and gradient
+landscape. To investigate this, we have also compared the loss
+and gradient surface of our method similarly as the authors did
+Fig. 5.
+This ﬁgure depicts the test accuracies of our algorithm (Filtered-
+BN) with various Tσ parameters compared to the Pytorch built-in batch
+normalization (BN, green) and no batch normalization (NO-BN, red). Each of
+the displayed results is the average of ten independent trainings, which were
+executed with batches of 256.
+Fig. 6.
+Test accuracies on the MNIST test set with different mini-batch
+sizes (rows) and Tσ values (columns) after 1000 iterations. As it can be seen
+accuracy values are fairly robust against the changes of Tσ, but depend heavily
+on mini-batch sizes.
+in [5]. The results can be seen on Figure 7. As we can observe,
+even in the case of a simple network and dataset, ﬁltered-BN
+(in this experiments with Tσ = 2) results a smoother loss and
+gradient landscape.
+B. CIFAR-10
+We have also investigated the AlexNet architecture on
+CIFAR-10. We have examined three different architectures: the
+vanilla implementation of AlexNet without any normalization,
+one containing the built-in batch normalization after every
+layer (except the logit) and one containing ﬁltered batch
+normalization (with Tσ = 2). All the training parameters,
+optimizer (gradient descent with momentum) and batch size
+(128) were the same.
+The original 32 × 32 images of CIFAR-10 were rescaled
+to 227 × 227 to ensure the appropriate input dimensions for
+AlexNet. Ten independent runs were executed and the averaged
+test accuracies can be seen in Figure 8. The network without BN
+achieved a test accuracy of 77% in average over 10 independent
+
+================================================================================
+PAGE 6
+================================================================================
+
+Fig. 7. The loss and gradient landscapes for the ﬁrst 3000 iterations on the
+MNIST dataset with batches of 64 are depicted on these ﬁgures. The left ﬁgure
+(Loss Landscape) displays the variance in loss as we move in the gradient
+direction at a particular training step. Meanwhile the right ﬁgure (Gradient
+Landscape) depicts the variance in ℓ2 changes of the gradients in a similar
+setup. The variances were calculated between the current gradient and loss
+and as if a step would be made toward the gradient with step-size 0.02, 0.01,
+0.005 and 0.001. As it can be seen the variance in the loss and gradient values
+are smaller using our method resulting smoother loss and gradient surfaces.
+runs, with the built-in implementation of BN it achieved 82%
+and with ﬁltered batch normalization the network has reached
+84% accuracy.
+Fig. 8. This Figure demonstrated test accuracies on CIFAR-10 with the AlexNet
+architecture using three different normalization methods: no normalization
+(NO-BN, red), traditional BN (green) and ﬁltered BN with parameter Tσ = 2
+(blue).
+Comparing the mean and variance values is difﬁcult since
+they change between iterations because of two reasons. The
+difference can be caused by inner covariate shift and also by the
+variance of the input features in each mini-batch. Our aim was
+to minimize the later effect to ensure consistent moments for
+normalization which are close to the global mean and variance.
+Unfortunately, these values can not be calculated on the entire
+dataset during training.
+To investigate the consistency of the mean and variance
+values of our approach which would imply a stable distribution,
+we have trained Alexnet using regular batch normalization
+with large batches (128) on CIFAR-10 (we will refer to this
+as BN128). In each training step, we have randomly selected
+a smaller mini-batch (16 samples) out of these 128 instances,
+then we have calculated the moments on this small mini-batch
+on the same network using batch normalization (we will refer
+to this as BN16) and ﬁltered batch normalization (FBN16).
+We have considered a larger mini-batch of 128 samples as
+a reference for the consistent mean and variance values2 and
+compared them to the mean and variance values of the smaller
+mini-batch calculated by either regular BN or ﬁltered BN. The
+difference between the moments of the large and the small
+batches using regular and ﬁltered BN can be seen in Figure 9.
+Fig. 9.
+This ﬁgure depicts the mean and variance differences between
+traditional BN applied with mini-batches of 128 and mini-batches of 16
+(blue), BN with batches of 128 and ﬁltered BN with mini batches of 16 (red).
+As it can be clearly seen ﬁltered batch normalization approximates the mean
+and variance values of larger batch sizes better than traditional BN.
+2Although divergence can happen even with large batch sizes but one can
+assume that larger values approximate the mean and variance values of the
+whole dataset better.
+
+================================================================================
+PAGE 7
+================================================================================
+
+C. ImageNet
+We have also investigated the effect of ﬁltered BN on
+the VGG-16 architecture on the ImageNet 2012 dataset.
+Normalizing layers were added after every convolution and
+fully connected layer (except the logit layer). Training was
+implemented with batches of 16 and the top-1 accuracies at
+different iterations on the validation set can be seen on Figure
+10. In four million iterations the network has reached the
+following top-1 accuracies on the validation set: 69% with the
+application regular BN and 73% and 74% with the application
+of ﬁltered batch normalization, with the corresponding Tσ = 2
+and Tσ = 4 parameters. Meanwhile the loss landscape of VGG-
+16 on ImageNet with the two different normalization methods
+can be seen on Figure 11.
+Fig. 10. This ﬁgure depicts the accuracies on the validation set of ImageNet
+using the VGG-16-bn architecture with the traditional BN and ﬁltered BN
+with Tσ equals two and four. As it can be seen from the results ﬁltering out
+outliers in the activations has increased the convergence speed and overall
+accuracy of the network.
+Fig. 11. We have investigated how the loss function of the network varies
+in training according to training steps with different sizes (0.02, 0.01, 0.005,
+0.001). These variances selecting the minimal and maximal values are depicted
+on this ﬁgure for regular batch normalization and ﬁltered batch normalization
+with Tσ = 2 for the ﬁrst 10k iterations of training with batches of 16.
+D. Group Normalization
+It was recently demonstrated that group normalization has
+superior performance in case of small mini-batches over BN.
+Group normalization uses the same method for mean and
+variance calculation. The only difference is the selection and
+grouping of the elements for normalization (Si). In this method
+elements are selected across channels and positions, but from a
+single instance. Thus, our ﬁltering method can be applied with
+group normalization after element selection. Equation 1 and
+2 of the original paper [10] can easily be changed according
+to the method described in Section III. We will refer to the
+modiﬁed algorithm as ﬁltered group normalization. To compare
+these methods we have selected the ResNet-50 architecture and
+applied batch normalization, ﬁltered batch normalization, group
+normalization and ﬁltered group normalization on ImageNet
+with various batch sizes. The top-1 error rates on the validation
+set are depicted on ﬁgure 12. As it can be seen from the
+results, ﬁltered batch normalization resulted the lowest error
+rate, also in case of small batches, ﬁltered group normalization
+has outperformed group normalization.
+Fig. 12. Top-1 error rate on the validation set of ImageNet using ResNet-
+50 and four different normalization method. As it can be seen the ﬁltered
+approaches outperformed their original counterparts with all batch sizes.
+E. Instance segmentation on MS-COCO
+To test our method apart from classiﬁcation tasks we have
+also applied it for instance segmentation and object localization
+on the MS-COCO dataset. We have selected the Detectron2
+[22] framework for evaluation and used MASK R-CNN with
+ResNext-101 backbone with feature pyramid network. Training
+was executed for 270,000 iterations, with 2 images per batch
+and Tσ was set to ﬁve. The average precision results are
+displayed in Table I. As it can be seen from the results, ﬁltered
+batch normalization results higher AP at every iteration and
+also results better ﬁnal accuracy after 270,000 iterations.
+V. CONCLUSION
+In this paper we have demonstrated that the common
+assumption, that neural network activations of a selected layer
+follow Gaussian distribution is not entirely true and contradicts
+the speciﬁcity of neuron and convolutional kernels in deeper
+layers. We have shown the presence of high activations which
+can only be explained with unlikely low probabilities using
+Gaussian distribution. These, extremely out-of-distribution,
+
+================================================================================
+PAGE 8
+================================================================================
+
+TABLE I
+TEST ACCURACIES FOR MASK-RCNN ON MS-COCO ON SEGMENTATION
+(SEG) AND OBJECT DETECTION WITH BOUNDING BOXES (BOX) TASKS AT
+DIFFERENT ITERATIONS (50000, 100000, 150000 AND 270000). THE
+COLUMNS SHOW MEAN AVERAGE PRECISION AT IoU = 50 : .05 : .95 (AP )
+AND AVERAGE PRECISION AT IoU = 0.5 (AP50) WITH THE TRADITIONAL
+BATCH NORMALIZATION (BN) AND FILTERED BATCH NORMALIZATION
+(F-BN)
+BNAP
+BNAP50
+F-BNAP
+F-BNAP50
+SEG(50K)
+23.87
+44.56
+25.41
+45.42
+SEG(100K)
+26.86
+45.55
+27.34
+52.40
+SEG(150K)
+28.66
+51.80
+34.15
+55.43
+SEG(270K)
+36.47
+58.07
+37.06
+58.92
+BOX(50K)
+23.63
+41.90
+27.86
+47.84
+BOX(100K)
+28.16
+48.43
+28.74
+49.65
+BOX(150K)
+30.53
+50.79
+34.24
+53.13
+BOX(270K)
+40.01
+61.32
+41.12
+61.71
+seldomly occurring samples can result inconsistent mean and
+variance values in batch normalization.
+We have introduced an algorithm, ﬁltered batch normaliza-
+tion, to ﬁlter out these activations resulting faster convergence
+and higher overall accuracy as we have demonstrated using mul-
+tiple datasets and network architectures. Our empirical results
+show that we can create more coherent output distributions in
+neural network layers by removing these outliers before mean
+and variance calculation, which results faster convergence and
+better overall validation accuracies. We also have to emphasise
+that comparing to batch normalization, our method adds only a
+minor computation overhead during training ( ∼5% in VGG-
+16), but does not require additional computation in inference
+mode.
+We have also showed that this normalization method results a
+smoother loss and gradient landscape than batch normalization.
+We have also demonstrated that our method can be applied
+with other normalization techniques as well, such as group
+normalization whose performance could also be increased by
+ﬁltering out the out-of-distribution activations.
+ACKNOWLEDGEMENTS
+This research has been partially supported by the Hungarian
+Government by the following grant: 2018-1.2.1-NKP-00008
+Exploring the Mathematical Foundations of Artiﬁcial Intelli-
+gence and the support of the grant EFOP-3.6.2-16-2017-00013
+is also gratefully acknowledged.
+REFERENCES
+[1] A. Krizhevsky, I. Sutskever, and G. E. Hinton, “Imagenet classiﬁcation
+with deep convolutional neural networks,” in Advances in neural
+information processing systems, 2012, pp. 1097–1105.
+[2] D. Ulyanov, A. Vedaldi, and V. Lempitsky, “Instance normalization: The
+missing ingredient for fast stylization,” arXiv preprint arXiv:1607.08022,
+2016.
+[3] J. L. Ba, J. R. Kiros, and G. E. Hinton, “Layer normalization,” arXiv
+preprint arXiv:1607.06450, 2016.
+[4] S. Ioffe and C. Szegedy, “Batch normalization: Accelerating deep
+network training by reducing internal covariate shift,” arXiv preprint
+arXiv:1502.03167, 2015.
+[5] S. Santurkar, D. Tsipras, A. Ilyas, and A. Madry, “How does batch
+normalization help optimization?” in Advances in Neural Information
+Processing Systems, 2018, pp. 2483–2493.
+[6] S. Ioffe, “Batch renormalization: Towards reducing minibatch depen-
+dence in batch-normalized models,” in Advances in neural information
+processing systems, 2017, pp. 1945–1953.
+[7] K. He, X. Zhang, S. Ren, and J. Sun, “Deep residual learning for image
+recognition,” in Proceedings of the IEEE conference on computer vision
+and pattern recognition, 2016, pp. 770–778.
+[8] K. He, G. Gkioxari, P. Doll´ar, and R. Girshick, “Mask r-cnn,” in
+Proceedings of the IEEE international conference on computer vision,
+2017, pp. 2961–2969.
+[9] S. Xie, R. Girshick, P. Doll´ar, Z. Tu, and K. He, “Aggregated residual
+transformations for deep neural networks,” in Proceedings of the IEEE
+conference on computer vision and pattern recognition, 2017, pp. 1492–
+1500.
+[10] Y. Wu and K. He, “Group normalization,” in Proceedings of the European
+Conference on Computer Vision (ECCV), 2018, pp. 3–19.
+[11] S. Singh and S. Krishnan, “Filter response normalization layer: Elimi-
+nating batch dependence in the training of deep neural networks,” arXiv
+preprint arXiv:1911.09737, 2019.
+[12] Y. LeCun, “The mnist database of handwritten digits,” http://yann. lecun.
+com/exdb/mnist/, 1998.
+[13] A. Krizhevsky, V. Nair, and G. Hinton, “The cifar-10 dataset,” online:
+http://www. cs. toronto. edu/kriz/cifar. html, vol. 55, 2014.
+[14] J. Deng, A. Berg, S. Satheesh, H. Su, A. Khosla, and L. Fei-Fei,
+“Imagenet large scale visual recognition competition 2012 (ilsvrc2012),”
+See net. org/challenges/LSVRC, p. 41, 2012.
+[15] T.-Y. Lin, M. Maire, S. Belongie, J. Hays, P. Perona, D. Ramanan,
+P. Doll´ar, and C. L. Zitnick, “Microsoft coco: Common objects in context,”
+in European conference on computer vision.
+Springer, 2014, pp. 740–
+755.
+[16] Y. LeCun, L. Bottou, Y. Bengio, and P. Haffner, “Gradient-based learning
+applied to document recognition,” Proceedings of the IEEE, vol. 86,
+no. 11, pp. 2278–2324, 1998.
+[17] K. Simonyan and A. Zisserman, “Very deep convolutional networks for
+large-scale image recognition,” arXiv preprint arXiv:1409.1556, 2014.
+[18] C. Olah, A. Satyanarayan, I. Johnson, S. Carter, L. Schubert, K. Ye, and
+A. Mordvintsev, “The building blocks of interpretability,” Distill, vol. 3,
+no. 3, p. e10, 2018.
+[19] M. Ancona, E. Ceolini, C. ¨Oztireli, and M. Gross, “Towards better
+understanding of gradient-based attribution methods for deep neural
+networks,” arXiv preprint arXiv:1711.06104, 2017.
+[20] K.-H. Yuan and P. M. Bentler, “Robust mean and covariance structure
+analysis,” British Journal of Mathematical and Statistical Psychology,
+vol. 51, no. 1, pp. 63–88, 1998.
+[21] P. Kokic and P. Bell, “Optimal winsorizing cutoffs for a stratiﬁed ﬁnite
+population estimator,” Journal of Ofﬁcial Statistics, vol. 10, no. 4, p.
+419, 1994.
+[22] Y. Wu, A. Kirillov, F. Massa, W.-Y. Lo, and R. Girshick, “Detectron2,”
+2019.
+
+================================================================================
+PAGE 9
+================================================================================
+
+Filtered Batch Normalization
+-Supplementary material-
+Andr´as Horv´ath, Jalal Al-afandi
+Peter Pazmany Catholic University
+Faculty Of Information Technology and Bionics
+Budapest, Hungary
+Email: horvath.andras@itk.ppke.hu,
+alafandi.mohammad.jalal@itk.ppke.hu
+I. NETWORK ACTIVATIONS
+In Section 2.2 (especially in Figure 1) we have demonstrated
+that the distribution of the activations in a neural network
+not always follow Gaussian distribution and the speciﬁcity
+of neurons works against a Gaussian distribution. Here we
+would like to demonstrate that these extreme outliers can be
+ﬁnd in other network architectures as well and they are not
+speciﬁc for the investigated architecture or network weights.
+We have investigated the VGG-19 architecture and the ResNet-
+50 architectures as well and the distribution of the activations
+of their layers are depicted on Fig. 1, 2. As it can be seen
+on the ﬁgures, although the distribution of the outliers are
+different in all of them it is generally true, that activations are
+limited in a small interval (98% of them can be found in the
+±4σ band) all of them contain values outside the ±15σ band,
+which should not happen (has an extremely low likelihood) in
+case of Gaussian distribution.
+Fig. 1. This ﬁgure depicts the distribution of the activations in VGG-19 after
+the ﬁrst convolutional layers. As it can be seen the distribution is similar as
+in case of VGG-16. We have to emphasize that on this plot only activations
+after convolutional layers are present. 98% can be found in the golden band
+and the middle dark red band contains 75% of the values. The pretrained
+weights of the model were downloaded from: https://download.pytorch.org/
+models/vgg19 bn-c79401a0.pth
+Here we would like to emphasize that in VGG architecture
+extremely large activations have appeared at the end of the
+network (in the last convolutional and especially in the fully-
+connected layers), in the ResNet and ResNext architectures
+Fig. 2. This ﬁgure depicts the distribution of the activations in the ResNet-50
+architecture after every batch normalization. As it can be seen the distribution
+is similar as in case of VGG-16. Although the distribution of the outliers is
+different (in VGG large activations have appeared at deep layers, here the
+distribution of the activations does not seem to be dependent on the layer
+depth. Also the appearance a periodicity can be seen in the minimal/maximal
+activations, which might depend on order of the convolution in the Bottleneck
+Block of the residual structure- but wee have not investigated this in detail),
+it is still true that extremely unlikely activations appear in the network. We
+have to emphasize that on this plot only activations after convolutional layers
+are present. 98% can be found in the golden band and the middle dark red
+band contains 75% of the values. The pretrained weights of the model were
+downloaded from: https://download.pytorch.org/models/resnet50-19c8e357.pth
+these outliers outside ±15σ range were present in the earlier
+layers as well and appear periodically. Extreme activations
+appear at the end of each Bottleneck block, but we did not
+investigate the reason behind this. independently from the
+emergence of these strange periodic patterns the statement of
+our paper is true for all investigated architectures, that the
+activations follow Gaussian distribution, but each architecture
+contain extreme outliers.
+We have demonstrated that is untrue that activations follow
+Gaussian distribution after the transformation of batch nor-
+malization. The expectation of these kind of activations from
+neurons is generally applied in neural network, whether the
+apply batch normalization or not. Actually this assumption
+allows the application of batch norm, which can be fully
+described by a mean and variance value.
+Because of this we have decided to check the distribution
+of the activations in the VGG-16 and VGG-19 architecture
+arXiv:2010.08251v1  [cs.LG]  16 Oct 2020
+
+================================================================================
+PAGE 10
+================================================================================
+
+without batch normalization as well. The distribution of the
+activations after the convolutional layers can be seen on Fig.
+3. Here it is different, compared to our previous ﬁndings,
+that large activations appear in the middle of the network,
+meanwhile large activations appeared mostly around the end
+of the network with VGG applying batch normalization. But
+even in this case, without applying batch normalization, the
+problem motivating ﬁltered batch normalization still exist: that
+although the majority of the activations follow Gaussian-like
+distribution, extreme outliers are present.
+Fig. 3.
+This ﬁgure display the distribution of the activations after each
+convolutional layers in the VGG-16 and VGG-19 architectures without batch
+normalization. On this ﬁgure 98% of the values are in the gold interval,
+based on this one can estimate the variance of each distribution (it is not
+normalized to 1 without batch normalization). one can see, that similarly to
+batch normalization, extreme activations are present in these cases as well.
+The pretrained weights were taken from https://download.pytorch.org/models/
+vgg16-397923af.pth and https://download.pytorch.org/models/vgg19-dcbb9e9d.
+pth
+II. SELECTIVENESS OF NEURONS
+In section 2.2 of the original paper (especially in Fig 2.) we
+have demonstrated that extremely large activation are related to
+the speciﬁcity of the neurons. We have showed that all inputs,
+which have caused extremely large activations contained similar
+features and belonged to the same class. Here we would like
+to provide further examples to show that this speciﬁcity is not
+caused only by the sheer lack of kernel selection.
+We have selected additional kernels randomly in the VGG-
+19 architecture with batch normalisation (an other architecture
+which was not investigated in the original paper) in the last
+convolutional layer and investigated those samples which
+caused a extreme activations outside the ±14σ band.
+These examples are depicted in Fig. 4 for the 34th convolu-
+tion kernel in this layer and 5 for the 81th and 6 for the 206th
+kernel.
+Fig. 4. This ﬁgure displays randomly selected samples which have caused
+larger than 14 activations in the 34th kernel of the last convolutional layer of
+VGG-19. As one can see the images all contain similar features, they contain
+mostly images of trilobites and isopods. Apart from the image in the top right
+corner which contain armadillos from the back, which also contain similar
+features.
+Fig. 5. This ﬁgure displays randomly selected samples which have caused
+larger than 14 activations in the 81th kernel of the last convolutional layer of
+VGG-19. As one can see the images all contain similar features, they are all
+contain guitars, banjos or other types of plucked string instruments.
+III. THE LAYER DEPENDENCE OF BATCH NORMALIZATION
+According to the hypothesis introduced in [?], that batch
+normalization helps to reduce internal covariate shift, its effect
+should be the most signiﬁcant, if it is applied in the ﬁrst
+layers of a neural network, since these layers are trained in
+the slowest manner. To investigate this we have investigated
+the effect of batch normalization on the MNIST dataset using
+the LeNet-5 architecture, which originally does not contain
+batch normalization and checked how test accuracies improve
+if we add batch normalization separately after each layer. The
+results can be seen in Fig 7 for regular batch normalization
+and in Fig. 8 for ﬁltered batch normalization. As it can be seen
+from the results batch normalization results the highest test
+accuracy if it is applied after the last feature layer (right before
+the logit layer). This goes against the hypothesis of [?] and
+underline the ﬁndings of [?] that internal covariate shift plays
+only a minor role and the most important beneﬁts of batch
+normalization is that it creates a smoother loss and gradient
+
+================================================================================
+PAGE 11
+================================================================================
+
+Fig. 6. This ﬁgure displays randomly selected samples which have caused
+larger than 14 activations in the 206th kernel of the last convolutional layer
+of VGG-19. We were not able to associate a single feature with these images,
+but one can see they can easily be categorized into two categories. All images
+which invoked an extremely large activation contained either mouﬂons are
+vehicles with large wheels (mostly agricultural tractors). These images from
+ImageNet still are fairly speciﬁc and demonstrate that these extreme outliers
+belong to speciﬁc images.
+landscape. Loss changes depend most on the operations of the
+last layer this way it underlines our ﬁndings. As it can be seen
+from these two ﬁgures batch normalization and ﬁltered batch
+normalization seems to have a similar effect regarding after
+which layer it is applied. Naturally its application does not
+impair test accuracy, so for the best result can be reach if it
+is applied after every layer, but similar accuracy was reached
+when it was only applied right before the logit layer.
+we wanted to investigate the effect of batch normalization and
+ﬁltered batch normalization in details and because of this we
+have also plotted the difference between the test accuracies of
+regular batch normalization and ﬁltered batch normalization for
+the average of ten independent runs. The results are displayed
+in Fig. 9. Although the results are fairly noisy, one can observe
+that the ﬁltered batch normalization have larger and larger effect
+in the deeper and deeper layers (unfortunately the ﬁrst layer is
+an exception, where the difference is the most signiﬁcant). We
+would like to think that this is caused by the fact that more and
+more extreme outliers appear in later and later layers, which
+change the mean and variance values of batch normalization
+more and more drastically and where ﬁltered batch norm can
+help more. But we have to admit that these results (in Fig. 9) are
+noisy, difﬁcult to be interpreted, but most importantly they are
+only preliminary and require more and detailed investigation.
+Fig. 7. Test accuracies on the MNIST dataset using the LeNet-5 architecture
+trained with Adam optimizer with initial learning rate of 0.01 and batches of
+32. Batch normalization was applied individually after each layer, this results
+the four plots in the middle. NO BN was executed without the application of
+batch normalization and BN ALL layers contained batch normalization after
+every layer (except the logit layer). As it can be seen from the results batch
+normalization had the most signiﬁcant effect after the last feature layer. Every
+result displays the average accuracy of ten independent runs.
+Fig. 8. Test accuracies on the MNIST dataset using the LeNet-5 architecture
+trained with Adam optimizer with initial learning rate of 0.01 and batches
+of 32. Fitlered batch normalization was applied individually after each layer,
+this results the four plots in the middle. NO BN was executed without the
+application of batch normalization and F-BN ALL layers contained batch
+normalization after every layer (except the logit layer). As it can be seen
+from the results ﬁltered batch normalization had the most signiﬁcant effect
+after the last feature layer. Every result displays the average accuracy of ten
+independent runs.
+
+================================================================================
+PAGE 12
+================================================================================
+
+Fig. 9. This ﬁgure depicts the differenceso f test accuracies between regular
+and ﬁltered batch normalization on the MNIST dataset using the LeNet-5
+architecture trained with Adam optimizer with initial learning rate of 0.01 and
+batches of 32. The normalization method was applied after each layer and
+these results are depicted with different colors. Although the results are fairly
+noisy it can be seen that the ﬁltered batch normalization caused the largest
+difference (compared to regular batch normalization) when it was applied in
+the ﬁrst or the last layer.

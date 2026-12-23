@@ -1,0 +1,773 @@
+PAPER ID: 2007.02515v1
+NUMBER OF PAGES: 6
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Trafﬁc Agent Trajectory Prediction Using Social Convolution and
+Attention Mechanism
+Tao Yang, Zhixiong Nan*, He Zhang, Shitao Chen and Nanning Zheng
+Abstract— The trajectory prediction is signiﬁcant for the
+decision-making of autonomous driving vehicles. In this paper,
+we propose a model to predict the trajectories of target agents
+around an autonomous vehicle. The main idea of our method is
+considering the history trajectories of the target agent and the
+inﬂuence of surrounding agents on the target agent. To this end,
+we encode the target agent history trajectories as an attention
+mask and construct a social map to encode the interactive
+relationship between the target agent and its surrounding
+agents. Given a trajectory sequence, the LSTM networks are
+ﬁrstly utilized to extract the features for all agents, based on
+which the attention mask and social map are formed. Then, the
+attention mask and social map are fused to get the fusion feature
+map, which is processed by the social convolution to obtain
+a fusion feature representation. Finally, this fusion feature is
+taken as the input of a variable-length LSTM to predict the
+trajectory of the target agent. We note that the variable-length
+LSTM enables our model to handle the case that the number of
+agents in the sensing scope is highly dynamic in trafﬁc scenes.
+To verify the effectiveness of our method, we widely compare
+with several methods on a public dataset, achieving a 20%
+error decrease. In addition, the model satisﬁes the real-time
+requirement with the 32 fps.
+I. INTRODUCTION
+Beneﬁtting from the advanced sensors such as the laser
+radar, camera, millimeter-wave radar and equipments as
+well as the complex processing algorithms, the autonomous
+vehicles can accurately perceive the surrounding environment
+[1]. Based on perception results, the planning and control
+algorithm is able to control the autonomous vehicles to
+follow the speciﬁed route and avoid collisions. However,
+in some complex driving scenes, this mode might lead to
+serious consequences such as the trafﬁc accidents of Tesla
+and Uber in 2018. These phenomena result from the lack of
+predictability of the future trajectory of agents in the planning
+algorithm. Experts believe that autonomous vehicles with the
+predictability of the future trajectory of agents can avoid
+similar accidents [2].
+The factors that affect agent trajectories in trafﬁc scenarios
+are particularly numerous and complex, therefore, trajec-
+tory prediction in the autonomous driving scenario is an
+extremely challenging task. These factors include the type
+of the agent (pedestrian, rider, vehicle) [3], the trafﬁc rules
+[4], interaction between the different type of agents [5], the
+drivers subjective decision [6] etc. Some early works that fo-
+cus on different aspects of these factors have been proposed.
+However, these works didn’t model the regression problem
+*Corresponding author: Zhixiong Nan nzx2018@xjtu.edu.cn
+The authors are with the Institute of Artiﬁcial Intelligence and Robotics,
+Xi’an Jiaotong University, Xian, China
+(a) Trajectory prediction results under egocentric vision
+(b) Trajectory prediction results under radar map
+Fig. 1.
+Trajectory Prediction in High-Density Trafﬁc Scene. The red
+cuboids in (b) from big to small are vehicles, riders, and pedestrians,
+respectively. The circles on the left represent autonomous vehicles. In (a)
+and (b), the blue lines are inputs, the green lines are Ground Truth, The blue
+lines are inputs, the green lines are ground truth, the purple, blue, yellow
+and red lines are the prediction results of Linear Regression, LSTM AE,
+CVAE and our model respectively
+from the perspective of an agent’s decision making, which
+allows us consider these factors in a more intuitive way and
+decrease the computation consumption. Some other works
+[5], [7], [8] regard the regression problem as a regression
+of the trafﬁc scene, which makes it difﬁcult to deal with the
+agent entering and leaving of the scope of the sensing scope.
+One recently-proposed work [8] uses the egocentric visual
+cue and the optical ﬂow to predict the future bounding box
+of the agent, but the vision-based trajectory prediction is not
+accurate. The work in [9] uses 3D point cloud computing for
+simultaneous detection, tracking, and trajectory prediction,
+but it requires a large amount of calculation.
+In this paper, inspired by the above-mentioned methods,
+we propose a trajectory prediction model that involves an
+attention mechanism and a social map, targeting to con-
+sider the procedure of the decision making and decrease
+the computation consumption. When making a decision,
+the ego-vehicle usually pays more attention to surrounding
+agents and less attention to distant agents. Motivated by this
+observation, we encode the history trajectories of the target
+agent as an attention mask and the positions of surrounding
+agents as a social map. The attention mask is actually a
+arXiv:2007.02515v1  [cs.LG]  6 Jul 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+probability map with high probabilities at the regions around
+the target agent and low probabilities at the regions far from
+the target agent. This attention mask is fused with the social
+map to encode the importance of surrounding agents. In
+addition, this mechanism allows decreasing the computation
+consumption since the trajectory prediction is conducted only
+utilizing surrounding agents instead of all agents in the trafﬁc
+scene. Given a trajectory sequence as input, the attention
+mask and social map are ﬁrstly formed based on the original
+LSTM features of agents. Then, the attention mask and social
+map are fused and processed a social convolution to output
+a fusion feature. Finally, the fusion feature, together with the
+original LSTM feature, are concatenated to serve as the input
+of a variable-length LSTM to predict the trajectory of the
+target agent. We note that the variable-length LSTM enables
+our model to handle the case that the number of agents in
+the sensing scope is highly dynamic in trafﬁc scenes. In the
+experiments, our method is compared with several methods,
+achieving the best performance on three different metrics.
+In addition, the ablation study experiments are conducted
+to verify the effectiveness of our attention mechanism and
+social convolution.
+The contributions of this paper are as follows:
+• An efﬁcient and accurate trajectory prediction frame-
+work is proposed to improve the trajectory prediction
+accuracy of trafﬁc agents around autonomous vehicles.
+• The attention mechanism and social map are proposed
+to consider the procedure of decision making and de-
+crease the computation consumption.
+The rest of this paper is organized in the following order.
+We discuss related works in Section II, followed by the
+problem formulation in Section III. In Section IV, we detail
+our method. We present the implementation details and report
+our experimental results in Section V. Finally, we conclude
+this paper in Section VI.
+II. RELATED WORK
+Trajectory prediction has been researched extensively. Tra-
+ditional methods include the the Bayesian formulation [10],
+Hidden Markov Models (HMMs) [11], Kalman Filters [12],
+the Monte Carlo simulation [13], the Gaussian processes
+[14] and LSTM autoencoders [15]. These traditional methods
+did not take the complex interactions between agents into
+consideration. Thus, here we merely summarize the more
+recent works that take the complex interactions between
+agents into account.
+Alahi et al. proposed a social pooling layer in LSTM to
+extract surrounding (local) agents’ information to help the
+trajectory prediction and called Social LSTM [7], it is the
+ﬁrst one proposed to use scene information to assist trajectory
+prediction, and it can make the precise prediction. However,
+since it predicts the future trajectory of the whole trafﬁc
+scene, which makes it difﬁcult to handle the frequent entry
+and exit of agents in the scene. Besides, in every time step, it
+needs to compute the social pooling of the agents, therefore,
+the amount of calculation is large.
+Deo et al. proposed a convolution social pooling layers
+to fuse the surrounding agents (global) information [16]. It
+divides one lane into cells, different lanes form a grid. It uses
+the convolutional neural network to fuse the information of
+the agents located in different cells, which can solve the
+problem of frequent entry and exit of agents in the scene.
+And social convolution fully utilized the location information
+of the agents. However, the prediction is made according to
+the maneuver classiﬁcation, so that the maneuver prediction
+error has a great impact on the trajectory prediction, and the
+type of agents is not taken into account.
+Li et al. proposed a graph convolutional model to model
+interactions between the agents which is called GRIP [5].
+They regard the agents as nodes and regard the interactive
+event as the edges, then use graph convolution to extract the
+effect of the interactive events on the trajectory prediction, it
+achieves a precise prediction. Since it did not directly utilize
+the position information of the agents, but take convolution
+on the original tensor, it takes more effort to learn the
+interactive events. In addition, it needs to compute the inverse
+of the matrix, it consumes a large amount of calculation.
+III. PROBLEM FORMULATION
+For the convenience of describing the method, we would
+like to formulate the trajectory prediction problem before
+presenting our model. The observable scene of the au-
+tonomous vehicle at time t is denoted as s(t), thus the input
+of our model X are the historical scenes over th time steps:
+X =
+h
+s(1), s(2) · · · , s(th)i
+(1)
+when the autonomous vehicle moves, there are agents en-
+tering and leaving the observable region of it. The number
+of agents at different times might be different, suppose that
+there are nt agents in the observable region at time t. Thus,
+the observable scene at time t is:
+s(t) =
+h
+p(t)
+1 , p(t)
+2 , · · · , p(t)
+nt
+i
+(2)
+where p(t)
+n , n = 1, 2, · · · , nt is the position of agent n at
+time t, considering that there are slopes during driving and
+different lanes may have different heights sometimes. We
+believe that it is necessary that our coordinate includes z-
+axis, the coordinate in this condition is:
+p(t)
+n =
+h
+x(t)
+n , y(t)
+n , z(t)
+n
+i
+(3)
+the coordinate used here is the ego-vehicle-based coordinate
+system with relative measurement, in the above context,
+assume that the model needs to predict the trajectory of the
+agents from time step th + 1 to th + tf, the output of the
+model of time th is as follows:
+Y =
+h
+s(th+1), s(th+2), · · · , s(th+tf )i
+(4)
+where the deﬁnition of s(t) is the same as the input, however,
+the number of the agents is as same as the time step th.
+
+================================================================================
+PAGE 3
+================================================================================
+
+Fig. 2.
+The architecture of the proposed approach: The target agent is marked by the grey square. The blue grid region around it is its grid cell. We generate
+input representation for all agents based on trajectory information. These representation are passed through LSTMs and eventually used to construct the
+social map, the target agent’s representation is encoded as the attention mask. The production of attention mask and social map is passed through ConvNets
+and then concatenated together with the target agent tensor to produce latent representation. Finally, this latent representation are passed through an LSTM
+to generate a trajectory prediction for the target agent.
+IV. APPROACH
+We divide the proposed deep neural network model into
+four parts: input representation module, LSTM encoder
+module, attention mask, and social map fusion and LSTM
+decoder module. The overall architecture is shown in Fig.
+2. The raw data is processed and converted to structured
+data by using the part 1, and then we extract the historical
+trajectory representation of all the agents by using the part
+2, we fuse the surrounding agents’ representation to obtain
+a social representation by applying the part 3, this feature
+representation is concatenated with history trajectory feature
+representation to serve as the input of part 4 to ﬁnally obtain
+the future prediction.
+A. Input Representation Module
+The complex trafﬁc scene leads to the unstructured raw
+data, before feed it to our model, we need to transform the
+raw data into structured data.
+We consider a scenario with time t, we need to predict
+n agents. When predicting the trajectory of the i-th agent
+by modeling its planning, assuming there are ni agents in
+the m × m size observable region, we divide the m × m
+observable region into k × k grid. Then label the agent in
+the corresponding grid cell, represent the historical trajectory
+of the predicted agent as a tensor with a size of (b, th, h),
+where b denote the batch size. We set h = 3 to indicate x, y
+and z coordinates of the agent.
+As shown in Fig. 2, we represent the grid as a tensor with a
+size of (k, k, 1), set the cell with the agent in it as its label, set
+the value of other cells 0. Because there are different number
+of agents in the observable region, we represent them by a
+dictionary: {Agent label: (t1, c1), . . . , (tni, cni)}. However,
+this representation can not feed into our model directly, we
+need to pad it into a tensor with size of (b, nb, tb, c), where
+nb represents the maximum number of agents in the grid of
+the batch, and tb represents the maximum time length of the
+historical trajectory of the agents in the batch. It is worth
+noting that the tensor with a size of (b, nb, tb, c) is used as
+the input of the LSTA Encoder Module and the tensor with
+a size of (k, k, 1) is used to form the social map.
+B. LSTM Encoder Module
+To encode the historical trajectory information, we feed
+the trajectories of the different agents with the different time
+lengths into a dynamic LSTM, taking the hidden state of
+the corresponding time length as the representation of the
+trajectory. The representation is concatenated with the class
+label’s one-hot representation to be the representation zi.
+C. Attention Mask and Social Map Fusion
+1) Social Map: We take out the historical trajectory
+representation zi, i = 1, 2 . . . , nj, which is in the grid of
+the agent j. Then we plug it into the corresponding position
+of the grid cell by using the label we deﬁned in the input
+representation module, forming a tensor of size (k, k, c) as
+Fig. 2 shows. In this case, only those grids containing agents
+contain the representation of their historical trajectories,
+while all the other positions are 0. This tensor contains the
+location information and historical trajectory information, we
+represent the tensor as Gi.
+
+================================================================================
+PAGE 4
+================================================================================
+
+2) Trajectory-based Attention Mask: In driving scenario,
+the agent at the time of decision making, will pay attention
+to those agents that enter their observable zone and could be
+dangerous, thus when using the surrounding information to
+do auxiliary trajectory prediction, not every agent is equally
+important, the importance is related to the centric agent’s
+historical trajectory, and also other agents’ positions. There-
+fore, we model this process [17] by feeding the trajectory
+representation of the centric agent into a fully-connected
+network to predict a grid mask M:
+M = softmax(FC(zi))
+(5)
+where zi is the trajectory representation of the centric agent
+derived in the LSTM encode module, the value of M is in
+[0, 1] indicating how important the agent is for predicting the
+trajectory of the centric agent.
+3) Social Convolution Fusion: We let the derived social
+map Gi and the attention mask M do element-wise product,
+then feed it into a convolutional layer with ReLU as the
+activation to compute convolutional feature maps, which
+is further processed by a convolutional layer to fuse the
+information of different positions. Finally it is fed into a max-
+pooling layer to further extract the surrounding information
+as Fig. 2 shows. Then a fully-connected network is used to
+embed the social map into the same representation space with
+zi, and they are concatenated to be a trajectory representation
+with agents’ interactions.
+D. LSTM Decoder Module
+This module predicts the centric agent trajectory by taking
+the trajectory representation with agents’ interactions as
+input. As Fig. 2 shows, we take it as the initial hidden state
+of the LSTM decoder, predicting trajectory by outputting a
+vector (b, th, c), where c varies according to the type of Loss
+function we use. In details, if we use L2 Loss as the loss
+function, c = 3, which represents x, y, z. If the Loss function
+GMM Loss, c = 7, which represents xm, ym, xσ, yσ, ρ, z.
+E. Loss Function
+We use L2 Loss to regress the prediction coordinates, then
+the overall loss can be computed as:
+Loss = 1
+tf
+tf
+X
+t=1
+Y t
+p −Y t
+GT
+2
+= 1
+tf
+tf
+X
+t=1
+1
+nt
+nt
+X
+i=1
+pt
+ip −pt
+iGT
+
+2
+(6)
+where tf is the prediction time length, Yp denote the predic-
+tion coordinate of the agents, YGT is the prediction ground
+truth. We regard the model as a probability density estimation
+model, and use the gaussian mixture model to model the
+prediction trajectory probability. In this case, the objective
+function is:
+θ = arg max
+θ
+log P(Yp|X, θ)
+(7)
+where θ denotes the model parameters, X represents the
+input historical scenes, and Yp denotes the predicted scenes.
+In this case, the loss function is GMM Loss.
+V. EXPERIMENTS
+A. Settings
+Dataset The BLVD dataset [20] consists of 654 high-
+resolution video clips with a total of 120k frames, was
+extracted from Changshu city, Jiangsu province. This dataset
+includes 6,004 valid event fragments of surrounding par-
+ticipants. In each frame, the ID, 3D coordinates, direction
+information and the interaction behavior of all objects are
+recorded. We follow Xue et al. [20] to divide the dataset
+into the training set and the test set. From four datasets (day
+high density , day low density, night high density, night low
+density), here different lighting conditions during the day and
+night will affect the detection of the agents.
+Implementation Details We run our model on a desktop
+running Ubuntu 16.04 with 4.0GHz Intel Core i7 CPU, 32GB
+Memory, and an NVIDIA Tesla V100 Graphics Card. Our
+model is implemented by using Python and PyTorch.
+hyper-parameters setting We set m to be 30m and grid
+size k to be 11. The dimension of the output representation is
+20, included 17-dimensional historical trajectory information
+representation and 3-dimensional representation of the agent
+category, there are three types of agents: vehicles, pedestrians
+and riders. Hyperparameters of the two convolutional layers
+are: kernel size: 3, 5, the stride: 2, 2, output channels: 64,
+16. The kernel size of the pooling layer is 2. We use Adam
+optimizer to train the model, set the learning rate to 0.001,
+take every 10 epochs and multiply the learning rate by 0.1
+to decrease until convergence, and set the batch size to 256.
+B. Metrics
+Following the metrics used in [4] and [8]. In this paper,
+we use the following three evaluation metrics to compre-
+hensively measure the performance of the model: Average
+Displacement Error (ADE), the average displacement error
+reﬂects the average level of the prediction error, which can
+be calculated by the following formula:
+ADE = 1
+n
+n
+X
+i=1
+1
+tf
+tf
+X
+t=1
+pt
+ip −pt
+iGT
+
+(8)
+Maximum Displacement Error (MDE): the upper bound of
+the prediction error, which can be calculated by the following
+formula:
+MDE = 1
+n
+n
+X
+i=1
+max
+t=1,...,tf
+pt
+ip −pt
+iGT
+
+(9)
+Final Displacement Error (FDE): the displacement error of
+the predicted trajectory’s ﬁnal point, which can be calculated
+by the following formula:
+FDE = 1
+n
+n
+X
+i=1
+ptf
+ip −ptf
+iGT
+
+(10)
+
+================================================================================
+PAGE 5
+================================================================================
+
+TABLE I
+THE RESULTS FOR TRAJECTORY PREDICTION ON BLVD DATASET.
+Dataset
+all
+pedestrian
+vehicle
+rider
+Model
+Metric
+ADE
+MDE
+FDE
+ADE
+MDE
+FDE
+ADE
+MDE
+FDE
+ADE
+MDE
+FDE
+Linear Regression
+3.31
+3.77
+3.35
+2.68
+3.03
+2.69
+3.31
+3.77
+3.34
+3.04
+3.53
+3.09
+LSTM AE [18]
+1.11
+1.69
+1.60
+0.94
+1.43
+1.35
+1.12
+1.71
+1.63
+1.12
+1.75
+1.64
+CVAE [19]
+0.81
+1.28
+1.05
+0.70
+1.17
+1.01
+1.23
+1.27
+1.03
+0.82
+1.32
+1.11
+Ours(L2 Loss)
+0.71
+1.15
+1.04
+0.69
+1.12
+1.02
+0.71
+1.14
+1.03
+0.80
+1.29
+1.19
+Ours(GMM Loss)
+0.65
+1.04
+0.93
+0.64
+1.01
+0.91
+0.65
+1.04
+0.93
+0.72
+1.15
+1.02
+C. Comparision Results
+In this subsection, to verify the effectiveness of our model,
+we compare our model with three baseline methods, which
+are brieﬂy introduced as follows.
+• Linear Regression(LR) estimates linear parameters by
+minimizing the least square error.
+• LSTM autoencoder(LSTM AE) [18] takes the his-
+torical trajectory as the input to extract the intention
+representation and takes it as the hidden state of the
+LSTM decoder to predict the future trajectory.
+• Conditional VAE(CVAE) [19] uses variational autoen-
+coder as the model which takes the historical trajectory
+as the input of encoder, concatenate the one-hot repre-
+sentation to the output of the encoder and takes it as
+the input of the decoder to get the future prediction.
+The comparison results are reported in Tab. I, from which
+we observe our model signiﬁcantly outperforms the baselines
+on all of the datasets, especially in the vehicle dataset, which
+has the most samples. We analyze our experimental results
+from the following two aspects:
+Baseline LSTM AE performs signiﬁcantly better than
+Linear Regression since it can learn the non-linear motions.
+We observe that CVAE performs better than LSTM AE
+on all of the datasets since CVAE takes advantage of the
+information on the types of agents. Both of them are not
+accurate in predicting the trajectory of the vehicle dataset
+than the other two datasets, because the vehicle dataset has
+more samples than the other two datasets and the trajectories
+are more complex and less predictable.
+Proposed models Our model with L2 Loss outperforms
+the CVAE by 12%. Since on the one hand, it utilizes the
+information of surrounding agents to assist the trajectory
+prediction, on the other hand, we use the centric agent
+intention to predict an attention mask to emphasize some
+of the important information of surrounding agents. Besides,
+our model with GMM Loss outperforms the CVAE by 20%,
+since GMM loss predicts the output’s distribution rather than
+the trajectory itself, leading to the information extracted from
+the surroundings is more accurate, which makes our attention
+mask more accurate. In addition, the poor performance of
+our model in riders dataset is due to the rider’s weak
+dependence on surrounding information. What’s more, we
+measure computing speed of our proposed model. In the
+testing process, it runs 32 fps, which outperforms the model
+without attention that runs 12 fps.
+(a) Day high-density
+(b) Day low-density
+(c) Night high-density
+(d) Night low-density
+Fig. 3.
+Visualized prediction results. The red cuboids from big to small
+are vehicles, riders, and pedestrians, respectively. The circles on the left
+represent autonomous vehicles. The blue lines are inputs, the green lines
+are ground truth, the purple, blue, yellow and red lines are the prediction
+results of Linear Regression, LSTM AE, CVAE and our model respectively
+D. Qualitative Results
+We show the visualization results of trajectory prediction
+in four different scenarios in Fig. 3(a) and Fig. 3(b), namely,
+day high-density, day low-density, night high-density and
+night low-density. From which we know that: Under the
+four complex scenarios with different modes, the predicted
+trajectory of agents of our model is the most accurate,
+whether the agent is pedestrians, vehicles or riders.
+Fig. 4.
+The visualization of the attention mask.The left is the heat map
+of the attention mask, and the right is the distribution of agents in the grid
+cell. The cells with a value of 1 are the cells containing agents
+In addition, in order to visualize what our attention module
+learned, we visualized a typical mask as shown in Fig. 4, it
+is worth noting that:
+
+================================================================================
+PAGE 6
+================================================================================
+
+TABLE II
+THE RESULTS OF DIFFERENT COMBINATION MODELS
+Dataset
+all
+Model \ Metric
+ADE
+MDE
+FDE
+VLSTM + CON
+1.08
+1.77
+1.72
+VLSTM + SP
+0.86
+1.26
+1.16
+VLSTM + SCNN
+0.82
+1.26
+1.17
+LSTM+Attention+SCNN
+0.76
+1.23
+1.16
+VLSTM+Attention+SCNN
+0.65
+1.04
+0.93
+TABLE III
+THE RESULTS OF DIFFERENT NUMBER OF PREDICTION HORIZON STEP
+Dataset
+all
+frame \ Metric
+ADE
+MDE
+FDE
+5 frame
+0.65
+1.04
+0.93
+7 frame
+0.78
+1.11
+1.10
+9 frame
+0.80
+1.15
+1.14
+• The proposed framework a simple and effective method
+to model the different types of trafﬁc agents and use this
+method to improve the trajectory prediction precision.
+• The high-weight regions in the attention mask learned
+by our model are strips. Considering that the driving
+routes of agents are also strips, we speculate that
+the model predicts which agents around are important
+according to its intention.
+We draw the conclusion that our model uses agent centric’s
+intention-based attention convolution fusion representation to
+improve the performance of trajectory prediction compared
+with existing methods.
+E. Ablation Study
+To discuss the impact of this information fusion mecha-
+nism on our model, we adopt the following two mechanisms
+to replace our convolution network (SCNN): concatenating
+directly (CON) and social pooling (SP). The experimental
+results are shown in Tab. II, our model achieves the lowest
+prediction error, in which our encoder module variable-length
+LSTM and attention mask play an important role. Besides,
+the ConvNet plays a very important role in extracting the
+interactive information. Besides, from Tab. III, the longer
+horizon step will cause a decrease in prediction accuracy.
+VI. CONCLUSIONS
+In this paper, we propose a trajectory prediction model
+that involves an attention mechanism and a social map. By
+comparing our method with several existing methods on the
+BLVD dataset and analyzing the ablative experiment, we
+conclude that 1) It is signiﬁcant for the trajectory prediction
+to consider the social relationship between the surrounding
+agents on the target agent. 2) The attention mechanism
+signiﬁcantly contributes to accuracy improvement.
+VII. ACKNOWLEDGEMENTS
+This work is supported by the National Science Founda-
+tion of China (No. 61790562, 61790563, 61773312)
+REFERENCES
+[1] S. Chen, Z. Jian, Y. Huang, Y. Chen, Z. Zhou, and N. Zheng, “Au-
+tonomous driving: cognitive construction and situation understanding,”
+Science China Information Sciences, vol. 62, no. 8, p. 81101, 2019.
+[2] W. Zhan, A. La de Fortelle, Y.-T. Chen, C.-Y. Chan, and M. Tomizuka,
+“Probabilistic prediction from planning perspective: Problem formu-
+lation, representation simpliﬁcation and evaluation metric,” in 2018
+IEEE Intelligent Vehicles Symposium (IV), pp. 1150–1156, IEEE,
+2018.
+[3] Y. Ma, X. Zhu, S. Zhang, R. Yang, W. Wang, and D. Manocha,
+“Trafﬁcpredict: Trajectory prediction for heterogeneous trafﬁc-agents,”
+in Proceedings of the AAAI Conference on Artiﬁcial Intelligence,
+vol. 33, pp. 6120–6127, 2019.
+[4] N. Lee, W. Choi, P. Vernaza, C. B. Choy, P. H. Torr, and M. Chan-
+draker, “Desire: Distant future prediction in dynamic scenes with in-
+teracting agents,” in Proceedings of the IEEE Conference on Computer
+Vision and Pattern Recognition, pp. 336–345, 2017.
+[5] X. Li, X. Ying, and M. C. Chuah, “Grip: Graph-based interaction-
+aware trajectory prediction,” in 2019 IEEE Intelligent Transportation
+Systems Conference (ITSC), pp. 3960–3966, IEEE, 2019.
+[6] N. Deo and M. M. Trivedi, “Multi-modal trajectory prediction of
+surrounding vehicles with maneuver based lstms,” in 2018 IEEE
+Intelligent Vehicles Symposium (IV), pp. 1179–1184, IEEE, 2018.
+[7] A. Alahi, K. Goel, V. Ramanathan, A. Robicquet, L. Fei-Fei, and
+S. Savarese, “Social lstm: Human trajectory prediction in crowded
+spaces,” in Proceedings of the IEEE conference on computer vision
+and pattern recognition, pp. 961–971, 2016.
+[8] Y. Yao, M. Xu, C. Choi, D. J. Crandall, E. M. Atkins, and B. Dariush,
+“Egocentric vision-based future vehicle localization for intelligent
+driving assistance systems,” in 2019 International Conference on
+Robotics and Automation (ICRA), pp. 9711–9717, IEEE, 2019.
+[9] W. Luo, B. Yang, and R. Urtasun, “Fast and furious: Real time
+end-to-end 3d detection, tracking and motion forecasting with a
+single convolutional net,” in Proceedings of the IEEE conference on
+Computer Vision and Pattern Recognition, pp. 3569–3577, 2018.
+[10] S. Lef`evre, C. Laugier, and J. Iba˜nez-Guzm´an, “Exploiting map
+information for driver intention estimation at road intersections,” in
+2011 IEEE Intelligent Vehicles Symposium (IV), pp. 583–588, IEEE,
+2011.
+[11] J. Firl, H. St¨ubing, S. A. Huss, and C. Stiller, “Predictive maneuver
+evaluation for enhancement of car-to-x mobility data,” in 2012 IEEE
+Intelligent Vehicles Symposium, pp. 558–564, IEEE, 2012.
+[12] R. E. Kalman et al., “A new approach to linear ﬁltering and prediction
+problems [j],” Journal of basic Engineering, vol. 82, no. 1, pp. 35–45,
+1960.
+[13] S. Danielsson, L. Petersson, and A. Eidehall, “Monte carlo based threat
+assessment: Analysis and improvements,” in 2007 IEEE Intelligent
+Vehicles Symposium, pp. 233–238, IEEE, 2007.
+[14] C. Laugier, I. E. Paromtchik, M. Perrollaz, M. Yong, J.-D. Yoder,
+C. Tay, K. Mekhnacha, and A. N`egre, “Probabilistic analysis of
+dynamic scenes and collision risks assessment to improve driving
+safety,” IEEE Intelligent Transportation Systems Magazine, vol. 3,
+no. 4, pp. 4–19, 2011.
+[15] S. H. Park, B. Kim, C. M. Kang, C. C. Chung, and J. W.
+Choi, “Sequence-to-sequence prediction of vehicle trajectory via lstm
+encoder-decoder architecture,” in 2018 IEEE Intelligent Vehicles Sym-
+posium (IV), pp. 1672–1678, IEEE, 2018.
+[16] N. Deo and M. M. Trivedi, “Convolutional social pooling for vehicle
+trajectory prediction,” in Proceedings of the IEEE Conference on
+Computer Vision and Pattern Recognition Workshops, pp. 1468–1476,
+2018.
+[17] D. Bahdanau, K. Cho, and Y. Bengio, “Neural machine trans-
+lation by jointly learning to align and translate,” arXiv preprint
+arXiv:1409.0473, 2014.
+[18] A. Graves, “Generating sequences with recurrent neural networks,”
+arXiv preprint arXiv:1308.0850, 2013.
+[19] K. Sohn, H. Lee, and X. Yan, “Learning structured output representa-
+tion using deep conditional generative models,” in Advances in neural
+information processing systems, pp. 3483–3491, 2015.
+[20] J. Xue, J. Fang, T. Li, B. Zhang, P. Zhang, Z. Ye, and J. Dou,
+“Blvd: Building a large-scale 5d semantics benchmark for autonomous
+driving,” arXiv preprint arXiv:1903.06405, 2019.

@@ -1,0 +1,1117 @@
+PAPER ID: 1903.03227v4
+NUMBER OF PAGES: 8
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Pixel-Attentive Policy Gradient for Multi-Fingered Grasping in
+Cluttered Scenes
+Bohan Wu, Iretiayo Akinola and Peter K. Allen
+Abstract— Recent advances in on-policy reinforcement learn-
+ing (RL) methods enabled learning agents in virtual envi-
+ronments to master complex tasks with high-dimensional and
+continuous observation and action spaces. However, leveraging
+this family of algorithms in multi-ﬁngered robotic grasping
+remains a challenge due to large sim-to-real ﬁdelity gaps
+and the high sample complexity of on-policy RL algorithms.
+This work aims to bridge these gaps by ﬁrst reinforcement-
+learning a multi-ﬁngered robotic grasping policy in simulation
+that operates in the pixel space of the input: a single depth
+image. Using a mapping from pixel space to Cartesian space
+according to the depth map, this method transfers to the
+real world with high ﬁdelity and introduces a novel attention
+mechanism that substantially improves grasp success rate in
+cluttered environments. Finally, the direct-generative nature of
+this method allows learning of multi-ﬁngered grasps that have
+ﬂexible end-effector positions, orientations and rotations, as well
+as all degrees of freedom of the hand.
+I. INTRODUCTION
+Multi-ﬁngered grasping remains an active robotics re-
+search area because of the wide application of this skill
+in different domains, ranging from using robot arms for
+warehouse handling to using humanoid robots for home
+assistant robotic applications. There are different approaches
+to robotic grasping; largely categorized into classical grasp
+planning approaches that optimize closed grasp quality met-
+rics and learning-based methods that learn from examples
+or experience. The data-driven methods have become more
+popular in recent years as they leverage many recent ad-
+vancements in the deep learning community.
+We observe that the majority of the learning based meth-
+ods employ low-DOF robot hands (e.g. parallel-jaw) and also
+often limit the range of the grasp approach direction (e.g. top-
+down grasps). While these two DOF restrictions reduce the
+dimensionality of the problem, they exclude many solutions
+that could be used for applications like semantic grasping or
+grasping for manipulation. For example, top-down grasping
+of a bottle/cup could hamper a pouring manipulation task.
+In addition, since a full 6-DOF grasping system subsumes
+the more popular 4-DOF methods, the learned system can
+be left to decide if 4-DOF system will be sufﬁcient based
+on the given grasping situation. The choices of the learned
+algorithm can be analyzed to see which scenarios resulted in
+reduced-DOF grasps versus other grasp poses. This leaves
+This work was supported in part by a Google Research grant and
+National Science Foundation grants CMMI-1734557 and IIS-1527747.
+Authors
+are
+with
+Columbia
+University
+Robotics
+Group,
+Columbia
+University, New York, NY 10027, USA bw2505@columbia.edu,
+iakinola@cs.columbia.edu, allen@cs.columbia.edu
+the debate of whether a reduced-DOF grasping system is
+sufﬁcient entirely to the learned algorithm.
+Fig. 1: Pixel-Attentive Policy Gradient Multi-Fingered Grasp-
+ing. Given a scene of cluttered objects (a), our method takes in a
+single depth image and gradually zooms into a local region of the
+image to generate a good grasp. (b), (c) and (d) show the zooming
+process, in which the green bounding box represents the portion of
+the depth image the robot observes in the current timestep, and the
+blue bounding box represents the portion of the depth image the
+robot wants to observe in the next timestep. In the end, a full-DOF
+grasp is learned based on the ﬁnal zoomed image (d) as shown in
+(e) and with the ﬁnal pick-up shown in (f).
+In this work, we address a fundamental paradox in
+learning-based grasping systems: attempting to increase the
+robot’s DOFs to fully capture the robot’s action capacity
+versus the competing objective of keeping the sample com-
+plexity (i.e. the amount of training data needed to learn a
+good grasp) manageable. While including more DOFs in
+grasping robots, such as allowing non-top-down grasping and
+using multi-ﬁngered hands, can increase their potential to
+perform better grasps, it also increases the complexity of
+the problem. The increased complexity affects the stability
+of many learning algorithms during training especially for
+continuous action spaces and their effectiveness/robustness
+when transferred to real world settings. Currently, policy
+gradient methods solve this paradox well usually in simula-
+tion. By combining advanced policy optimization procedures
+with neural-network functional approximators, this family of
+algorithms can solve complex tasks in simulation with high-
+dimensional observation and action spaces [1]. While these
+methods can capture the potential of higher action spaces,
+the on-policy nature of policy gradient methods requires a
+level of sample complexity that is almost infeasible in phys-
+ical environments without large-scale parallelized robotic
+systems [2][3]. In addition, the brittle nature and complex
+manifold of robotic grasping where a slight perturbation of
+a good solution can result in a very bad grasp [4] means that
+optimizing in higher dimensions is more complex.
+arXiv:1903.03227v4  [cs.RO]  21 Sep 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+(a) PyBullet (Train)
+(b) Robot (Test)
+Fig. 2: Hardware and Simulation Setup. (a) A sample grasping
+scene in PyBullet simulation used to train our grasping policy. (b)
+Example real world grasping scene for testing the trained algorithm.
+This work tackles the inherent increase in sample com-
+plexity for grasping with multi-ﬁngered hands. We introduce
+a method that learns the ﬁnger joint conﬁgurations for high
+DOF hands (i.e. #DOFs ≥2) and full grasp pose (3D po-
+sition and 3D orientation) that will return successful grasps.
+Our novel architecture takes as input a single depth image of
+a cluttered or non-cluttered scene and reinforcement-learns
+a model that produces a ﬂexible grasp pose and all ﬁnger
+joint angles. Each component of this grasp is proposed per-
+pixel and then converted into the appropriate space. For
+example, the grasp position output by our grasping policy
+is in the depth image’s pixel space and later converted to
+Cartesian space using the pixel-to-Cartesian mapping (point
+cloud) inferred from the depth image.
+Learning an RL policy operating directly in the image
+pixel space not only optimizes sample efﬁciency during sim-
+to-real transfer but also enables our novel attention mecha-
+nism that learns to focus on sub-regions of the depth image
+in order to grasp better in cluttered environments (hence
+the term “pixel-attentive”). Shown in Figure 1, the proposed
+mechanism optionally crops the depth image sequentially
+to gradually zoom into a local region of the scene with a
+higher chance of generating good grasps. This mechanism
+also learns to stop cropping the image after enough zooming
+and generate non-top-down grasps with variable end-effector
+positions, orientations and all ﬁnger joint angles. In sum-
+mary, our contributions are:
+1) An RL algorithm that can solve cluttered grasping
+scenes with full DOFs: ﬂexible end-effector position,
+orientation and ﬁnger joint angles using multi-ﬁngered
+robotic hands
+2) A novel attention feature that allows the robot to un-
+derstand cluttered scenes and focus on favorable grasp
+candidates using a zoom-in mechanism
+3) Simulation-based learning that uses depth and geometry
+alone (i.e. no texture) to allow accurate domain transfer
+to real scenes
+4) Multiple experiments both in simulation and real-world
+scenes that produce very high levels of grasping success
+II. RELATED WORK
+A. Learning Grasping under Sample Complexity Challenges
+Advancements in deep learning have given rise to the
+rapid development of learning-based techniques for robotic
+grasping. [5] gives a review of learning-based grasping
+methods. Some of these techniques use a supervised learning
+approach where a model is trained on grasping examples
+[6][7]. On the other hand, there are also RL-based techniques
+that train a grasping policy based on trial and error– learning
+to perform actions resulting in grasp success. A major issue
+common to both supervised and RL methods is the challenge
+of sample complexity. A large amount of data– ranging
+from thousands to millions– is required for a majority of
+the data-hungry techniques. However, real world robotics
+data are very expensive to collect, with labelled data even
+more expensive. Increase in sample complexity can result
+from curse of input or action dimensionality, dealing in
+continuous spaces instead of discrete spaces, increase in
+neural network capacity, and change in learning paradigm
+(RL vs. supervised). For example, learning a 6-DOF grasp
+pose for a multi-ﬁngered hand will likely require much more
+data and is more susceptible to learning stability issues than
+learning a 4-DOF grasp pose for a parallel-jaw hand.
+To tackle the challenges associated with sample com-
+plexity in grasping, recent works attempted a variety of
+algorithms, frameworks and procedures. The ﬁrst branch of
+attempts avoids on-policy RL methods and uses alternative
+algorithms with lower sample complexity, such as supervised
+convolutional neural networks (CNN) [7][8], value-function
+based deep RL such as Deep Q-learning [2][9][10], RL with
+a mixture of on-policy and off-policy data [2], and imitation
+learning [11]. The second branch uses various procedures to
+limit the search space of the learning algorithm. For example,
+one can leverage the image-to-coordinate mapping based on
+the point cloud computed from the camera’s depth image so
+that the algorithm can only learn to choose a point in the
+point cloud from the image as opposed to the desired 3D
+position in the robot’s coordinate system [7][8], a philosophy
+that inspired our approach. Alternatively, one can restrict the
+robot’s DOFs to top-down grasps only [7]. The third branch
+learns grasping in simulation and proposes sample-efﬁcient
+sim-to-real frameworks such as domain adaptation [12],
+domain randomization [13], and randomized-to-canonical
+adaptation [14] to transfer to the real world.
+B. Vision-Based Grasping
+Real-world grasping requires visual information about the
+environment and the graspable objects to generate grasps.
+This can be RGB [2], RGB-D [8][10], or depth-only data
+[15]. In this work, we only use a single depth image as
+input and avoid RGB information due to two considerations.
+First, texture information could be less useful than local
+geometry in the problem of grasping. Second, RGB images
+are arguably harder to simulate with high ﬁdelity than depth
+maps and using them increases the sim-to-real gap. The
+debate on how best to bridge the domain gap between
+
+================================================================================
+PAGE 3
+================================================================================
+
+simulation and real world remains active and there is no
+consensus on which approach works best.
+Attention Mechanism: This refers to a class of neural
+network techniques that aims to determine which regions of
+an input image are important to the task at hand. By applying
+convolutional or recurrent layers to the input, a saliency map
+is generated; it has a per-pixel score proportional to the im-
+portance of each location in the image. While previous works
+have applied this mechanism to saliency prediction [16],
+we use attention to enable improved grasping in cluttered
+scenes. A previous work [17] used the attention mechanism
+to determine a cropping window for an input image that
+maximally preserves image content and aesthetic value. We
+apply this idea to predict which region of a cluttered scene
+to zoom-in on towards achieving improved robotic grasping
+success. We set-up this attention-zooming mechanism in a
+fully reinforcement-learned manner.
+C. Multi-Fingered Grasping
+Multi-ﬁngered grasping, commonly referred to as dexter-
+ous grasping in the literature, has been tackled using classical
+grasping methods [18]. These methods use knowledge of the
+object geometry and contact force analysis to generate ﬁnger
+placement locations in a way that encloses the target object
+and is robust to disturbances, i.e. the object stays in hand
+under environmental disturbances [19]. To achieve this, some
+methods sequentially solve for each ﬁnger location where the
+placement of a new ﬁnger depends on the placement of the
+previous placed ones [20]. On the other hand, some methods
+reduce the dimensionality of the ﬁnger joints into a smaller
+set of grasp primitives so the grasp search/optimization is
+done in a smaller subspace [18][21][22][23]. Deep learning
+for dexterous grasping is less popular. [8] developed a
+supervised learning method that proposes heatmaps for ﬁnger
+placement locations in pixel space which guide a subsequent
+grasp planning stage, which is essentially a hybrid based
+method. More recently, [24] proposed a fully learned ap-
+proach that predicts 6D grasp pose from depth image. Their
+method uses supervised learning and requires a dataset of
+good grasps to train on. In contrast, we take an RL approach
+that learns to grasp more successfully via trial and error.
+In summary, our method takes in a depth image and
+uses a policy gradient method to predict full 6-DOF grasp
+pose and all ﬁnger joint angles. [25] presented an auto-
+regressive approach that can be extended to learn full-DOF
+grasp pose. However, they only show top-down grasp results
+for parallel-jaw hands. Another closely related work [26],
+trained on simulated depth images, proposed a supervised
+learning method that predicts grasps based on input depth
+image obtained from a hand-mounted camera. Their method
+greedily moves the gripper towards the predicted grasp pose
+as new images are continuously captured. In contrast to their
+method, ours does not require moving the robot arm to take a
+closer shot of the scene; instead, we capture the depth image
+only once and use a learned attention mechanism to shift
+focus and zoom into the image to a level that will maximize
+grasp success. To the best of our knowledge, our work is
+the ﬁrst to propose an RL grasping algorithm for full-DOF
+grasp pose, all ﬁnger joint angles and multi-ﬁngered hand.
+III. PRELIMINARIES
+A. RL Formulation for Multi-Fingered Grasping
+We assume the standard RL formulation: a grasping
+robotic agent interacts with an environment to maximize
+the expected reward [27]. The environment is a Partially
+Observable Markov Decision Process, since the agent cannot
+observe 1) RGB information or 2) the complete 3D geometry
+of any object or the entire scene. To foster good generaliza-
+tion and transfer of our algorithm, we model this environment
+as an MDP deﬁned by ⟨S, A, R, T , γ⟩with an observation
+space S, an action space A, a reward function R : S ×A →
+R, a dynamics model T : S × A →Π(S), a discount factor
+γ ∈[0, 1), and an inﬁnite horizon. Π(·) deﬁnes a probability
+distribution over a set. The agent acts according to stationary
+stochastic policy π : S →Π(A), which specify action
+choice probabilities for each observation. Each policy π has
+a corresponding Qπ : S × A →R function that deﬁnes the
+expected discounted cumulative reward for taking an action a
+from observation s and following π from that point onward.
+B. Hardware and Simulation Setup
+We use the Barrett Hand (BH-280) mounted on a Staubli-
+TX60 Arm in both real-world and PyBullet [28] simulation
+(Figure 2a). In the real-world (Figure 2b), a Kinect Depth
+Camera is mounted statically on top of the grasping scene.
+IV. PIXEL-ATTENTIVE MULTI-FINGERED GRASPING
+Our approach models the task of multi-ﬁngered grasping
+as an inﬁnite-horizon MDP. During each episode, the robot
+makes a single grasp attempt on the scene. During each
+timestep t of the episode, the robot either 1) zooms into
+a local region of the scene via a reinforcement-learned at-
+tention mechanism or 2) terminates the episode and attempts
+a grasp based on the current zoom-level.
+To begin, during the ﬁrst timestep t = 1, a single depth
+image of the grasping scene is ﬁrst captured by a depth
+camera and resized to 224 × 224: sdepth
+t
+∈R224×224.
+This depth image, along with a scalar ratio indicating
+the current image’s zoom-level sscale
+t
+∈R, serves as the
+robot’s observation: st = {sdepth
+t
+, sscale
+t
+} ∈R224×224+1.
+The scalar ratio sscale
+t
+gives the robot an ability to gauge
+the actual size of the objects during zooming or grasp-
+ing and is initially 1 since no zooming was previously
+performed. Next, both the depth image and the current
+zoom-level are fed into a four-branch CNN f, which
+has a shared encoder-decoder backbone gbackbone and four
+branches {bposition, battention, brpy, bfingers}:
+f x(st) = bx(gbackbone(sdepth
+t
+), sscale
+t
+),
+∀x ∈{position, attention, rpy, fingers}
+(1)
+This four-branch CNN outputs 10 two-dimensional (2D)
+maps, which deﬁne a single action at encoded by 10 scalars:
+at = {aposition
+t
+, azoom
+t
+, ascale
+t
+, aroll
+t
+, apitch
+t
+, ayaw
+t
+,
+aspread
+t
+, afinger1
+t
+, afinger2
+t
+, afinger3
+t
+}
+(2)
+
+================================================================================
+PAGE 4
+================================================================================
+
+Fig. 3: Pixel-Attentive Multi-ﬁngered Grasping architecture. The 224×224 input depth map of a grasping scene sdepth
+t
+is accepted as
+input (top left) into a feature-pyramid four-branch CNN that outputs 10 activation maps. The “P” blocks indicate feature pyramid blocks,
+giving scale invariance capability to the CNN. The “C” blocks indicate how the current zoom-level sscale
+t
+is introduced into each branch.
+All convolutional layers have ReLU activations and strides of 1 unless otherwise speciﬁed. For example, “9x9 conv, s=2, 32” refers to
+9x9 kernel, stride of 2, 32 channels and ReLU activation. The number of deconvolutional layers ranges from 1 to 5 to upsample various
+intermediate feature maps back to 224 × 224. Each red-black map proposes pixel-wise grasp conﬁgurations and their probabilities. An
+action encoding the end-effector position, orientation and all ﬁnger joint angles is sampled from these maps, as well as a learned binary
+ﬂag to decide whether to zoom further into the depth map at a certain scale or stop zooming and start grasping. If the decision is to
+zoom, the original depth map is cropped (blue bounding box on “Original Depth” image) according to the sampled action, resized and
+fed back into the CNN for the next timestep t + 1, forming “attention”. As the episode terminates, a binary success reward is acquired
+from the environment and policy gradient gets back-propagated into the entire network.
+where f position(st) →aposition
+t
+,
+f attention(st) →{azoom
+t
+, ascale
+t
+},
+f rpy(st) →{aroll
+t
+, apitch
+t
+, ayaw
+t
+},
+and f fingers(st) →{aspread
+t
+, afinger1
+t
+, afinger2
+t
+, afinger3
+t
+}
+Given this action at, the robot either zooms into a local
+region of the depth map (blue bounding box in Figure 3)
+or directly performs a fully-deﬁned grasp. The “attention”
+actions {azoom
+t
+, ascale
+t
+} allow the robot to pay attention to
+a local region of the scene to make better grasps, therefore
+we term this local region the robot’s “region of attention”.
+Among the 10 action scalars:
+1) aposition
+t
+represents the robot’s end-effector position
+during grasping and the center location of the robot’s
+region of attention during zooming;
+2) azoom
+t
+and ascale
+t
+represent the zoom vs. grasp decision
+ﬂag and the scale of the zooming respectively;
+3) aroll
+t
+, apitch
+t
+and ayaw
+t
+represent the roll, pitch, yaw of
+the end-effector respectively during grasping;
+4) aspread
+t
+, afinger1
+t
+, afinger2
+t
+, and afinger3
+t
+represent the
+lateral spread, ﬁnger-1, ﬁnger-2, and ﬁnger-3 pre-grasp
+joint angles of the 4-DOF Barrett hand during grasping.
+Below we discuss each of them in detail.
+A. The Position Map
+The Position Map f position encodes the robot’s end-
+effector position during grasping and the center location
+of the robot’s region of attention (red dot in Figure 3)
+during zooming. Instead of encoding this position/location in
+Cartesian coordinates {x, y, z}, which will result in a very
+large and continuous action space to learn from, we observe
+that effective grasp positions can be associated with a point
+in the scene’s point cloud, which is a discrete and smaller
+action space. Therefore, we encode this position/location
+using a single-channel 2D map of logits for a spatial-softmax
+distribution [29]: f position : S →R224×224, from which a
+pixel location aposition
+t
+can be sampled:
+aposition
+t
+∼π(aposition
+t
+| st)
+= spatial-softmax(logits = f position(st))
+∈[1, 224 × 224]
+(3)
+Given this pixel location aposition
+t
+:
+1) if the robot decides to zoom, a bounding box centered
+around aposition
+t
+with a scale determined by ascale
+t
+is
+cropped from the original depth map and resized back
+to 224 × 224. The resulting image becomes sdepth
+t+1 : the
+input depth map for the next timestep t + 1;
+2) if the robot decides to grasp, aposition
+t
+represents a
+
+================================================================================
+PAGE 5
+================================================================================
+
+unique point in the point cloud; the depth value at
+this pixel location aposition
+t
+is converted to an (x, y, z)
+Cartesian location that the end-effector will be located
+before closing its ﬁngers and trying to grasp.
+Because this pixel location enables the robot to zoom into
+the robot’s region of attention and place the end-effector on
+a local point, we term this pixel location aposition
+t
+the robot’s
+“point of attention”. Whether the robot decides to zoom in
+or grasp depends on the output of the Attention Maps, which
+we discuss in the next section.
+B. The Attention Maps
+The Attention Maps f attention make two decisions. First,
+they decide whether the robot should 1) zoom further into
+the depth map or 2) stop zooming further and start grasping.
+Second, they determine the level of zooming the robot should
+perform to acquire a better grasp down the road if the ﬁrst
+decision is to zoom rather than grasp. These two decisions
+are important for grasping in cluttered scenes because while
+zooming into a cluttered scene can enable the robot to pay
+attention to a less visually-cluttered environment, too much
+zooming can cause the robot to lose sight of nearby objects.
+In addition, these two decisions should be different for
+different points of attention aposition
+t
+. For example, if the
+current point of attention corresponds to a 3D point located
+on top of an object, then grasping could be a better decision
+than zooming. On the contrary, if the current point of atten-
+tion corresponds to a 3D point located on the table where
+the objects reside, then zooming could be a better decision
+than grasping. Similar reasoning applies to the zoom-level.
+Therefore, instead of encoding these two decisions as two
+one-size-ﬁts-all scalars, we use a two-channel map where
+each pixel on the map represents how much the robot intends
+to zoom vs. grasp and the zoom scale for every possible point
+of attention: f attention : S →R224×224×2. The ﬁrst value
+on each pixel is the p parameter for a Bernoulli distribution,
+and the robot makes the zoom vs. grasp decision azoom
+t
+by
+sampling a binary digit from this distribution:
+azoom
+t
+∼π(azoom
+t
+| st, aposition
+t
+)
+= Bern(sigmoid(f attention(st)(aposition
+t
+,1))) ∈{0, 1}
+(4)
+If azoom
+t
+= 1, the robot zooms further into the depth map.
+If azoom
+t
+= 0, the robot stops zooming and makes the grasp.
+The second value on each pixel represents the sigmoid-
+activated mean of a Gaussian distribution from which the
+robot samples the zoom scale ascale
+t
+. This zoom scale is a
+scalar that represents the height/width of the desired region of
+attention as a fraction of the current image size (224 × 224),
+while the height/width aspect ratio remains the same:
+ascale
+t
+∼π(ascale
+t
+| st, aposition
+t
+)
+= sigmoid(f attention(st)(aposition
+t
+,2)) ∈[0, 1]
+(5)
+C. The RPY(Roll-Pitch-Yaw) Orientation Maps
+The RPY Orientation Maps f rpy determine the end-
+effector orientation of a grasp by specifying the roll, pitch
+and yaw rotations from the unit vector [1, 0, 0]. Similar to
+the case of the Attention Maps, the RPY values ought to
+be different for different points of attention aposition
+t
+. For
+example, if the current point of attention corresponds to a
+3D point located on the top of an object, then a good set of
+RPY values should correspond to a near-top-down grasp. On
+the contrary, if the current point of attention corresponds to
+a 3D point located on the front of the object, then a good
+set of RPY values should correspond to a more forward-
+facing grasp. Therefore, instead of representing the three
+RPY values using three one-size-ﬁts-all scalars {α, β, γ}
+across all possible points of attention, we do so using a
+three-channel map where each pixel on the map determines
+the three RPY values for every possible point of attention:
+f rpy : S →R224×224×3.
+To determine each of the three RPY components rpyi ∈
+{roll, pitch, yaw} for each aposition
+t
+, the robot samples from
+a Gaussian distribution, whose mean µrpyi is determined
+by the per-channel value of the pixel at the corresponding
+aposition
+t
+and whose standard deviation σrpyi is determined
+by a learned scalar parameter across all possible aposition
+t
+:
+arpyi
+t
+∼π(arpyi
+t
+| st, aposition
+t
+)
+= N(µrpyi, σrpyi) × π
+= N(activationi(f rpy(st)(aposition
+t
+,i)), σrpyi) × π
+(6)
+For each rpyi orientation component (roll, pitch, yaw), the
+activation functions are (tanh, sigmoid, tanh). This results in
+an effective range of ([−π, π], [0, π], [−π, π]) respectively.
+Note that the pitch angle range is [0, π] as opposed to [−π, π]
+because only pitch values within [0, π] produce meaningful
+grasps with the end-effector facing downwards (but not
+necessarily top-down) as opposed to upwards.
+D. The Finger Joint Maps
+The four ﬁnger joint maps f fingers determine the pre-
+grasp ﬁnger joint positions of the Barrett hand before closing
+all ﬁngers with the same joint velocity. Each of the four maps
+represents the lateral spread, ﬁnger-1, ﬁnger-2, and ﬁnger-3
+pre-grasp joint angles of the under-actuated Barrett hand:
+f fingers : S →R224×224×4. Note that this formulation
+naturally extends to hands with more DOFs.
+To propose angle for each of the hand joints jointi ∈
+{spread, ﬁnger1, ﬁnger2, ﬁnger3} given aposition
+t
+, each joint
+angle ajointi
+t
+is sampled from a Gaussian distribution and
+then scaled by the scaling factor scalejointi. The mean
+of this Gaussian distribution µjointi
+is determined by
+the sigmoid-activated value of the corresponding map at
+aposition and the standard deviation σjointi is a learned scalar
+parameter across all possible aposition:
+ajointi
+t
+∼π(ajointi
+t
+| st, aposition
+t
+)
+= scalejointi × N(µjointi, σjointi)
+= scalejointi
+× N(sigmoid(f fingers(st)(aposition
+t
+,i)), σjointi)
+(7)
+For the Barrett hand used, the scalejointi is π/2 for the
+lateral spread joint and 0.61 for each of the other 3 ﬁnger
+
+================================================================================
+PAGE 6
+================================================================================
+
+joints. This gives an effective range of [0, π/2] for the lateral
+spread and [0, 0.61] for the 3 ﬁnger joints. We restrict the
+ﬁnger-1, 2, and 3 joint ranges to be a quarter of the maximum
+range [0, 2.44] because outside of this range the hand is
+nearly closed. We restrict the lateral spread to [0, π
+2 ] because
+outside of this range no meaningful grasps can be generated
+(all ﬁngers will be on the same side of the hand).
+Algorithm 1 Pixel-Attentive Multi-Fingered Grasping
+1: Initialize zoom to True
+2: Initialize θ to trained model
+3: sdepth, sscale ←single depth map, 1
+4: while zoom do
+5:
+Sample action a given sdepth, sscale
+6:
+zoom ←azoom
+7:
+if zoom then
+8:
+Crop original depth image around aposition and at
+scale (ascale × sscale) to acquire new sdepth
+9:
+New sscale ←sscale × ascale
+10:
+end if
+11: end while
+12: Transform aposition to Cartesian coordinates {x, y, z}
+using point cloud inferred from depth map
+13: Move robot to joint positions deﬁned by {x, y, z, aroll,
+apitch, ayaw, aspread, afinger1, afinger2, afinger3} with
+a 5cm offset along target end effector orientation
+14: Close robot ﬁngers at constant joint velocity until max-
+imum effort and lift hand
+E. Policy Optimization
+Let θ be the parameter weights of the entire network
+and πθ be the RL policy the robot is trying to learn: πθ :
+S →Π(A). The robot’s goal is to maximize the cumulative
+discounted sum of rewards: maximize
+θ
+Eπθ[P
+t γt−1rt]. The
+reward during the ﬁnal timestep tfinal is a binary indicator
+of whether the robot successfully picked any object up:
+rtfinal = 1{pick-up is successful}. We follow the standard
+policy optimization objective:
+maximize
+θ
+L = Eπθ[πθ(at | st)Qπθ(st, at)]
+(8)
+We opted out baseline subtraction for variance reduction
+since empirically it does not improve performance signif-
+icantly. During zooming, no grasp is generated and at is
+deﬁned only by {aposition
+t
+, azoom
+t
+, ascale
+t
+}. During grasping,
+at is deﬁned by every component except ascale
+t
+. Therefore:
+log πθ(at | st)
+= log πθ(aposition
+t
+| st) + log πθ(azoom
+t
+| st, aposition
+t
+)
++ azoom
+t
+× log πθ(ascale
+t
+| st, aposition
+t
+)
++ (1 −azoom
+t
+) ×
+X
+dof∈DOF s
+log πθ(adof
+t
+| st, aposition
+t
+),
+where DOFs = {roll, pitch, yaw, spread, ﬁnger1,
+ﬁnger2, ﬁnger3}
+(9)
+In practice, we use the Clipped PPO objective [1] to per-
+form stable updates by limiting the step size1. Summarizing
+the above, the full Pixel-Attentive Multi-ﬁngered Grasping
+procedure is shown in Algorithm 1.
+F. The CNN Architecture
+Shown in Figure 3, the CNN architecture is inspired by
+Feature Pyramid Networks [30]. During an episode, the input
+depth map is being “zoomed in” every timestep until the very
+last, therefore the CNN needs to have strong scale invariance
+(i.e. robustness against change in the scale of the scene
+objects), hence the feature pyramid blocks in the network.
+G. Rationale
+1) Reinforcement-Learned Attention: This algorithm de-
+sign enables the robot to focus on a sub-region of the entire
+cluttered scene to grasp better locally, or “attention”. Without
+attention, the robot is presented with too much global visual
+information in the cluttered scene such that it is difﬁcult
+to grasp a local object well. With attention, the robot can
+gradually zoom into the scene and focus on fewer and fewer
+objects as the episode continues. Since the task of generating
+good attention that will lead to good grasps in the future
+and the task of generating a good grasp now require similar
+reasoning around the objects’ local geometry, one single
+CNN branch f position can be trained to perform both tasks.
+During training, the CNN receives upstream gradient
+signals encoding how successful the grasp was. Therefore,
+the CNN is trained to update its weights such that 1) it
+outputs a Position Map encoding a good grasp position if the
+episode terminates at the current timestep and 2) it outputs
+the Attention Maps that zoom appropriately into the depth
+image to yield a good grasp when the episode terminates.
+2) Solving the Challenge of High Real-World Learning
+Sample Complexity: While one can learn Pixel-Attentive
+Multi-Fingered grasping directly in real-world environments,
+this is inefﬁcient without highly parallelized robot farms
+due to 1) the high sample complexity requirement of pol-
+icy gradient methods and 2) the slow execution of real
+robots, and 3) the difﬁculty of generating near-i.i.d. cluttered
+grasping environments in the physical world. Instead, we
+opted to learn directly in simulation and transfer to the real
+environment without additional learning. This high sim-to-
+real ﬁdelity originates from the observation that the main
+sim-to-real gaps for vision-based learning come from texture
+(RGB) information, rather than depth information.
+V. EXPERIMENTS
+We train Pixel-Attentive Multi-Fingered grasping entirely
+in simulation and test in both simulation and real-world.
+During training, a single-object or multi-object cluttered
+scene is loaded with equal probability. We place one object
+in a single-object scene, a random number of objects from
+1PPO Hyperparameters. Learning rate: 1 × 10−4, number of epoches
+per batch: 10, number of actors: 14, batch size: 500, minibatch size: 96,
+discount rate (γ): 0.99, GAE parameter (λ): 0.95, PPO clipping coefﬁcient
+(ϵ): 0.2, gradient slipping: 20, entropy coefﬁcient (c2): 0, optimizer: Adam
+
+================================================================================
+PAGE 7
+================================================================================
+
+TABLE I: Main Experiments and Ablation Results
+Single Object
+Cluttered Scene
+Objects
+Seen
+Novel
+Seen
+Novel
+Ours (Sim)
+93.8 ± 2.6
+94.9 ± 1.4
+92.5 ± 1.8
+91.1 ± 3.7
+Ours (Real)
+96.7 ± 6.2
+93.3 ± 8.1
+92.9 ± 5.8
+91.9 ± 6.7
+Ablation (Simulation)
+No Attention
+86.9 ± 4.7
+85.2 ± 2.7
+70.9 ± 6.3
+72.2 ± 3.6
+Top-Down
+88.6 ± 2.1
+87.0 ± 2.7
+74.8 ± 2.9
+70.8 ± 5.9
+Parallel
+50.4 ± 6.7
+44.5 ± 5.4
+49.0 ± 2.4
+45.1 ± 4.4
+60◦Camera
+92.3 ± 2.1
+91.9 ± 3.4
+91.8 ± 3.6
+91.6 ± 2.5
+Fig. 4: Results for a few cluttered scenes used for our real-world
+experiments. In each scene, there are 10 objects randomly placed
+on the table. We report # successful grasps / # grasp attempts.
+For example, for the top right scene, the robot cleared the scene –
+picking up all 10 objects with a total of 11 trials. Top: Scenes with
+seen objects similar to those used during training. Bottom: Scenes
+with novel objects different from those in training.
+2 to 30 for a simulated cluttered scene (Figure 2a), and 10
+objects for a real-world cluttered scene. Using the ShapeNet
+Repository [31] in simulation, we use 200+ seen objects
+from the YCB and KIT datasets and 100+ novel objects
+from the BigBIRD dataset. We evaluate 500 grasp attempts
+per experiment in simulation. In real-world grasping, we use
+15 YCB-like seen objects and 15 novel objects shown in
+Figure 4. We evaluate real-world single-object performance
+across 10 trials per seen/novel object, and real-world clut-
+tered scene performance across 15 cluttered scenes. Video
+of the experiments can be found at http://crlab.cs.
+columbia.edu/pixelattentivegrasping.
+A. Results and Discussion
+1) Generalization to novel objects: Shown in Table I Row
+“Ours (Sim)”, the test success rates in simulation for seen vs.
+novel objects are statistically similar for both single-object
+scenes (93.8 ± 2.6% vs. 94.9 ± 1.4%) and cluttered scenes
+(92.5 ± 1.8% vs. 91.1 ± 3.7%), exhibiting good transfer to
+novel objects. In Row “Ours (Real)”, we notice similarly
+stable transfer performance to novel objects in the real world.
+The learned generalization to novel objects beneﬁted from
+the partial observability of the MDP, discouraging the net-
+work from overﬁtting to seen objects. Since the depth map
+is the only input modality, the visual features are much less
+complex than that of complete 3D geometry, making the
+network select the safest grasp regardless of what ground-
+truth geometry it is beneath the point cloud.
+2) Generalization to real-world scenes: Comparing Row
+“Ours (Sim)” against Row “Ours (Real)”, we observe good
+real-world transfer given that no real-world training was
+done, mainly due to using depth as the only input modality,
+which has a smaller sim-to-real ﬁdelity gap compared to
+texture/RGB information. We show real-world performance
+of individual cluttered scenes of seen and novel objects
+in Figure 4. Note that the cluttered scenes include severe
+overlap and occlusion (two rightmost images of each row).
+3) Cluttered scene performance:
+Comparing Column
+“Single Object” to Column “Cluttered Scene”, we observe
+good cluttered scene performance, which comes mainly from
+our attention mechanism and domain randomization, i.e. the
+random number of objects being placed into the scene during
+training. Under the attention mechanism, the network learns
+to focus on fewer and fewer objects as the episode continues.
+This eliminates perceptual distractions from objects in the
+rest of the scene that are far away from the object of interest.
+Qualitatively, most of the failure cases originates from
+objects being tightly cluttered with no spacing for the robot
+to insert its ﬁngers. The robot ends up attempting to pick-
+up more than one object which results in the objects sliding
+out during lift. Such cases are very difﬁcult to tackle unless
+the scene is perturbed. Since our method runs iteratively,
+the failure during the attempted lift produces necessary
+perturbation to the scene such that a successful grasp can
+be generated on the next try.
+B. Ablation
+1) Importance of attention mechanism to performance:
+We conducted experiments using a ﬁnite horizon of 1 instead
+of inﬁnite horizon, effectively preventing the robot from
+using attention to zoom into the scene. Comparing Row
+“No Attention” to Row “Ours (Sim)”, we observe larger
+performance degradation for cluttered (21.6% and 18.9%
+for seen and novel objects respectively) than for single
+object scenes (6.9% and 9.7% for seen and novel objects
+respectively) . Qualitatively, having no attention occasionally
+resulted in no learning. We attribute these ﬁndings mainly to
+the network’s inability to pay attention to local regions of
+the cluttered scenes during training.
+2) Using top-down grasp only: By enforcing the value of
+apitch
+t
+to π
+2 , we restrict the robot to top-down only grasps.
+Comparing Row “Top-Down” against Row “Ours (Sim)”
+reveals larger performance degradation on cluttered scenes
+(17.7% and 20.3% for seen and novel objects respectively)
+than for single-object scenes (5.2% and 7.9% for seen
+and novel objects respectively), mainly because in cluttered
+scenes the robot needs non-top-down grasps to generate a
+better grasp on the target object that avoids nearby objects.
+3) Using parallel grasps only: To examine the perfor-
+mance contribution of using multi-ﬁngered grasps as opposed
+to two-ﬁngered grasps, we enforce the lateral spread aspread
+t
+to 0, effectively operating a two-ﬁngered hand. Comparing
+Row “Parallel” to Row “Ours (Sim)” reveals performance
+degradation of 43.4%, 50.4%, 43.5%, 46.0% on single-seen,
+
+================================================================================
+PAGE 8
+================================================================================
+
+single-novel, cluttered-seen, cluttered-novel scenes respec-
+tively, indicating a relatively signiﬁcant contribution from us-
+ing multi-ﬁngered hands. Qualitatively, we observe frequent
+failures of grasping cylindrical or spherical objects.
+4) Non-top-down camera viewing angle: We tested our
+algorithm with a non-top-down camera viewing angle (60◦).
+The simulation results in Row “60◦Camera” are statistically
+similar to Row “Ours (Sim)” (top-down view), showing
+robustness to different camera viewing angles.
+VI. CONCLUSION
+This work presents a novel way to reinforcement-learn
+high dimensional robotic grasping for multi-ﬁngered hands
+without requiring any database of grasp examples. Using a
+policy gradient formulation and a learned attention mecha-
+nism, our method generates full 6-DOF grasp poses as well
+as all ﬁnger joint angles to pick-up objects given a single
+depth image. Entirely trained in simulation, our algorithm
+achieves 96.7% (single seen object), 93.3% (single novel
+object), 92.9% (cluttered seen objects), 91.9% (cluttered
+novel objects) pick-up success rate on the real robot and
+statistically similar performance in simulation, exhibiting
+good performance for real-world grasping, cluttered scenes
+and novel objects. In the future, we hope to apply our full
+6-DOF grasping system to semantic grasping and combine
+object detection systems to achieve object speciﬁc grasping.
+ACKNOWLEDGMENT
+We thank Jake Varley and Wei Zhang for important advice.
+We also thank Jake Varley and David Watkins for develop-
+ing the Barrett Hand controller, and everyone at Columbia
+Robotics Lab for useful comments and suggestions.
+REFERENCES
+[1] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov,
+“Proximal
+policy
+optimization
+algorithms,”
+arXiv
+preprint
+arXiv:1707.06347, 2017.
+[2] D. Kalashnikov, A. Irpan, P. Pastor, J. Ibarz, A. Herzog, E. Jang,
+D. Quillen, E. Holly, M. Kalakrishnan, V. Vanhoucke et al., “Qt-
+opt: Scalable deep reinforcement learning for vision-based robotic
+manipulation,” arXiv preprint arXiv:1806.10293, 2018.
+[3] S. Levine, P. Pastor, A. Krizhevsky, and D. Quillen, “Learning hand-
+eye coordination for robotic grasping with large-scale data collection,”
+in International Symposium on Experimental Robotics (ISER), 2017.
+[4] C. Rosales, J. M. Porta, and L. Ros, “Global optimization of robotic
+grasps,” Proceedings of Robotics: Science and Systems VII, 2011.
+[5] J. Bohg, A. Morales, T. Asfour, and D. Kragic, “Data-driven grasp
+synthesis-a survey,” IEEE Transactions on Robotics, vol. 30, no. 2,
+pp. 289–309, 2014.
+[6] I. Lenz, H. Lee, and A. Saxena, “Deep learning for detecting robotic
+grasps,” The International Journal of Robotics Research, vol. 34, no.
+4-5, pp. 705–724, 2015.
+[7] D. Morrison, P. Corke, and J. Leitner, “Closing the loop for robotic
+grasping: A real-time, generative grasp synthesis approach,” 2018.
+[8] J. Varley, J. Weisz, J. Weiss, and P. Allen, “Generating multi-ﬁngered
+robotic grasps via deep learning,” in Intelligent Robots and Systems
+(IROS), 2015 IEEE/RSJ International Conference on, pp. 4415–4420.
+[9] D. Quillen, E. Jang, O. Nachum, C. Finn, J. Ibarz, and S. Levine,
+“Deep reinforcement learning for vision-based robotic grasping:
+A simulated comparative evaluation of off-policy methods,” arXiv
+preprint arXiv:1802.10264, 2018.
+[10] A.
+Zeng,
+S.
+Song,
+S.
+Welker,
+J.
+Lee,
+A.
+Rodriguez,
+and
+T. Funkhouser, “Learning synergies between pushing and grasping
+with self-supervised deep reinforcement learning,” arXiv preprint
+arXiv:1803.09956, 2018.
+[11] K. Hsiao and T. Lozano-Perez, “Imitation learning of whole-body
+grasps,” in Intelligent Robots and Systems, 2006 IEEE/RSJ Interna-
+tional Conference on.
+IEEE, 2006, pp. 5657–5662.
+[12] K. Bousmalis, A. Irpan, P. Wohlhart, Y. Bai, M. Kelcey, M. Kalakrish-
+nan, L. Downs, J. Ibarz, P. Pastor, K. Konolige et al., “Using simulation
+and domain adaptation to improve efﬁciency of deep robotic grasping,”
+in 2018 IEEE International Conference on Robotics and Automation
+(ICRA).
+IEEE, 2018, pp. 4243–4250.
+[13] J. Tobin, R. Fong, A. Ray, J. Schneider, W. Zaremba, and P. Abbeel,
+“Domain randomization for transferring deep neural networks from
+simulation to the real world,” in Intelligent Robots and Systems (IROS),
+2017 IEEE/RSJ International Conference on. IEEE, 2017, pp. 23–30.
+[14] S. James, P. Wohlhart, M. Kalakrishnan, D. Kalashnikov, A. Irpan,
+J. Ibarz, S. Levine, R. Hadsell, and K. Bousmalis, “Sim-to-real via sim-
+to-sim: Data-efﬁcient robotic grasping via randomized-to-canonical
+adaptation networks,” arXiv preprint arXiv:1812.07252, 2018.
+[15] J. Varley, D. Watkins, and P. Allen, “Visual-tactile geometric reason-
+ing,” in RSS Workshop, 2017.
+[16] J. Pan, E. Sayrol, X. Giro-i Nieto, K. McGuinness, and N. E.
+O’Connor, “Shallow and deep convolutional networks for saliency
+prediction,” in Proceedings of the IEEE Conference on Computer
+Vision and Pattern Recognition, 2016, pp. 598–606.
+[17] W. Wang, J. Shen, and H. Ling, “A deep network solution for attention
+and aesthetics aware photo cropping,” IEEE Transactions on Pattern
+Analysis and Machine Intelligence, 2018.
+[18] D. Berenson and S. S. Srinivasa, “Grasp synthesis in cluttered environ-
+ments for dexterous hands,” in Humanoid Robots, 2008. 8th IEEE-RAS
+International Conference on.
+IEEE, 2008, pp. 189–196.
+[19] A. M. Okamura, N. Smaby, and M. R. Cutkosky, “An overview of
+dexterous manipulation,” in Robotics and Automation. Proceedings.
+ICRA. IEEE International Conference on, vol. 1, 2000, pp. 255–262.
+[20] K. Hang, J. A. Stork, and D. Kragic, “Hierarchical ﬁngertip space for
+multi-ﬁngered precision grasping,” in Intelligent Robots and Systems
+(IROS), IEEE/RSJ International Conference on, 2014, pp. 1641–1648.
+[21] M. T. Ciocarlie and P. K. Allen, “Hand posture subspaces for dexterous
+robotic grasping,” The International Journal of Robotics Research,
+vol. 28, no. 7, pp. 851–867, 2009.
+[22] J.-P. Saut, A. Sahbani, S. El-Khoury, and V. Perdereau, “Dexterous
+manipulation planning using probabilistic roadmaps in continuous
+grasp subspaces,” in Intelligent Robots and Systems, 2007. IROS 2007.
+IEEE/RSJ International Conference on.
+IEEE, 2007, pp. 2907–2912.
+[23] M. Ciocarlie, C. Goldfeder, and P. Allen, “Dexterous grasping via
+eigengrasps: A low-dimensional approach to a high-complexity prob-
+lem,” in Robotics: Science and Systems Manipulation Workshop-
+Sensing and Adapting to the Real World.
+Citeseer, 2007.
+[24] P. Schmidt, N. Vahrenkamp, M. W¨achter, and T. Asfour, “Grasping of
+unknown objects using deep convolutional neural networks based on
+depth images,” in 2018 IEEE International Conference on Robotics
+and Automation (ICRA).
+IEEE, 2018, pp. 6831–6838.
+[25] J. Tobin, L. Biewald, R. Duan, M. Andrychowicz, A. Handa, V. Kumar,
+B. McGrew, A. Ray, J. Schneider, P. Welinder et al., “Domain
+randomization and generative models for robotic grasping,” in 2018
+IEEE/RSJ International Conference on Intelligent Robots and Systems
+(IROS).
+IEEE, 2018, pp. 3482–3489.
+[26] U. Viereck, A. t. Pas, K. Saenko, and R. Platt, “Learning a visuomotor
+controller for real world robotic grasping using simulated depth
+images,” arXiv preprint arXiv:1706.04652, 2017.
+[27] R. S. Sutton and A. G. Barto, Reinforcement learning: An introduction.
+MIT Press, 1998.
+[28] E. Coumans and Y. Bai, “Pybullet, a python module for physics
+simulation for games, robotics and machine learning,” GitHub, 2016.
+[29] S. Levine, C. Finn, T. Darrell, and P. Abbeel, “End-to-end training
+of deep visuomotor policies,” The Journal of Machine Learning
+Research, vol. 17, no. 1, pp. 1334–1373, 2016.
+[30] T. Lin, P. Doll´ar, R. B. Girshick, K. He, B. Hariharan, and S. J.
+Belongie, “Feature pyramid networks for object detection,” CoRR,
+2016. [Online]. Available: http://arxiv.org/abs/1612.03144
+[31] A. X. Chang, T. Funkhouser, L. Guibas, P. Hanrahan, Q. Huang,
+Z.
+Li,
+S.
+Savarese,
+M.
+Savva,
+S.
+Song,
+H.
+Su
+et
+al.,
+“Shapenet: An information-rich 3d model repository,” arXiv preprint
+arXiv:1512.03012, 2015.

@@ -1,0 +1,499 @@
+PAPER ID: 1809.07751v1
+NUMBER OF PAGES: 9
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Spline-Based Probability Calibration
+Brian Lucena
+Lucena Consulting
+brian@lucenaconsulting.com
+Abstract
+In many classiﬁcation problems it is desirable to output well-calibrated proba-
+bilities on the different classes. We propose a robust, non-parametric method
+of calibrating probabilities called SplineCalib that utilizes smoothing splines to
+determine a calibration function. We demonstrate how applying certain transfor-
+mations as part of the calibration process can improve performance on problems
+in deep learning and other domains where the scores tend to be "overconﬁdent".
+We adapt the approach to multi-class problems and ﬁnd that better calibration can
+improve accuracy as well as log-loss by better resolving uncertain cases. Finally,
+we present a cross-validated approach to calibration which conserves data. Sig-
+niﬁcant improvements to log-loss and accuracy are shown on several different
+problems. We also introduce the ml-insights python package which contains an
+implementation of the SplineCalib algorithm.
+1
+Introduction and Motivation
+When building a classiﬁcation model, it is useful to keep in mind that there are three different variants
+of classiﬁcation problems. In hard classiﬁcation the goal is to predict a single category for each
+instance. The quality of the classiﬁer is them measured by accuracy, precision, recall, f1-score, or
+other metrics in a similar vein. Other situations (primarily in binary classiﬁcation) call for a ranking
+classiﬁer. Here the goal is to assign a score to each instance such that a higher score indicates higher
+likelihood of being "in-class". If desired, (in the binary case) a threshold can be chosen to convert the
+ranking classiﬁer into a hard classiﬁer. Alternatively, the performance can be judged by metrics such
+as the AUROC or a Precision-Recall Curve. This is akin to measuring performance over the range of
+hard classiﬁers obtained by varying the threshold. In these ﬁrst two problems, we are concerned with
+the discriminative power of the algorithm, i.e. its ability to separate the different classes. A third task
+is probability prediction. This refers to assigning a speciﬁc probability distribution across the classes
+for each instance. Of course, these probabilities can be considered mere scores to convert this output
+into a ranking classiﬁer or hard classiﬁer. However, in this task we typically use metrics such as the
+log-loss (sometimes referred to as cross-entropy) or Brier score [1] to measure performance. These
+metrics consider not only the discriminative power, but the calibration of the outputted distributions.
+In fact, the Brier score permits an explicit decomposition into a discriminative component (usually
+called reﬁnement) and a calibration component. [8] [9] [10]
+Calibration is particularly important when the optimal decision to be made is sensitive to the prob-
+ability of being correct on that particular case. While metrics like precision may measure the
+probability of the entire set of instances which exceed a threshold, they do not account for gradations
+of probability within that set. For example, if you set a threshold to achieve a precision of p, it is
+quite likely that that an instance that barely clears the threshold has a probability less than p of being
+"in-class", while the instances that far exceed the threshold have probability greater than p.
+In the binary case, the process of probability calibration refers to taking a set of scores (which may or
+may not already purport to be probabilities) and providing a mapping of those scores to the interval
+[0, 1] such that the outputs "behave well" as probabilities. In other words, when we look at the set
+arXiv:1809.07751v1  [stat.ML]  20 Sep 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+of events where the predicted probability was .7, we should expect that, in the long run, 70% of
+those events indeed happened. Both the log-loss and the Brier score have the property that they are
+optimized when the "true probability" is predicted. The multi-class case is analogous, except the
+input and output are vectors of probabilities that sum to one.
+One powerful aspect of calibration is that it can be used to improve nearly any existing classiﬁcation
+algorithm. All that is required are a set of scores and truth values to ﬁt the calibration function. Then
+the calibration function can be applied to the predictions of the model (in a post-hoc fashion) to yield
+more accurate predictions. Although the calibration function is designed to improve metrics like
+log-loss and the Brier score, we will see that it has the capability to improve accuracy as well.
+2
+Previous Work
+There exist two main methods for calibrating scores in a binary classiﬁcation setting: Platt scal-
+ing [12] [11] and Isotonic Regression [15] [16]. Platt scaling ﬁts a one-variable logistic regression
+model to predict the outcomes from the scores. This approach was motivated by work demonstrating
+that the relationship between the scores given by SVMs and the actual probabilities are often ﬁt well
+by the sigmoid function. As one would expect from a strict parametric approach, it works well when
+the data actually ﬁt the model, but gives poor results when the desired calibration function is not
+well-approximated by a sigmoid function.
+Isotonic Regression [15] [16] ﬁts a piecewise constant calibration function. This works reasonably
+well on a wider variety of problems due to its non-parametric approach. However, piecewise-constant
+approximations yield room for improvement due to their coarseness. Another limitation of these
+approaches is that they do not extend directly to a multi-class setting. Rather, [15] and [16] propose
+an indirect approach of ﬁtting multiple binary classiﬁers and then calibrating and combining them.
+The issue of calibration has taken on a particular nuance when using Deep Neural Networks, which
+tend to be "overconﬁdent". Thus, models which perform well in terms of accuracy may do poorly
+in terms of log-loss. This issue has arisen in Kaggle competitions, which increasingly use log-loss
+as the competitive metric for image classiﬁcation problems. These competitions are primarily on
+multi-class problems, where the techniques of [15] and [16] are infeasible. Consequently, many
+participants resort to the practice of "clipping". Simply put, clipping refers to assigning a minimum
+probability pmin to every class, and then re-normalizing the probability vector to sum to one.
+3
+Algorithm Description
+In a binary classiﬁcation problem, the scores are one-dimensional, and represent a measure of how
+likely that instance is to be "in-class" versus "out-of-class". For multi-class classiﬁcation, the score
+is a vector with a value for each possible class. For simplicity, we assume throughout this paper
+that all scores are (uncalibrated) probabilities. For the binary case, this means the scores are in the
+interval [0, 1] where higher numbers mean greater likelihood of being "in-class". For the multi-class
+scenario with m classes, this means the model outputs a score vector for each instance, such the score
+vector has length m, the individual values are in [0, 1] and the vector sums to one. Most standard
+implementations of machine learning algorithms give outputs in these forms, and it is straightforward
+to re-normalize them if they are not.
+3.1
+The SplineCalib Algorithm
+This paper introduces an algorithm called SplineCalib which uses smoothing splines to calibrate
+probabilities. This spline-based approach is non-parametric like isotonic regression. However, it
+typically outperforms isotonic regression, since it has the freedom to ﬁt a cubic spline rather than
+just a piecewise constant function. This paper, and the SplineCalib algorithm, make the following
+contributions and improvements to probability calibration:
+• Using cubic splines to ﬁt the calibration function, rather than a piecewise constant or sigmoid
+function.
+• Proposing a transform to be done on the scores prior to calibration, which improves perfor-
+mance for "over-conﬁdent" classiﬁers (such as Naive Bayes and Deep Learning models).
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+• Employing a novel approach to multi-class classiﬁcation that works directly with the results
+of the multi-class classiﬁer.
+3.2
+Background on Splines
+Splines arise in the context of ﬁtting non-linear curves to data. (For general references on splines,
+see [13] [4] [14]). Consider predicting a univariate response y from a univariate predictor x. Suppose
+we wish to allow a response function that is more complicated that a simple line, but still continuous
+and relatively smooth, using mean-squared error on an independent test set as our criterion of success.
+Thus, we want a curve which ﬁts the training data well (in terms of a least squares error) but not to
+the point that we have a very wiggly, unrealistic curve with low predictive power.
+Splines can be thought of as a natural continuation of the trajectory from linear regression to
+polynomial regression. In polynomial regression, higher order terms such as x2 and x3 are added to
+the set of variables on which the regression is performed. However, this approach is often ineffective
+since the "right" polynomial should be locally deﬁned. Spline methods expand the basis (i.e. the
+set of predictors derived from the value x) beyond mere terms of the form xk. Rather, the basis is
+chosen with respect to a set of knots, and done in a way such that the resulting function (obtained by
+multiplying the basis functions by the ﬁtted coefﬁcients) has "nice" properties such as continuity and
+smoothness.
+Regression splines use a ﬁxed set of knots such that a different polynomial is used in each interval. The
+more knots are used, the better the ﬁt to training data, but the higher the risk of overﬁtting. Smoothing
+splines [13] avoid the knot selection problem by using all x-values as knots and regularizing via
+a penalty on the integrated second derivative. While most of the literature on splines focuses on a
+least-squares criterion, as in linear regression, in most cases it is straightforward to extend them a
+log-likelihood criterion (as in logistic regression). In that case, we minimize the loss function given
+by:
+J(f) = −
+n
+X
+i=1
+[yi log(f(xi)) + (1 −yi) log(1 −f(xi))] + 1
+2λ
+Z
+f ′′(t)dt
+(1)
+for a given set of (xi, yi). (This is sometimes referred to as non-parametric logistic regression [4]).
+Here, λ is a parameter which determines how much to penalize the curvature of the function f. As
+λ →∞no curvature is tolerated, while as λ →0, one typically gets a very wiggly function which
+overﬁts the training data. Cross-validation can be used to ﬁnd an appropriate value of λ.
+Of particular interest in this paper is the natural cubic spline basis.
+Given a set of knots
+{φ1, φ2, . . . , φK} (with φi < φj when i < j), the natural cubic spline basis is given by:
+N1(x) = 1, N2(x) = x, Nk+2(x) = dk(x) −dK−1(x)
+for k in 1, 2, . . . , K −2
+where dk(x) = (x −φk)3
++ −(x −φK)3
++
+φK −φk
+Note that the size of the resulting basis is equal to the size of the set of knots.
+3.3
+Preliminaries
+Standard approaches to calibration use the typical supervised learning scenario, except with the
+addition of a third independent calibration set to go along with the training and test sets. A model is
+ﬁt to the training data and is then applied to the features of the calibration set to obtain predictions
+ˆyca. A calibration method is employed which takes as input ˆyca and the corresponding truth values
+yca and outputting a calibration function f. This function f is then applied to the results of the model
+to yield calibrated predictions. We can then compare the results of the calibrated and uncalibrated
+models on the test set, using log-loss or Brier score as our metric.
+We will present a series of algorithms in the paper of increasing complexity, each one building on the
+previous versions. Each algorithm will be demonstrated on a particular classiﬁcation problem.
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+4
+Binary Classiﬁcation
+To begin, we present the most basic version of SplineCalib. Put succinctly, we perform a non-
+parametric logistic regression on the pair ˆyca, yca as deﬁned in Section 3.3. Some care must be taken
+in choosing a set of knots, a spline basis, and the parameter λ. The detailed method is given by
+Algorithm 1.
+Algorithm 1 SplineCalib Basic
+Input: Vectors ˆy of predicted probabilities and y of corresponding actual [0, 1] values
+Output: A calibration function f : [0, 1] →[0, 1]
+(1) Sample a set of knots of size k from the unique values of ˆy (One could use all the knots, but a
+sample of size 200 is usually sufﬁcient)
+(2) Let X be the natural basis expansion of the values in ˆy using the deﬁned set of knots. (X will
+be a matrix of size n × k)
+(3) Do a cross-validated L2-regularized Logistic Regression on the pair (X, y) over a range of
+possible λ values. Choose λ∗as the value which gives the best cross-validated log-loss.
+(4) Reﬁt a ﬁnal L2-regularized Logistic Regression on the pair (X, y) using the value λ∗found in
+the previous step.
+(5) Return the calibration function f(z) : [0, 1] →[0, 1] deﬁned by composing the operations of
+(a) computing the natural basis expansion of z and (b) using the Logistic Regression model from
+step (4) to predict a probability.
+4.1
+First Binary Classiﬁcation Example
+Our ﬁrst example uses data derived from the MIMIC III database [5]. The predictors were 51 features
+representing the measurements of various lab values and vital signs taken over the ﬁrst 24 hours of
+the ICU stay of a patient. Examples of features include the maximum white blood cell count or the
+minimum respiration rate (across the ﬁrst 24 hours). The outcome variable was in-hospital mortality.
+The full dataset contained 59,726 hospital stays, which were randomly split: 60% for training and
+20% each for calibration and testing.
+To begin, we built a standard Random Forest (RF) model with 1000 trees on the training set. We
+then compute the score (i.e. the proportion of trees which voted "yes") for each instance in the
+calibration set. In Figure 4.1(a), we plot a reliability diagram [3] to assess how well-calibrated the
+vote percentage is. A well-calibrated set of scores would have all points at or near the diagonal. The
+results indicate that the scores are not well-calibrated. For example, instances which get a score of
+around 0.6 tend to be mortalities with probability about 0.8. Figure 4.1(b) gives a histogram of the
+scores, indicating that the smaller scores are much more common (and therefore will factor more
+heavily in the log-loss calculation).
+We use then use the calibration set to determine a calibration function using 3 different methods: Platt
+scaling, isotonic regression, and SplineCalib. Next we assess the log-loss of the original RF model on
+the test set under the 4 different calibration conditions. The results are in Table 1. Spline Calibration
+greatly outperforms the other variants. In Figure 4.1 (c) and (d) we see the resulting calibration
+functions overlaid on the reliability diagrams for the calibration set and test set respectively. Platt
+scaling has relatively few degrees of freedom, and so ﬁts the smaller scores but misses badly between
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+Table 1: Log-loss for MIMIC Random Forest and Adult Naive Bayes Models
+MIMIC-RF
+Adult-NB
+Method
+Log-Loss
+Log-Loss
+Uncalibrated
+0.2525
+0.7448
+Isotonic Reg.
+0.2592
+0.3976
+Platt Scaling
+0.2535
+0.4287
+SplineCalib-untransformed
+0.2442
+0.4032
+SplineCalib-compact logit
+NA
+0.3934
+0.4 and 0.8. Isotonic Regression misses on the smaller scores, has an obvious "staircase" pattern, and
+overﬁts in a few places. SplineCalib effectively "smoothes" the staircase, ﬁts better than Isotonic
+Regression on the smaller scores, and thus generalizes better to the test set.
+5
+Calibration for Overconﬁdent Models
+Certain machine learning techniques such as Naive Bayes, and more recently, Deep Neural Networks
+are known for being overconﬁdent. That is, while they may have good (or even excellent) discrimi-
+native power, the scores given, when treated as probabilities, tend to be closer to 1 and 0 then they
+should be. For example, a Naive Bayes model may give an outcome a predicted probability of .99
+which in reality, will only happen 75% of the time. If the actual probability changes signiﬁcantly
+from 0.99 to 0.999 to 0.9999, this may require a sharp curve in the calibration function, which would
+be highly penalized by the smoothing spline ﬁtting function. Thus, it seems reasonable to expect that
+rescaling the data prior to spline calibration may yield beneﬁts.
+5.1
+Compact Logit Function
+To accommodate this, we propose a function from [0, 1] →[0, 1] called the compact logit function
+deﬁned by:
+Gϵ(x) =
+(
+(1−2ϵ))
+(2∗log((1−ϵ)/ϵ)) log
+
+x
+(1−x)
+
++ 1
+2,
+if x ∈[ϵ, 1 −ϵ]
+x,
+if x ∈[0, ϵ] ∪[1 −ϵ, 1]
+A plot of this function for a few values of ϵ is shown in Figure 1. This primary part of this function is
+essentially a logit function, truncated, scaled and shifted to have domain and range [ϵ, 1 −ϵ]. The
+second case simply makes it a continuous function with domain and range [0, 1]. It is easy to verify
+that Gϵ(ϵ) = ϵ, Gϵ(1 −ϵ) = 1 −ϵ, and Gϵ( 1
+2) = 1
+2. The idea behind its usage is to pick a value of ϵ
+such that there is no interesting "signal" in the intervals [0, ϵ] and [1 −ϵ, 1]. In this paper, we use the
+heuristic of choosing ϵ = 10r−1 where r = ⌊log10(min(1 −pi))⌋where the pi are the uncalibrated
+probabilities (ignoring any probabilities that are exactly 1).
+Figure 1: The compact logit function for ϵ = .1, ϵ = .01, and ϵ = .0001.
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+Algorithm 2 SplineCalib with Compact Logit Transform
+Input: Vectors ˆy of predicted probabilities and y of actual [0, 1] values (from an independent
+calibration set)
+Output: A calibration function f : [0, 1] →[0, 1]
+(1) Let y′ = Gϵ(ˆy) (with abuse of notation to mean the element-wise application of the function)
+(2) Apply Algorithm 1 on y′, y to get a function f1(x)
+(3) Return the function f2(x) = f1(Gϵ(x))
+5.2
+Adult Dataset with Naive Bayes
+To illustrate the power of this rescaling, we used the Adult Dataset, also known as the Census
+Income dataset, available from the UCI Machine Learning Repository [7]. This dataset has 32,561
+training samples and 16,281 test samples. The goal is to predict whether or not the individual has
+income greater than $50,000/year. We built a Naive Bayes model using the variables work-class,
+education-num, marital-status, relationship, race, and sex.
+We repeated the same procedure as in the previous example, although this time we used SplineCalib
+in two variants. The ﬁrst variant had no scaling, while in the second variant we scaled the scores
+through the compact logit function. The results are shown in Table 1. As expected, the uncalibrated
+version does very poorly due to the overconﬁdence of the Naive Bayes approach. Isotonic regression
+does better than the untransformed SplineCalib but not as well as the transformed version. This
+makes sense since Isotonic Regression relies only on the order of the scores and so is insensitive to
+these scaling issues. Platt scaling performs the worst of the calibrated versions, though is still a huge
+improvement over the uncalibrated methods.
+6
+Multi-class Extension
+The issue of extending binary calibrators to the multi-class setting had been visited before [15] [16].
+The smoothing spline has a natural generalization to higher dimensions known as thin-plate splines.
+However, the number of knots needed to maintain the same resolution would grow exponentially
+with the number of classes, making a direct generalization infeasible. Instead, we propose a different
+approach which leverages the binary classiﬁer while still working directly with the multi-class
+output. Put succinctly, we calibrate each column separately and then normalize the results so that
+the predicted probabilities sum to 1 for each instance. Essentially, this makes the assumption that
+the calibration of a particular class is independent of how the remaining probability is distributed
+amongst the other classes. However, it works well in practice, as we will see. The precise method is
+given by Algorithm 3. We use Sm to denote the probability simplex in m dimensions (i.e. the set of
+vectors y ∈[0, 1]n such that P
+i yi = 1.)
+Algorithm 3 SplineCalib for Multi-class Calibration
+Input: A n × m matrix ˆY of predicted probabilities for each class and a vector y of actual
+[1, . . . , m] class values.
+Output: A multiclass calibration function f : Sm →Sm
+(1) Let ˆyi be the ith column of ˆY and let yi be given by Ii(y) (the indicator function applied
+element-wise) for i in 1, . . . , m.
+(2) Use Algorithm 1 or Algorithm 2 on each pair ( ˆyi, yi) to obtain a function fi
+(3) Return f : Sm →Sm where f is given by f(x) =
+fi(xi)
+P
+j fj(xj)
+6.1
+CIFAR10 and Convolutional Neural Nets
+To demonstrate SplineCalib in a multi-class setting, we used the CIFAR-10 image dataset [6]. This
+dataset has a designated training set of 50,000 images and a test set of 10,000 images, each equally
+distributed amongst 10 classes. We used a Convolutional Neural Network (CNN) model from the
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+ﬁle "cifar10_cnn.py" on the Examples page of the Keras github repository [2]. We set aside 10,000
+of the 50,000 training images as our calibration set, and trained the CNN on the remaining 40,000
+images. We ran the model for 800 epochs. After every 25 epochs, we computed the log-loss of
+the test set under three conditions: uncalibrated, clipped, and calibrated (using Algorithm 3 on the
+calibration set). For the clipped version, we took the best result out of 4 different clipping parameters
+pmin = (0.01, 0.001, 0.0001, 0.00001). We also computed the accuracy for both the uncalibrated
+and calibrated models. The results are in Figure 2 (a) and (b). After 800 epochs, the uncalibrated
+log-loss was 0.4361, with clipping it was 0.4150 and with SplineCalib calibration it was 0.3633. The
+uncalibrated accuracy was 87.64% while the calibrated accuracy was 87.88%.
+There are several points worth making about Figure 2. The log-loss is dramatically lower with
+SplineCalib calibration than without and the magnitude of log-loss improvement achieved by
+SplineCalib far exceeds that obtained by clipping. Moreover, the log-loss trajectory is much smoother
+and consistently downward than the uncalibrated and clipped versions. One potential explanation is
+that is that we are signiﬁcantly reducing the calibration component of the error and therefore left
+only with the reﬁnement component.
+With respect to accuracy, we see that the calibrated version again outperforms. Though the magnitude
+of improvement is less drastic, it shows that better calibration can improve accuracy, presumably due
+to making better judgments on the borderline cases.
+7
+Cross-Validated Calibration
+In this section, we address one of the major limitations of calibration approaches - the need for an
+independent calibration set. When training data is scarce, it may not be clear if it is "worth it" to set
+aside data for calibration. In terms of the previous example, it may be true that the model trained on
+40K examples and calibrated on 10K examples outperforms the uncalibrated model trained on 40K
+examples. But does it outperform the uncalibrated model trained on 50K examples? In general, how
+can one choose the "right" size of a calibration set so that the gain from calibration is not offset by
+the loss incurred by having less training data for the model?
+The ﬁnal variant of SplineCalib described in Algorithm 4 overcomes this problem. By generating
+scores for calibration in a cross-validated manner, and training the model on the full training set, we
+effectively use all of the data for both model training and calibration. One caveat is that the scores
+used for calibration come from slightly different models, each of which will, in turn, be slightly
+different from the ﬁnal model to which the calibration is applied in practice. These differences can
+be lessened by choosing a larger number of folds, at the cost of increasing the time required for
+computation. As we will demonstrate, for a simple 5-fold cross-validation, these differences are not
+large enough to detract from the effectiveness of the overall approach. The second caveat is that this
+approach increases the training time required, roughly by the same factor as the number of folds
+used to create the cross-validated calibration scores. While the idea of performing calibration in a
+cross-validated manner is not new (it is suggested in [12]), it somehow escaped implementation in
+the current sklearn implementations of calibration.
+To demonstrate this strategy, we again used the CIFAR-10 data set and the Convolutional Neural Net
+from the last example. We divided the training set into 5 folds of 10K examples each and trained 5
+different neural nets on the 5 different (40K-sized, overlapping) training sets for 400 epochs each
+Figure 2: Results on CIFAR-10.
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+Algorithm 4 Cross-Validated SplineCalib
+Input: A feature matrix X and a corresponding vector y of actual [1, . . . , m] class values and a
+model to be trained. (We assume the model outputs probabilistic predictions)
+Output: A trained model which outputs (well-calibrated) probabilistic predictions.
+(1) Train the model on the entire data set X, y.
+(2) Split data into k folds
+(3) For each i in 1 to k, designate fold i as the test fold. Train the model on the remaining folds
+and predict on fold i to get matrix Yi of predictions. Matrix will be of size ni × m where ni is the
+number of data points in fold i.
+(4) Stack the matrices Yi to obtain a n × m matrix ˆY of predicted probabilities.
+(5) Use Algorithm 3 on ˆY and y to obtain a calibration function f : Sm →Sm
+(6) Return a ﬁnal model which composes the prediction of the model in Step (1) with the calibration
+function in step (5).
+and obtained predictions on the 5 (10K-sized, non-overlapping) "test" folds. We concatenate the 5
+10K-sized prediction matrices to obtain a 50K-sized set of cross-validated predictions for the entire
+training set. We then compute a multi-class calibration function using Algorithm 3. Finally, we
+trained the same neural network model on the full 50K-sized training set. We then used this ﬁnal
+neural network to predict results on the (held-out) test set and computed the log-loss and accuracy
+both with and without applying the calibration function. The results are in Figure 2 (c) and (d). After
+800 epochs, the uncalibrated log-loss was 0.3704, with clipping it was 0.3586 and with SplineCalib
+calibration it was 0.3286. The uncalibrated accuracy was 88.86% while the calibrated accuracy was
+89.04%.
+This method allows major improvement in log-loss as well as substantial improvement in accuracy,
+without the need to "lose" data by setting aside a calibration set. It is reasonable to suspect that
+many, if not most, deep learning models could be improved by this approach. Of course, this is at a
+cost of considerably more computation time (roughly 5x for a 5-fold approach). It is also notable
+that the log-loss for the calibrated version that was trained on 40K examples and calibrated on 10K
+examples (from the previous section) outperformed the uncalibrated version trained on 50K examples.
+This suggests that, at least in some cases, it will be "worth it" to set aside data for calibration. The
+improvement in accuracy, while small, is signiﬁcant and consistent through the epochs of training the
+model.
+8
+Implementation in Python
+The implementation of the SplineCalib algorithm used for the work in this paper is available in
+the ml-insights package. It can be easily installed via pip install ml_insights. The code
+and several examples of its usage in tutorial Jupyter notebooks are available on github at https:
+//github.com/numeristical/introspective.
+9
+Summary and Future Work
+We presented SplineCalib, a new approach to calibration that improves on previous methods in several
+respects. It uses cubic splines rather than piecewise constant functions or sigmoid functions. It
+transforms the data to provide appropriate scaling for "over-conﬁdent" models. It handles multi-class
+problems elegantly, and can be used in a cross-validated scheme to efﬁciently use data. It is broadly
+applicable and could improve the performance of many models, including those using deep learning.
+This paper focused on log-loss. If the Brier score is the metric of interest, one can use a similar
+approach where L2-regularized linear regression (i.e. Ridge Regression) is substituted for the L2-
+regularized Logistic regression. In this case, some care must be take to avoid probabilities outside the
+interval [0,1].
+There are several avenues for further research suggested here. It is unknown how to choose the right
+amount of data for calibration. There are several nuisance parameters (such as the ϵ in the compact
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+logit function) that could be chosen more carefully. Finally, there may be more efﬁcient and clever
+ways to obtain a calibration set than the brute-force cross-validation approach, which would greatly
+improve the efﬁciency of the method.
+References
+[1] G. Brier. Veriﬁcation of forecasts expressed in term of probabilities. Monthly weather review,
+78:1–3, 1950.
+[2] F. Chollet. Example ﬁle: cifar10_cnn.py. https://github.com/fchollet/keras/blob/
+master/examples/cifar10_cnn.py, 2017.
+[3] M. H. DeGroot and S. E. Fienberg. The comparison and evaluation of forecasters. The
+statistician, pages 12–22, 1983.
+[4] T. Hastie, R. Tibshirani, and J. Friedman. The elements of statistical learning, second edition.
+Springer Series in Statistics. New York, NY, USA: Springer New York Inc, 2008.
+[5] A. E. Johnson, T. J. Pollard, L. Shen, L.-w. H. Lehman, M. Feng, M. Ghassemi, B. Moody,
+P. Szolovits, L. A. Celi, and R. G. Mark. Mimic-iii, a freely accessible critical care database.
+Scientiﬁc data, 3, 2016.
+[6] A. Krizhevsky and G. Hinton. Learning multiple layers of features from tiny images. Technical
+report, University of Toronto CS Department, 2009.
+[7] M. Lichman. UCI machine learning repository, 2013. URL http://archive.ics.uci.edu/
+ml.
+[8] A. H. Murphy. Scalar and vector partitions of the probability score: Part i. two-state situation.
+Journal of Applied Meteorology, 11(2):273–282, 1972.
+[9] A. H. Murphy. Scalar and vector partitions of the probability score: Part ii. n-state situation.
+Journal of Applied Meteorology, 11(8):1183–1192, 1972.
+[10] A. H. Murphy. A new vector partition of the probability score. Journal of Applied Meteorology,
+12(4):595–600, 1973.
+[11] A. Niculescu-Mizil and R. Caruana. Predicting good probabilities with supervised learning. In
+Proceedings of the 22nd international conference on Machine learning, pages 625–632. ACM,
+2005.
+[12] J. Platt et al. Probabilistic outputs for support vector machines and comparisons to regularized
+likelihood methods. Advances in large margin classiﬁers, 10(3):61–74, 1999.
+[13] G. Wahba. Spline models for observational data. SIAM, 1990.
+[14] J. Wakeﬁeld. Bayesian and frequentist regression methods. Springer Science & Business Media,
+2013.
+[15] B. Zadrozny and C. Elkan. Obtaining calibrated probability estimates from decision trees and
+naive bayesian classiﬁers. In ICML, volume 1, pages 609–616. Citeseer, 2001.
+[16] B. Zadrozny and C. Elkan. Transforming classiﬁer scores into accurate multiclass probability
+estimates. In Proceedings of the eighth ACM SIGKDD international conference on Knowledge
+discovery and data mining, pages 694–699. ACM, 2002.
+9

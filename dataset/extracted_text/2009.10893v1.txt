@@ -1,0 +1,1061 @@
+PAPER ID: 2009.10893v1
+NUMBER OF PAGES: 16
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Pruning Convolutional Filters using Batch Bridgeout
+Najeeb Khan
+Department of Computer Science
+University of Saskatchewan, SK, Canada
+najeeb.khan@usask.ca
+Ian Stavness
+Department of Computer Science
+University of Saskatchewan, SK, Canada
+ian.stavness@usask.ca
+Abstract
+State-of-the-art computer vision models are rapidly increasing in capacity, where
+the number of parameters far exceed the number required to ﬁt the training set.
+This results in better optimization and generalization performance. However, the
+huge size of contemporary models results in large inference costs and limits their
+use on resource-limited devices. In order to reduce inference costs, convolutional
+ﬁlters in trained neural networks could be pruned to reduce the run-time memory
+and computational requirements during inference. However, severe post-training
+pruning results in degraded performance if the training algorithm results in dense
+weight vectors. We propose the use of Batch Bridgeout, a sparsity inducing stochas-
+tic regularization scheme, to train neural networks so that they could be pruned
+efﬁciently with minimal degradation in performance. We evaluate the proposed
+method on common computer vision models VGGNet, ResNet and Wide-ResNet
+on the CIFAR image classiﬁcation task. For all the networks, experimental results
+show that Batch Bridgeout trained networks achieve higher accuracy across a wide
+range of pruning intensities compared to Dropout and weight decay regularization.
+1
+Introduction
+The combination of larger GPUs and more effective regularization techniques, such as
+Dropout [Srivastava et al., 2014] and BatchNorm [Ioffe and Szegedy, 2015], has enabled deep learn-
+ing practitioners to train larger models with better generalization performance compared to smaller
+models. From LeNet in 1990s with less than 1 million parameters, to mixture of expert Deep Neural
+Networks (DNNs) consisting of up to 137 billion parameters [Shazeer et al., 2017], task performance
+has improved signiﬁcantly in many challenging domains [Xie et al., 2019, Hestness et al., 2017].
+The increase in size and performance comes at the cost of huge computational requirements both
+for training and inference. Beside computational requirements, contemporary DNN based computer
+vision models have a huge run-time memory footprint due to their large number of parameters. Deep
+neural networks are increasingly deployed to resource-limited devices such as smart phones and
+internet-of-things devices, where these large models would not ﬁt within the memory constraints of
+the device.
+Techniques to reduce the inference cost of DNNs are needed to make DNNs useful for deploy-
+ment to edge devices and scalable in server applications. Several approaches have been proposed
+for efﬁcient inference in DNNs including: sharing weights between different neural units or lay-
+ers [Aich et al., 2020, Ullrich et al., 2017, Inan et al., 2016], quantizing the weights of the model
+to fewer bits in order to lower the spatial and temporal cost [Gysel et al., 2018], decomposition of
+large weight matrices into smaller tensors for fast processing [Novikov et al., 2015], distilling the
+knowledge of a large model into a smaller one [Hinton et al., 2015], and pruning.
+Pruning is the most commonly used technique to reduce the inference cost of a trained neural
+network and is inspired by the decline of synaptic density in the human cerebral cortex with
+Preprint. Under review.
+arXiv:2009.10893v1  [cs.LG]  23 Sep 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+age [Huttenlocher et al., 1979]. In pruning, the elements of a trained network are ranked according to
+some importance criteria and the least important elements are removed from the network, resulting in
+a smaller network with lower inference cost. Unstructured pruning removes individual weights from
+the model resulting in sparse matrices with the same dimensions as the original model, requiring
+sparse computational techniques to save inference cost [Gale et al., 2020]. Structured pruning, on
+the other hand, removes ﬁlters from the convolutional layer reducing the dimension of the matrix
+multiplication and directly resulting in a smaller number of operations and runtime memory.
+The simplest and most common importance criteria for removing ﬁlters is the magnitude of
+the ﬁlters.
+Therefore, several regularization approaches have been proposed to train CNNs
+such that most weights have smaller values at the end of the training to facilitate pruning
+[Bui et al., 2019, Louizos et al., 2018]. In order to train neural networks that are robust to post-
+hoc pruning, stochastic regularization techniques provide the advantage that they make the network
+rely less on any individual weights in the network during training. One such stochastic regularization
+technique is Bridgeout [Khan et al., 2018], proposed for fully connected neural networks. Bridgeout,
+along with being stochastic, is also proven theoretically to induce sparsity in the model weights.
+In this work, we propose a simple and computationally less expensive variant of Bridgeout called
+Batch Bridgeout. Batch Bridgeout is applicable to both fully connected and convolutional layers.
+Batch Bridgeout is signiﬁcantly faster compared to Bridgeout and requires less GPU memory.
+Importantly, Batch Bridgeout can be easily implemented without changing the optimized GPU based
+kernels such as cuDNN [Chetlur et al., 2014]. Unlike Bridgeout that uses a different set of weights
+per example, Batch Bridgeout uses a single set of weights per mini-batch of examples. We show that
+Batch Bridgeout results in sparse ﬁlter weights in CNNs similar to Bridgeout inducing sparsity into
+fully connected layers.
+Given its stochastic nature, sparsity inducing characteristics, and ease of use, we propose the use of
+Batch Bridgeout for pruning convolutional ﬁlters in CNNs. The stochastic nature of Batch Bridgeout
+regularization makes the CNN robust to pruning since the network does not rely on any single ﬁlter,
+whereas the sparse nature of the regularization results in networks that distill their knowledge in a
+smaller set of weights making the network naturally appropriate for pruning.
+We train contemporary computer vision models such as VGG-16 [Simonyan and Zisserman, 2014],
+a very small ResNet [He et al., 2016] and a large Wide-ResNet [Zagoruyko and Komodakis, 2016],
+with Batch Bridgeout targeted to the largest magnitude ﬁlter weights, on the CIFAR image classiﬁca-
+tion task. We perform one-shot structured pruning of the ﬁlters in the networks and show that Batch
+Bridgeout results in the least degradation compared to Targeted Dropout for all the networks.
+The contributions of this work include:
+1. a novel stochastic regularization method, Batch Bridgeout, that can be used to induce sparsity
+into CNNs while also being easy to implement and computationally less expensive;
+2. the novel application of one-shot ﬁlter pruning with sparsity inducing regularization; and,
+3. the evaluation of structured pruning with Batch Bridgeout across a range of DNN models.
+2
+Background and Related Work
+To make state-of-the-art computer vision models more practical to deploy, many pruning tech-
+niques have been proposed. This section provides a taxonomy of pruning techniques followed by a
+description of the works related to the main contributions of this paper.
+2.1
+Classiﬁcation of Pruning Techniques
+We broadly classify pruning techniques for lower inference cost based on the elements pruned, the
+number of train-prune iterations and the criteria used for pruning decisions as follows.
+2.1.1
+Unstructured vs. Structured Pruning
+Unstructured pruning removes individual weights from the weight matrices of convolutional ﬁlters or
+the fully connected units [Han et al., 2015]. Unstructured pruning results in higher compression rates
+for the same task performance due to the ﬂexibility of ﬁne grained selection of which weights should
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+be eliminated. Unstructured pruning results in sparse weight matrices with the same dimensions as
+the unpruned ones. Thus, specialized sparse matrix multiplication techniques are needed to exploit
+the sparsity for faster inference [Gale et al., 2020].
+Structured pruning, on the other hand, removes model weights in groups corresponding to a neural
+unit or convolutional ﬁlter [Li et al., 2016]. Structured pruning corresponds to removing an entire
+row or column from the weight matrix. This results in reduced dimension weight matrices directly
+reducing the number of operations and runtime memory required for inference without any additional
+overhead or specialized techniques. However, imposing such structure during pruning generally
+results in higher degradation in task performance.
+2.1.2
+Iterative vs. One-shot Pruning
+Iterative pruning trains a network to convergence, computes the importance of each element in the
+network and removes a small number of least important elements. This is followed by retraining to
+recover from any loss in task performance due to pruning. This process is repeated until the desired
+network size and task performance trade off is achieved [Han et al., 2015].
+Conversely, in one-shot pruning, the training algorithm is modiﬁed in such a way that at the end of
+training most of the weights (or neurons) are zero. Thus, these weights or neurons could be removed
+at the end of training without any additional steps nor substantial loss of accuracy. The cost function
+of DNNs over the weight space has many local minima. One-shot pruning from scratch schemes
+employ some form of regularization to prefer DNNs with sparse weights compared to dense ones
+with equivalent cost. This sparsity inducing characteristic of the regularization helps in retaining
+the network performance when the network is pruned. Several deterministic sparse regularization
+techniques have been proposed for one-shot pruning of neural networks [Yoon and Hwang, 2017,
+Wen et al., 2017].
+2.1.3
+Sensitivity vs. Magnitude based Pruning
+When pruning a model, it can be helpful to quantify the importance of weights or neurons in the
+network. This importance metric is intended to quantify the degradation in performance brought
+about by removing the weight or neuron.
+In sensitivity based pruning methods, the sensitivity of the cost function with respect to weights
+or neurons is directly approximated using the derivatives of the cost function with respect to each
+network element. Optimal Brain Damage (OBD) [LeCun et al., 1989] is a technique that uses a
+second order Taylor approximation of the cost function with respect to individual weights. This
+approximation requires the computation of the Hessian of the cost function with respect to individual
+weights. The Hessian is then used as a proxy for the sensitivity of the cost function with respect to
+the weights.
+Instead of using Hessian-based methods, the importance of a network element could be approximated
+using the magnitude of the network element. A higher magnitude of an element means that element
+contributes more to the output of the network compared to a low-magnitude element [Han et al., 2015].
+In a large scale empirical study, Gale et al. [Gale et al., 2019] found that simple magnitude-based
+importance criteria performs better than other complex criteria for pruning deep neural networks.
+In this work we are concerned with one-shot, structured magnitude-based pruning of ﬁlters in
+convolutional neural networks.
+2.2
+Sparse Regularization for Pruning
+The purpose of magnitude-based pruning techniques is to remove small magnitude weights or neurons
+from the network with as little performance drop as possible. It is logical then to train neural networks,
+from scratch, in such a way that most of the weights or neurons are close to zero except a few weights
+that are critical to the performance of the network. The cost function of DNNs often exhibit a large
+number of local minima [Safran and Shamir, 2016]. It is, therefore, probable that two local minima
+are almost equal in magnitude but correspond to very different conﬁgurations of the parameters,
+for example, one could belong to a highly dense DNN, whereas the other could belong to a very
+sparse, and thus compact, DNN. To this end several deterministic regularization techniques have been
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+explored to train DNNs so that the sparse conﬁgurations of the parameters are selected, which in turn,
+can aid in model pruning.
+Alvarez and Salzmann [Alvarez and Salzmann, 2016] have used group sparsity to learn the number
+of neurons per layer in a deep neural network. They added an L1,2 penalty term to the cost function
+in order to force groups of parameters belonging to a single neuron close to zero. Evaluating L1,2
+on Imagenet, the authors reported better compression performance compared to an L1 penalty. The
+grouped sparsity removes complete neurons and thus this technique is a structured pruning method.
+Scardapane et al. [Scardapane et al., 2017] augmented the L2,1 penalty with an L1 penalty to avail
+additional compression for fully connected neural networks using both structured (L1,2) and un-
+structured (L1) pruning at the same time. Yoon and Huang [Yoon and Hwang, 2017] combined the
+group sparsity (L2,1 penalty) with exclusive sparsity (L1,2 penalty) to achieve more compact fully
+connected and convolutional neural networks.
+In the previous methods, L1-like penalties were used to drive weights towards zero during training.
+While the L1 penalty prefers sparser weights it does not make the weights exactly zero. A more
+representative penalty for non-zero weights is the L0 norm, which is deﬁned as the number of non-
+zero elements in a vector. However, training with an L0 norm regularizer based on gradient descent is
+not feasible because the L0 norm is not differentiable. The L1 norm, as described previously, is used
+as a convex relaxation to the L0 norm. A few algorithms for training neural networks with an L0
+penalty have been proposed in the literature recently. Louizos et al. [Louizos et al., 2018] proposed a
+method to minimize the expected L0 norm of the weights during training followed by unstructured
+pruning. Bui et al. [Bui et al., 2019] derived a method for minimizing the group L0 norm in order to
+perform structured pruning.
+Stochastic regularization such as Dropout has been utilized to aid in pruning performance as well.
+Variational Dropout (VD) uses an individual dropout rate for each parameter during training. Pa-
+rameters with large Dropout probability at the end of training could thus be discarded. Molchanov
+[Molchanov et al., 2017] reported good compression performance of VD on LeNet and VGG archi-
+tectures.
+Dropout regularization promotes robustness to the loss of individual neurons during training. During
+each forward pass Dropout randomly prunes neurons. If the least useful neurons are known a priori,
+based on some criteria such as magnitude, Dropout could be applied only to these neurons. Such
+targeted application of Dropout will enable the network to be robust to post-hoc pruning. This idea
+was proposed by Gomez et al. [Gomez et al., 2019] naming it Target Dropout. Gomez et al. showed
+that Targeted Dropout resulted in superior performance to other complex pruning strategies. We
+chose Targeted Dropout as the primary baseline for comparison in our study due to its state-of-the-art
+performance.
+While Dropout zeros out neurons during training and promotes robustness, in expectation, it does
+not minimize a cost function that promotes sparsity. Therefore, our proposition is that an alternative
+stochastic regularization scheme, that explicitly induces sparsity, should better retain model accuracy
+after pruning.
+3
+Proposed Method
+In previous work it was observed that deterministic sparse regularization techniques (L1, L1,2, L0)
+promoting sparsity have been utilized to improve pruning performance. In addition, stochastic
+methods such as Dropout have been shown to promote robustness to pruning. Therefore, we expect
+that the sparse stochastic regularizers such as Batch Bridgeout could be used to combine the beneﬁts
+of both sparsity and robustness for obtaining efﬁcient and compact DNNs through pruning.
+3.1
+Batch Bridgeout
+Batch Bridgeout generates a Bernoulli random mask M for each mini-batch in the training set, for
+each hidden-layer in the network. During training Batch Bridgeout applies the following perturbation
+to the weights of the lth layer W l
+f
+W l
+ij =
+(
+W l
+ij −|W l
+ij|
+q
+2
+if Mij = 0,
+W l
+ij + |W l
+ij|
+q
+2   1−p
+p
+
+if Mij = 1,
+(1)
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+where p is the probability of the Bernoulli mask determining the strength of regularization and q is
+the norm of the penalty determining the sparsity of the weights. The output of the l-th layer is then
+calculated as
+νl = f
+W
+lal−1 + bl,
+(2)
+al = σ
+ νl
+,
+(3)
+where al−1 and al are the activations of the previous and current layer, respectively. bl is the bias
+vector and σ is a non-linear activation function such as sigmoid or ReLU [Glorot et al., 2011].
+The perturbation in Equation 1 is equivalent to an Lq penalty on the weights of linear models
+[Khan et al., 2018]. Lq weight penalties for q < 2 results in sparse weight matrices. Thus, Batch
+Bridgeout with q < 2 enables us to obtain equivalent results as applying sparsity penalties on the
+weights . At the same time it is a stochastic technique. Therefore, it has the advantage of making
+the DNNs not rely on any individual weights and hence making the networks robust to any post-hoc
+pruning of the weights.
+Generating a new set of perturbed weights per layer in a deep neural network for each example in a
+large dataset is prohibitively expensive. Per example perturbation also requires customization of the
+common GPU based implementations of CNNs such as cuDNN. Batch Bridgeout uses a single set of
+perturbed weights per mini-batch of examples. We show that using a single set of perturbed weights
+per layer per mini-batch makes Bridgeout only fractionally more expensive compared to Dropout
+while still keeping the sparsity inducing properties.
+3.2
+Filter Pruning
+Once the network is trained with Batch Bridgeout, many of the weights in the ﬁlters will be close
+to zero due to the sparsity inducing property of the regularization. We use the L2 norm of the ﬁlter
+weights as a surrogate for the importance of the ﬁlter to the network. In each layer we keep only the
+k ﬁlters with the largest L2 norms
+W∗= argmax-k
+j
+∥W:,j∥,
+(4)
+where W is the matrix containing all the ﬁlters in the layer and W ∗contains the k most important
+ﬁlters, with the largest L2 norm, we are interested in after pruning.
+Batch Bridgeout could be applied to all the weights of a DNN layer. However, for the purposes of
+pruning, our goal is to ﬁnd the optimal set of ﬁlter weights W ∗with respect to the cost function
+such that the number of non-zero ﬁlters is bounded |W ∗
+:,j| < k. That is, we want to keep only the k
+most important ﬁlters at the end of training. Rather than dropping weights deterministically at the
+end of training, it is more reasonable to target the application of Batch Bridgeout to only the less
+important weights as is done in Targeted Dropout [Gomez et al., 2019]. If during training some less
+important weights become signiﬁcant, Batch Bridgeout is not applied to them. Thus, Targeted Batch
+Bridgeout helps in distilling the weights of the k most important ﬁlters during training. Targeted
+Batch Bridgeout is illustrated in Figure 1 for the case of fully connected layers where it is applied
+only to a fraction γ of the weights in the layer at each iteration of the training.
+4
+Experimental Results
+In this section we describe the experiments that evaluate the computational cost and sparsity induction
+and performance of Batch Bridgeout. For evaluating the pruning performance, we benchmark Batch
+Bridgeout against the recently proposed Targeted Dropout [Gomez et al., 2019] technique which has
+been shown to perform better than other deterministic and stochastic techniques. To asses whether
+the pruning results generalize to different architectures of different sizes we conducted experiments
+with three architectures of different sizes: VGG, a very small ResNet and a full sized Wide-ResNet.
+4.1
+Computational Cost
+Batch Bridgeout is computationally efﬁcient compared to Bridgeout. To evaluate the computational
+cost of Batch Bridgeout against Bridgeout, we train a fully-connected autoencoder with two hidden
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+b
+ν1
+ν2
+ν3
+ν4
+P
+P
+P
+σ
+a1
+σ
+a2
+σ
+a3
+u1
+u2
+u3
+Figure 1: A fully connected layer with four inputs and three outputs. The width of the edges represents
+the magnitudes of the weights. The squiggly edges represent the Batch Bridgeout perturbation in
+Equation 1. During training the 8 lowest magnitude weights out of 12 (γ = 0.67) are targeted by
+Batch Bridgeout. As training updates the weights, a potentially different set of weights are targeted
+by Batch Bridgeout. The process is the same for convolutional layers.
+Table 1: Average execution time in seconds per epoch for an autoencoder with different hidden layer
+sizes and regularization methods.
+Units
+Weight Dropout
+Batch Bridgeout
+Bridgeout
+1024
+8.91
+9.02
+31.6
+2048
+9.48
+11.7
+57.2
+layer sizes on MNIST with a batch size of 128 both on a Nvidia GTX 1080 GPU. Table 1 shows the
+average execution time per epoch. As can be seen in the table, Batch Bridgeout and Dropout incur
+similar cost whereas Bridgeout is an order of magnitude slower on the same hardware. Doubling the
+number of hidden units in the autoencoder results in a two-fold increase in computational time for
+Bridgeout, whereas Batch Bridgeout’s execution time stays almost constant due to GPU parallelism.
+4.2
+Sparsity Characterization
+This section evaluates whether or not Batch Bridgeout, that is, a single set of Bridgeout perturbed
+weights per mini-batch, induce sparsity into the weights of convolutional layers. We trained the
+VGG-16 model without the fully connected layers. The detailed architecture of the model and the
+training method is described in Section 4.3.
+The network was trained with different regularization applied to all the convolutional layers. We use
+Hoyer’s sparsity measure [Hoyer, 2004] as a metric for quantifying sparsity. Hoyer’s measure of a
+d-dimensional vector x is given by
+H(x) =
+√
+d −|x|1
+|x|2
+√
+d −1
+(5)
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+Conv 1
+Conv 2
+Conv 3
+Conv 4
+Conv 5
+Conv 6
+Conv 7
+Conv 8
+Conv 9
+Conv 10
+Conv 11
+Conv 12
+Conv 13
+VGG Layer
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+Filter Weight's Hoyer Measure
+Batch Bridgeout
+Dropout
+Backprop
+Targeted Batch Bridgeout
+Targeted Dropout
+Figure 2: Sparsity of the weights of each convolutional layer of the VGG-16 architecture trained
+with different regularization techniques. The targeted application of Dropout is only slightly sparser
+than backpropagation alone. In almost all layers, targeted Batch Bridgeout results in the most sparse
+ﬁlters.
+Figure 2 shows the Hoyer’s sparsity measure of the ﬁlters of the convolution layers at the end of the
+training. As can be seen, Batch Bridgeout results in a higher sparsity measure compared to Dropout
+for almost all the layers. This shows that using Bridgeout with a single set of perturbed weights
+per mini-batch induces noticeable sparsity in the weights of the neural networks. We note that not
+applying any stochastic regularization results in higher sparsity for the layers near the input and
+output, this has been previously noted by Li et al. [Li et al., 2016]. When the stochastic regularization
+is targeted only to the top 75% of the weights, there is a signiﬁcant increase in the sparsity of the
+weights. This motivates us to target Batch Bridgeout and Dropout only to the lowest magnitude
+weights for the purposes of pruning.
+Targeting frees up the important weights from the effects of regularization and thus those important
+weights could grow larger, creating an imbalance in the distribution of weights. That is, regularized
+weights shrinking smaller and important weights being updated as dictated by the gradient of the cost
+function. This imbalance could result in higher sparsity of the targeted versions of the regularization.
+It can be seen that among all the methods, Targeted Batch Bridgeout results in the highest sparsity in
+the VGG architecture.
+Since we are using the L2 norm as the importance criteria for keeping a ﬁlter during pruning, Figure 3
+shows the slope of the L2-norm of the ﬁlters each layer of VGG-16 trained with Batch Bridgeout and
+Dropout. As can be seen, Batch Bridgeout results in larger slopes of the ﬁlters compared to Dropout.
+It has been observed by Li et al. that layers with larger slopes maintain their accuracy as ﬁlters are
+pruned in that layer [Li et al., 2016].
+Figure 4 shows the training and validation loss and accuracy for models trained with different
+techniques. As shown in the ﬁgure, all three models converge with Batch Bridgeout still having a
+downward trend whereas the validation loss starts ascending for the model without regularization.
+The training loss for Batch Bridgeout is higher compared to Dropout due to the large amount of
+perturbation applied during training.
+4.3
+Pruning VGGNet
+In this section we describe the pruning performance of Batch Bridgeout for the VGG architecture
+[Simonyan and Zisserman, 2014]. The VGG architecture is one of the popular deep convolutional
+networks used in computer vision. The VGG-16 consists of 13 convolutional layers of receptive
+ﬁeld of size 3 × 3 with some layers followed by max pooling, two fully connected layers of 4096
+units followed by softmax layer of 10 units representing the class probabilities. In order to make a
+more challenging pruning task, we train the VGG-16 without the two fully connected layers, which
+represent 90% of the parameters of the VGG-16 model as shown in Figure. 5. Starting with the
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+0
+20
+40
+60
+80
+100
+Filters index %
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+L2 norm of VGG trained with Batch Bridgeout
+Conv 1
+Conv 2
+Conv 3
+Conv 4
+Conv 5
+Conv 6
+Conv 7
+Conv 8
+Conv 9
+Conv 10
+Conv 11
+Conv 12
+Conv 13
+0
+20
+40
+60
+80
+100
+Filters index %
+0.00
+0.25
+0.50
+0.75
+1.00
+1.25
+1.50
+1.75
+L2 norm of VGG trained with Dropout
+Conv 1
+Conv 2
+Conv 3
+Conv 4
+Conv 5
+Conv 6
+Conv 7
+Conv 8
+Conv 9
+Conv 10
+Conv 11
+Conv 12
+Conv 13
+Figure 3: Sorted L2 norm of the weights of the ﬁlters of VGG-16 trained with Batch Bridgeout (top)
+and Dropout (bottom). Targeted Batch Bridgeout results in steeper sloped L2-norm ﬁlters, which is
+beneﬁcial for pruning units/ﬁlters [Li et al., 2016]. For Batch Bridgeout, the last 20% of the ﬁlters in
+almost all layers is close to zero.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+0
+50
+100
+150
+200
+Training Epoch
+0
+25
+50
+75
+100
+125
+150
+175
+200
+Loss
+Batch Bridgeout Test
+Dropout Test
+Backprop Test
+Batch Bridgeout Train
+Dropout Train
+Backprop Train
+0
+50
+100
+150
+200
+Training Epoch
+80.0
+82.5
+85.0
+87.5
+90.0
+92.5
+95.0
+97.5
+100.0
+Accuracy
+Batch Bridgeout Train
+Dropout Train
+Backprop Train
+Batch Bridgeout Test
+Dropout Test
+Backprop Test
+Figure 4: Training curves of VGG-16. Batch Bridgeout converges slightly later than backprop and
+dropout, this is typical of stochastic regularization techniques. The higher training loss of the Batch
+Bridgeout and Dropout is due to stochastic perturbations during training.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+6464
+32
+32
+conv1,2
+128 128
+16
+conv 3,4
+256 256 256
+8
+conv 5,6,7
+512
+512
+512
+4
+conv 8,9,10
+512
+512
+512
+2
+conv 11,12,13
+1
+fc8+softmax
+K
+Figure 5: VGG-16 architecture without the fully connected layers used for evaluating the pruning
+performance of Batch Bridgeout.
+small number of parameters, pruning any further parameters is difﬁcult. Additionally, we add batch
+normalization [Ioffe and Szegedy, 2015] after each convolutional layer.
+Unless
+stated
+otherwise,
+all
+the
+networks
+were
+trained
+on
+the
+CIFAR-
+10 [Krizhevsky and Hinton, 2009] image classiﬁcation dataset for 230 epochs with stochastic
+gradient descent, an exponentially decaying learning rate of 0.1, momentum of 0.9 and weight decay
+of 5 × 10−4. A Dropout probability of p = 0.3 and Batch Bridgeout norm of q = 1.5 was used. Both
+Batch Bridgeout and Dropout were targeted to the lowest magnitude 75% of the weights in each
+layer except the last layer in the network.
+After training the networks with different regularization techniques, we zero out a constant fraction
+of low-magnitude ﬁlters across all convolutional layers, independently. Figure 6 shows the average
+accuracy of the VGG-16 model when different percentage of ﬁlters are set to zero. As can be seen,
+the degradation in accuracy of the Batch Bridgeout trained network is negligible when about 40% of
+the ﬁlters in each layer are pruned. Whereas the Dropout and backprop trained networks degrades
+signiﬁcantly when even 10% of the ﬁlters are set to zero in the network.
+In order to evaluate the computational cost of the pruned models (e.g., memory required by the model
+and the forward pass execution time) we remove the zeroed out ﬁlter rows from the weight matrices.
+Since removing a ﬁlter from the weight matrix in layer l results in the reduction of the input size to the
+layer l+1, we remove all the weights in the l+1 layer corresponding to the removed ﬁlter’s activation
+maps. For the ﬁnal fully connected softmax layer, we remove the weights corresponding to the pruned
+out ﬁlters. Table 2 shows the memory and the average forward pass execution time at different levels
+of pruning and the accuracy of the models trained with different regularization. Similar to Figure 6, in
+Table 2 Batch Bridgeout results in the least degradation as ﬁlters are removed. For the full model the
+backpropagation results in the highest accuracy indicating that the regularization techniques reduce
+the complexity of the model slightly in the absence of fully connected layers.
+In order to determine which model is able to regain its original accuracy after pruning, we retrained
+the pruned models for 100 epochs without any regularization. As a baseline, we also trained an
+equivalent sized model from random initialization. Table 3 shows the classiﬁcation performance of
+the retrained models. For up to 40% pruning the Batch Bridgeout is able to achieve its own original
+accuracy of 92.79. The model trained from scratch comes close to the accuracy of the re-trained
+pruned models. This ﬁnding is consistent with previous work [Li et al., 2016] and calls into question
+the overall utility of post-training pruning vs. selecting a smaller size model a priori. This is discussed
+in Section 5 in the light of recent developments in the ﬁeld.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+0
+10
+20
+30
+40
+50
+60
+70
+Percentage of filters pruned in each layer
+10
+20
+30
+40
+50
+60
+70
+80
+90
+100
+CIFAR10 Classification Accuracy 
+Batch Bridgeout
+Dropout
+Backprop
+Figure 6: Accuracy of VGG-16 as a percentage of ﬁlters zeroed out, uniformly across all layers.
+Batch Bridgeout retains its original performance even when 40% of the ﬁlters are removed from all
+the convolutional layers in the model.
+Table 2: VGG-16 trained on CIFAR-10 dataset. Memory represents the footprint of the model
+in megabytes. Run-time is the execution time elapsed during inference of the CIFAR test set on
+8-core CPU laptop. The last three columns show the test accuracy of the models trained with Batch
+Bridgeout, Dropout, and backpropagation.
+Filters pruned
+Memory
+Run-time
+Compression/
+Batch Bridgeout
+Dropout
+Backprop
+(%)
+(MB)
+(Seconds)
+Speedup
+(%)
+(%)
+(%)
+0
+56.18
+32.53
+1/1
+92.79
+92.89
+93.76
+10
+45.59
+31.00
+1.23/1.05
+92.79
+90.87
+87.40
+20
+36.05
+25.68
+1.55/1.26
+92.72
+80.08
+64.57
+30
+27.66
+20.61
+2.03/1.58
+90.93
+55.67
+48.14
+40
+20.35
+16.40
+2.76/1.98
+88.73
+27.07
+33.51
+50
+14.06
+11.51
+4.00/2.82
+76.14
+14.00
+19.79
+60
+9.04
+9.30
+6.21/3.5
+48.20
+10.42
+13.27
+70
+5.10
+6.85
+11.01/4.75
+24.38
+10.00
+10.03
+80
+2.29
+4.33
+24.5/7.51
+10.00
+10.18
+10.00
+90
+0.58
+2.31
+96.8/14.08
+10.00
+10.00
+10.00
+Table 3: VGG-16 trained with different regularization techniques, pruned and retrained without any
+regularization to achieve the baseline accuracy. Scratch represents an equivalent sized VGG trained
+from random initialization.
+Pruning
+Bridgeout
+Dropout
+Backprop
+Scratch
+20%
+93.14
+93.32
+93.2
+92.65
+30%
+93.38
+92.65
+92.02
+92.71
+40%
+92.67
+92.03
+91.29
+92.22
+50%
+92.38
+90.93
+90.64
+91.84
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+0
+10
+20
+30
+40
+50
+60
+Percentage of filters pruned in each layer
+10
+20
+30
+40
+50
+60
+70
+80
+90
+CIFAR Classification Accuracy 
+Batch Bridgeout
+Dropout
+Backprop
+Figure 7: Accuracy of ResNet as a percentage of ﬁlters zeroed out, uniformly across all layers.
+4.4
+Pruning ResNet and Wide-ResNet
+In this section we describe experiments to evaluate whether the pruning results obtained for VGG-
+16 generalize to small sized models and other state-of-the-art deep learning models. For this
+purpose, we evaluated a very small ResNet [He et al., 2016] model and a large Wide-ResNet-
+28x10 [Zagoruyko and Komodakis, 2016] on the CIFAR10 dataset. Unlike VGG, ResNet models
+include identity connections between alternating convolution layers in order to facilitate the training
+of very deep neural networks. In order to make for a more challenging pruning task, we selected a
+small all convolutional ResNet model with four residual blocks of 64, 128, 256 and 512 ﬁlters for a
+total of only 0.5 million parameters. Since the model is already fairly small, removing any ﬁlters
+after training is expected to degrade task performance and thus makes for a good test for evaluating
+the pruning techniques. Wide-ResNet was selected as the standard implementation with 36 million
+parameters.
+Figure 7 and Figure 8 show the classiﬁcation accuracy of ResNet and Wide-ResNet as a percentage
+of ﬁlters are zeroed out in each layer uniformly, respectively. In both the networks, we see the
+same relative results where Batch Bridgeout achieved the highest accuracy compared to Dropout and
+backpropagation.
+5
+Discussion
+Higher performance on benchmark computer vision tasks has been achieved by increasingly larger
+and deeper convolutional neural networks, such as VGGNet [Simonyan and Zisserman, 2014],
+ResNet [He et al., 2016] and Wide-ResNet [Zagoruyko and Komodakis, 2016]. To deploy these
+models to resource limited devices post-training model pruning is often required. For this reason,
+model pruning is an active area of research in deep learning. Structured-pruning, where entire ﬁlters
+are removed, provides the best resource savings because removing ﬁlters reduces the dimension of the
+matrix multiplication. However, structured pruning results in more severe performance degradation
+compared to unstructured pruning of individual weights. We expect that regularization techniques that
+promote sparsity and result in robust networks will be useful in avoiding degradation in performance
+due to structured pruning. Regularization with Batch Bridgeout, proposed in this paper, provides
+both sparsity and stochasticity for robustness and is computationally efﬁcient for use with large
+models. Our experiments demonstrated consistent improvement in pruned-model accuracy for Batch
+Bridgeout compared to Dropout or backpropagation with weight decay across a range of deep learning
+architectures.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+0
+10
+20
+30
+40
+50
+60
+Percentage of filters pruned in each layer
+40
+50
+60
+70
+80
+90
+100
+CIFAR Classification Accuracy 
+Batch Bridgeout
+Dropout
+Backprop
+Figure 8: Accuracy of Wide-ResNet-28x10 as a percentage of ﬁlters zeroed out, uniformly across all
+layers.
+Our results for retraining pruned models demonstrated that Batch Bridgeout allowed models to better
+regain their original accuracy, even for 40% pruning on the fully-convolutional version of VGG16.
+However, we also observed that training a similarly sized model from scratch was typically within
+1% of the retrained pruned model for CIFAR-10. This gives rise to the question of whether it is better
+to train a smaller model rather than training a large model and then performing post-training pruning.
+Recently,
+several
+studies
+have
+tried
+to
+investigate
+this
+question.
+Frankle
+and
+Carbin [Frankle and Carbin, 2019] performed experiments with LeNet-5 [LeCun et al., 1990]
+to show that a sub-network obtained from pruning the original larger model could be trained to
+the same accuracy as the original model if the weights of the sub-network are initialized with
+its initial random weights when it was part of the original model. They argue that training and
+pruning helps in discovering this special sub-network which could perform as good as the original
+model. Liu et al. [Liu et al., 2018] experimentally showed that pruned sub-networks could be
+initialized with random weights and trained to achieve the performance of the original model. Gale
+et al. [Gale et al., 2019] performed large scale computer vision and neural machine translation
+experiments and concluded that for complex tasks unstructured pruned models cannot be trained to
+the same task performance from scratch as could be obtained from optimizing and pruning. Gale et
+al. investigated unstructured pruning which could be seen as an upper bound on the performance of
+an equivalent sized structurally pruned model. That is, an unstructured pruned model still inherits
+the surviving-weights’ topology, whereas structured pruned models initialized from scratch do not
+inherit any information from the pruning process. Thus, given the results of Gale et al., it is unlikely
+that for complex tasks small models equivalent to a structurally pruned model will attain the same
+performance as the pruned models. Furthermore, given the fact that Batch Bridgeout is able to retain
+performance when pruning very small models indicates the utility of pruning even when small
+models are used for relatively simple computer vision tasks.
+One reason for the good performance of the pruned models with random initialization could be
+the long-term use of the standard benchmark datasets such as CIFAR for building computer vision
+models. As noted by Recht et al. [Recht et al., 2018], sampling a different test set from the CIFAR-10
+dataset results in large changes in the generalization error of contemporary computer vision models.
+A plethora of hyperparameters and architecture designs have been tailored towards these benchmark
+datasets. This could mean that under these settings, the number of trainable hyperparameters or model
+size could be reduced quite a bit without sacriﬁcing the performance on the given test set. However,
+for solving novel tasks large models might still be needed. As future work, we plan to investigate this
+question with large scale complex tasks such as evaluation on Imagenet [Deng et al., 2009].
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+Nevertheless, our results indicate that, under identical conditions, Batch Bridgeout trained networks
+are more robust to structured pruning compared to Dropout and backpropagation across several
+architectures and models of different sizes. These results also hold when the architectures are thinned
+out in the ﬁrst place, e.g. by removing 90% of the parameters of VGG16 by omitting the two large
+fully connected layers, and by selecting a small ResNet model with less than 0.5M parameters.
+In the present study, all layers in a DNN were pruned to the same degree. However, in a DNN, some
+layers are more sensitive to pruning verses others as shown in Figure. 2. As future work, the amount
+of pruning performed could be adjusted on a layer-by-layer basis, which could potentially result in
+better accuracy for a given amount of pruning.
+6
+Summary
+In this paper, we show that effective sparsity inducing regularization techniques are important for
+compressing large neural network models. We presented Batch Bridgeout, a computationally efﬁcient
+extension of the Bridgeout regularization scheme, and demonstrated empirically that it is capable
+of inducing sparsity in the ﬁlters of convolutional neural networks. Batch Bridgeout was evaluated
+on structured ﬁlter pruning on a number of CNN architectures, including VGG, ResNet and Wide-
+ResNet. For all architectures, Batch Bridgeout was shown to outperform the recently proposed
+Targeted Dropout and weight decay regularization based pruning.
+Acknowledgments and Disclosure of Funding
+This research was undertaken thanks in part to funding from the Canada First Research Excellence
+Fund and the Natural Sciences and Engineering Research Council of Canada.
+References
+[Aich et al., 2020] Aich, S., Yamazaki, M., Taniguchi, Y., and Stavness, I. (2020). Multi-scale weight
+sharing network for image recognition. Pattern Recognition Letters, 131:348–354.
+[Alvarez and Salzmann, 2016] Alvarez, J. M. and Salzmann, M. (2016). Learning the number
+of neurons in deep networks. In Advances in Neural Information Processing Systems, pages
+2270–2278.
+[Bui et al., 2019] Bui, K., Park, F., Zhang, S., Qi, Y., and Xin, J. (2019). l0 regularized structured
+sparsity convolutional neural networks. arXiv preprint arXiv:1912.07868.
+[Chetlur et al., 2014] Chetlur, S., Woolley, C., Vandermersch, P., Cohen, J., Tran, J., Catanzaro,
+B., and Shelhamer, E. (2014). cudnn: Efﬁcient primitives for deep learning. arXiv preprint
+arXiv:1410.0759.
+[Deng et al., 2009] Deng, J., Dong, W., Socher, R., Li, L.-J., Li, K., and Fei-Fei, L. (2009). Imagenet:
+A large-scale hierarchical image database. In 2009 IEEE conference on computer vision and
+pattern recognition, pages 248–255. Ieee.
+[Frankle and Carbin, 2019] Frankle, J. and Carbin, M. (2019). The lottery ticket hypothesis: Finding
+sparse, trainable neural networks. In International Conference on Learning Representations.
+[Gale et al., 2019] Gale, T., Elsen, E., and Hooker, S. (2019). The state of sparsity in deep neural
+networks. arXiv preprint arXiv:1902.09574.
+[Gale et al., 2020] Gale, T., Zaharia, M., Young, C., and Elsen, E. (2020). Sparse gpu kernels for
+deep learning. arXiv preprint arXiv:2006.10901.
+[Glorot et al., 2011] Glorot, X., Bordes, A., and Bengio, Y. (2011). Deep sparse rectiﬁer neural
+networks. In Proceedings of the Fourteenth International Conference on Artiﬁcial Intelligence
+and Statistics, pages 315–323.
+[Gomez et al., 2019] Gomez, A. N., Zhang, I., Swersky, K., Gal, Y., and Hinton, G. E. (2019).
+Learning sparse networks using targeted dropout. arXiv preprint arXiv:1905.13678.
+[Gysel et al., 2018] Gysel, P., Pimentel, J., Motamedi, M., and Ghiasi, S. (2018). Ristretto: A
+framework for empirical study of resource-efﬁcient inference in convolutional neural networks.
+IEEE transactions on neural networks and learning systems, 29(11):5784–5789.
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+[Han et al., 2015] Han, S., Pool, J., Tran, J., and Dally, W. (2015). Learning both weights and
+connections for efﬁcient neural network. In Advances in Neural Information Processing Systems,
+pages 1135–1143.
+[He et al., 2016] He, K., Zhang, X., Ren, S., and Sun, J. (2016). Deep residual learning for image
+recognition. In Proceedings of the IEEE conference on computer vision and pattern recognition,
+pages 770–778.
+[Hestness et al., 2017] Hestness, J., Narang, S., Ardalani, N., Diamos, G., Jun, H., Kianinejad,
+H., Patwary, M., Ali, M., Yang, Y., and Zhou, Y. (2017). Deep learning scaling is predictable,
+empirically. arXiv preprint arXiv:1712.00409.
+[Hinton et al., 2015] Hinton, G., Vinyals, O., and Dean, J. (2015). Distilling the knowledge in a
+neural network. arXiv preprint arXiv:1503.02531.
+[Hoyer, 2004] Hoyer, P. O. (2004). Non-negative matrix factorization with sparseness constraints.
+Journal of machine learning research, 5(Nov):1457–1469.
+[Huttenlocher et al., 1979] Huttenlocher, P. R. et al. (1979). Synaptic density in human frontal
+cortex-developmental changes and effects of aging. Brain Res, 163(2):195–205.
+[Inan et al., 2016] Inan, H., Khosravi, K., and Socher, R. (2016). Tying word vectors and word
+classiﬁers: A loss framework for language modeling. arXiv preprint arXiv:1611.01462.
+[Ioffe and Szegedy, 2015] Ioffe, S. and Szegedy, C. (2015). Batch normalization: Accelerating deep
+network training by reducing internal covariate shift. In International Conference on Machine
+Learning, pages 448–456.
+[Khan et al., 2018] Khan, N., Shah, J., and Stavness, I. (2018).
+Bridgeout: Stochastic bridge
+regularization for deep neural networks. IEEE Access, 6:42961–42970.
+[Krizhevsky and Hinton, 2009] Krizhevsky, A. and Hinton, G. (2009). Learning multiple layers of
+features from tiny images. Technical report, Citeseer.
+[LeCun et al., 1990] LeCun, Y., Boser, B. E., Denker, J. S., Henderson, D., Howard, R. E., Hubbard,
+W. E., and Jackel, L. D. (1990). Handwritten digit recognition with a back-propagation network.
+In Advances in neural information processing systems, pages 396–404.
+[LeCun et al., 1989] LeCun, Y., Denker, J. S., Solla, S. A., Howard, R. E., and Jackel, L. D. (1989).
+Optimal brain damage. In NIPS, volume 2, pages 598–605.
+[Li et al., 2016] Li, H., Kadav, A., Durdanovic, I., Samet, H., and Graf, H. P. (2016). Pruning ﬁlters
+for efﬁcient convnets. arXiv preprint arXiv:1608.08710.
+[Liu et al., 2018] Liu, Z., Sun, M., Zhou, T., Huang, G., and Darrell, T. (2018). Rethinking the value
+of network pruning. In International Conference on Learning Representations.
+[Louizos et al., 2018] Louizos, C., Welling, M., and Kingma, D. P. (2018). Learning sparse neural
+networks through l0 regularization. In International Conference on Learning Representations.
+[Molchanov et al., 2017] Molchanov, D., Ashukha, A., and Vetrov, D. (2017). Variational dropout
+sparsiﬁes deep neural networks. In Proceedings of the 34th International Conference on Machine
+Learning-Volume 70, pages 2498–2507. JMLR. org.
+[Novikov et al., 2015] Novikov, A., Podoprikhin, D., Osokin, A., and Vetrov, D. P. (2015). Tensoriz-
+ing neural networks. In Advances in neural information processing systems, pages 442–450.
+[Recht et al., 2018] Recht, B., Roelofs, R., Schmidt, L., and Shankar, V. (2018).
+Do cifar-10
+classiﬁers generalize to cifar-10? arXiv preprint arXiv:1806.00451.
+[Safran and Shamir, 2016] Safran, I. and Shamir, O. (2016). On the quality of the initial basin in over-
+speciﬁed neural networks. In Proceedings of the 33rd International Conference on International
+Conference on Machine Learning - Volume 48, ICML’16, page 774–782. JMLR.org.
+[Scardapane et al., 2017] Scardapane, S., Comminiello, D., Hussain, A., and Uncini, A. (2017).
+Group sparse regularization for deep neural networks. Neurocomputing, 241:81–89.
+[Shazeer et al., 2017] Shazeer, N., Mirhoseini, A., Maziarz, K., Davis, A., Le, Q. V., Hinton, G. E.,
+and Dean, J. (2017). Outrageously large neural networks: The sparsely-gated mixture-of-experts
+layer. In ICLR (Poster). OpenReview.net.
+[Simonyan and Zisserman, 2014] Simonyan, K. and Zisserman, A. (2014). Very deep convolutional
+networks for large-scale image recognition. arXiv preprint arXiv:1409.1556.
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+[Srivastava et al., 2014] Srivastava, N., Hinton, G. E., Krizhevsky, A., Sutskever, I., and Salakhutdi-
+nov, R. (2014). Dropout: a simple way to prevent neural networks from overﬁtting. Journal of
+Machine Learning Research, 15(1):1929–1958.
+[Ullrich et al., 2017] Ullrich, K., Meeds, E., and Welling, M. (2017). Soft weight-sharing for neural
+network compression. arXiv preprint arXiv:1702.04008.
+[Wen et al., 2017] Wen, W., He, Y., Rajbhandari, S., Zhang, M., Wang, W., Liu, F., Hu, B., Chen,
+Y., and Li, H. (2017). Learning intrinsic sparse structures within long short-term memory. arXiv
+preprint arXiv:1709.05027.
+[Xie et al., 2019] Xie, Q., Hovy, E., Luong, M.-T., and Le, Q. V. (2019). Self-training with noisy
+student improves imagenet classiﬁcation. arXiv preprint arXiv:1911.04252.
+[Yoon and Hwang, 2017] Yoon, J. and Hwang, S. J. (2017). Combined group and exclusive sparsity
+for deep neural networks. In Proceedings of the 34th International Conference on Machine
+Learning-Volume 70, pages 3958–3966. JMLR. org.
+[Zagoruyko and Komodakis, 2016] Zagoruyko, S. and Komodakis, N. (2016). Wide residual net-
+works. arXiv preprint arXiv:1605.07146.
+16

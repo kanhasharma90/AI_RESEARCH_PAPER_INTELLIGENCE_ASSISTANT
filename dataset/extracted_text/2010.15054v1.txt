@@ -1,0 +1,1430 @@
+PAPER ID: 2010.15054v1
+NUMBER OF PAGES: 18
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Attribution Preservation in Network Compression for
+Reliable Network Interpretation
+Geondo Park1∗, June Yong Yang1∗, Sung Ju Hwang1,2, Eunho Yang1,2
+KAIST1, AITRICS2, South Korea
+{geondopark, laoconeth, sjhwang82, eunhoy}@kaist.ac.kr
+Abstract
+Neural networks embedded in safety-sensitive applications such as self-driving cars
+and wearable health monitors rely on two important techniques: input attribution for
+hindsight analysis and network compression to reduce its size for edge-computing.
+In this paper, we show that these seemingly unrelated techniques conﬂict with each
+other as network compression deforms the produced attributions, which could lead
+to dire consequences for mission-critical applications. This phenomenon arises
+due to the fact that conventional network compression methods only preserve
+the predictions of the network while ignoring the quality of the attributions. To
+combat the attribution inconsistency problem, we present a framework that can
+preserve the attributions while compressing a network. By employing the Weighted
+Collapsed Attribution Matching regularizer, we match the attribution maps of the
+network being compressed to its pre-compression former self. We demonstrate
+the effectiveness of our algorithm both quantitatively and qualitatively on diverse
+compression methods.
+1
+Introduction
+Riding on the recent success of deep learning in numerous ﬁelds, there is an emergent trend to
+utilize deep neural networks (DNNs) even for safety-critical applications such as self-driving cars and
+wearable health monitors. Due to the inherent nature of such devices, it is of paramount importance
+that the utilized DNNs be reliable and trustworthy to human users.
+For a system to be reliable, perpetual service must be rendered and the integrity of the system
+must hold even under unexpected circumstances. For most commercially deployed DNNs, this
+condition is hardly met as they are often operated in the cloud due to their heavy computational
+requirements. However, this dependence on clouds acts as a critical weakness in safety-sensitive
+settings as intermittent communication failures to the cloud may cause difﬁculties in reacting to
+situations immediately, or even worse, the device’s connection to the cloud may be severed indeﬁnitely.
+Thus, to guarantee reliable service, the DNNs must be embedded on the edge device. To this end,
+network compression techniques such as pruning [1, 2] and distillation [3, 4] are commonly employed
+- as a compressed network would require less computational time and memory but maintain its
+prediction performance to a certain acceptable margin, effectively substituting the original network
+for edge computation.
+At the same time, for a system to be trustworthy, the system must be transparent enough for humans
+to understand its workings and the reasons for its outputs. An example would be when a health
+monitor predicts an onset of a disease [5] - then the clinician would require an acceptable explanation
+to the device output. However, the black-box nature of deep neural networks complicates this goal -
+impeding its advance in safety-critical areas. For DNNs to gain trustworthiness, the ability to explain
+34th Conference on Neural Information Processing Systems (NeurIPS 2020), Vancouver, Canada.
+∗Equal contribution. Listing order is alphabetical.
+arXiv:2010.15054v1  [cs.LG]  28 Oct 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+Raw Image
+Full Network 
+KD              Structured Pruning  Unstructured Pruning 
+KD with Ours
+Figure 1: Attribution maps of a network before and after network compression. These ﬁgures are examples that
+the networks before and after compression predicted the same correct labels (bus, cat, sofa), but exhibit different
+attribution maps. Observe that for compressed networks, the max value of the heatmaps (blue circle) is evicted
+outside the segmentation boundaries (white line) while our method maintains the dot.
+why the network makes such decisions is essential. Such ﬁeld of interest - eXplainable AI (XAI) -
+has emerged as one of the important frontiers in the ﬁeld of deep learning. Among numerous XAI
+methods, the most commonly used methods are attribution methods [6], which weigh the parts of
+the input data according to how much they ‘contributed’ to produce the output prediction. Such
+attribution methods are beginning to be applied in safety-critical ﬁelds [7].
+To ensure the safety of the system, the two aforementioned conditions should be simultaneously
+satisﬁed - the embedded DNNs must be equipped with both compression and attribution. However, we
+show for the ﬁrst time that these seemingly unrelated techniques conﬂict with each other: compressing
+a network causes deformations in the produced attributions, even if the predictions of the network
+stays the same before and after compression (See Figure 1). This is a potentially severe crack
+in the integrity of the compressed network, as the premise in which a compressed network is
+acceptable in safety-critical ﬁelds is that the compressed network is as reliable as its former self.
+This implies that the compressed network must behave almost identically to the pre-compression
+network while being smaller in size. Moreover, the attributions of the compressed network are
+not only different from their past counterparts but also broken down compared to their respective
+segmentation ground truths, as shown in Figure 1 and Table 1. These attribution distortions directly
+cause incorrect interpretations, which could lead to dire consequences for safety-critical systems.
+Such a problem arises from the pitfall of existing network compression approaches: they only
+aim to maintain the prediction quality of the network while reducing the size of the network.
+Table 1: Evaluation of how many samples were broken
+compared to the ground truth (segmentation labels) by various
+compression methods. Here, AUC denotes the degree of overlap
+between the segmentation and attribution map (see Section 4).
+Point accuracy [8] is a measure of whether the max value of the
+heatmap is inside the segmentation map. Only the samples that
+the predictions of the network were correct are counted.
+For samples with correct pred.
+Method
+#Param
+AUC
+Point Acc
+Full (Teacher)
+15.22M
+88.79
+80.21
+Knowledge Distillation
+0.29M
+78.74
+67.26
+Structured Pruning
+3.27M
+79.98
+75.29
+Unstructured Pruning
+0.53M
+84.13
+75.43
+KD (w/ Ours)
+0.29M
+88.06
+79.12
+Compressing a network forces the
+network to cram its necessary decision
+procedures and information inside a
+smaller space. This space restriction
+forces the network to abandon its
+standard decision procedures and resort
+to using shortcuts and hints that are
+seemingly indecipherable to humans.
+Thus, its decision procedures would
+become harder to interpret, which is
+reﬂected in its production of deformed
+attribution maps.
+To resolve this newfound unintended
+issue, we propose a novel attribution-
+aware compression framework to ensure
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+both the reliability and trustworthiness of the compressed model. One way to tackle this problem
+is to inject the attribution information to the now-compressing network by employing a matching
+regularizer to match the attributions to a ground truth signal (e.g. ground truth segmentation data).
+However, these kinds of signals are very rare as they require extensive human labor. To bypass this
+problem, we concentrate on the observation that the attributions of the pre-network (teacher) are
+closer to the ground truth signal compared to the post-network (student), as shown in Table 1. Thus,
+in the absence of ground truth signals, the attributions of the teacher can serve as a proxy. In this
+sense, we propose a regularizer that matches the attribution maps of the now-compressing network to
+its attribution maps before compression, transferring the attributional power of the pre-network to the
+post-network. Our work sheds new light on transfer learning techniques from the perspective of XAI,
+as they can be re-interpreted and subsumed under our framework.
+Our contributions are as follows:
+• We show for the ﬁrst time that compressing networks via pruning or distillation distorts the
+attributions of the network (i.e. compressed networks classify correctly but pay attention
+to wrong places), hence the well-calibrated explainability of the original model can be
+completely destroyed even with matched performance.
+• We propose a matching technique to efﬁciently preserve diverse levels of attribution maps
+while compressing the networks, by regularizing the differences between the sampled
+attribution maps of the teacher and the student.
+• Through extensive experiments, we validate the effectiveness of our framework and show
+that our attribution matching not only maintains the interpretation of the model but also
+yields signiﬁcant performance gains.
+2
+Related Work
+Attribution Methods
+Recent advances in producing human-understandable explanations for
+predictions of DNNs have gained much attention throughout the machine learning community.
+Among a variety of approaches towards this goal, one widely adopted method of interpretation is
+input attribution. Attribution approaches try to explain deep neural networks by producing visual
+explanations about the decisions of the network. By examining how the network’s output reacts to
+change in the input, the contributions of each input variable are calculated. In computer vision, these
+contributions are displayed in a 2-D manner, forming an attribution map. Attribution maps identify
+the spatial locations of the parts of the image the network deems signiﬁcant in producing such a
+decision. Early works toward this direction use the gradient of the network output with respect to
+the input pixels to represent the sensitivity and signiﬁcance of speciﬁc input pixels [9, 10, 11]. More
+recent studies such as Guided Backprop [12], Grad-Cam [6] or integrated gradients [13] proposed to
+process and combine these gradient signals in more careful ways. Another line of works proposed
+to propagate relevance values in a way that their total amount is preserved for a single layer. These
+relevance scores are backpropagated through the network from the output layer to the input layer.
+Several studies such as EBP [14], LRP [15] proposed to deﬁne novel relevance scores differing from
+vanilla gradients and backpropagate these values according to a set of novel backpropagation rules.
+Network compression
+Commonly used deep neural networks are heavy in computation and
+memory by design. Their resource requirement is the main impediment in operating these networks
+on resource-constrained platforms. To alleviate this constraint, many branches of works have been
+proposed to reduce the size of an existing neural network. The most commonly employed approach is
+to reduce the number of weights, neurons, or layers in a network while maintaining approximately
+the same performance. This approach on deep neural networks was ﬁrst explored in early works such
+as [16] and [17]. Recent studies conducted by [18, 1] has brought popularity to this line of work with
+a simple unstructured pruning method that reduces the size of the network by pruning unimportant
+connections within the network. However, unstructured pruning has an inherent weakness as it
+produces large sparse weight matrices that are computationally inefﬁcient unless equipped with a
+speciﬁcally designed hardware. To resolve this issue, structured pruning methods were proposed
+[2, 19, 20] where entire channels are pruned simultaneously to ensure the denseness of the weights.
+Network distillation, another branch of network compression initially proposed by [3], attempts to
+reduce the size of the network by transferring the knowledge of the full network to a student network
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+Full Network (𝐹𝐹𝑡𝑡)
+Cat (0.79)
+Activation
+Cat (0.47)
+𝑀𝑀𝑆𝑆
+𝑈𝑈1
+′
+𝑈𝑈𝑖𝑖
+′
+𝑈𝑈𝑐𝑐𝑠𝑠
+′
+𝑈𝑈𝑖𝑖
+𝑀𝑀𝑇𝑇
+𝑈𝑈1
+𝑈𝑈𝑐𝑐𝑡𝑡
+Compressed Network (𝐹𝐹𝑠𝑠)
+𝑈𝑈𝑖𝑖
+′ = 𝑓𝑓(𝐴𝐴𝑖𝑖
+′, 𝐹𝐹𝑆𝑆, 𝑥𝑥)
+𝑈𝑈𝑖𝑖= 𝑓𝑓(𝐴𝐴𝑖𝑖, 𝐹𝐹𝑡𝑡, 𝑥𝑥)
+Supervised Loss
+Matching Loss
+Input (𝑥𝑥)
+𝐴𝐴𝑖𝑖
+𝐴𝐴1
+𝐴𝐴𝑐𝑐𝑡𝑡
+𝐴𝐴1
+′
+𝐴𝐴𝑖𝑖
+′
+𝐴𝐴𝑐𝑐𝑠𝑠
+′
+Figure 2: Overview of our framework
+of smaller size. By employing a loss function that teaches the student network to mimic the outputs of
+the teacher network, a smaller network with similar performance can be obtained. Advanced methods
+of distillation have succeeded in achieving much more effective transfer by not only transferring the
+output logits but the information of the intermediate activations as in [4, 21, 22, 23].
+3
+Attribution-Preserving Compression
+3.1
+Background
+Network compression Throughout the paper, we use the term network compression to refer to any
+activity that reduces the size of the network while maintaining the predictive performance of the
+network within a certain acceptable margin(pruning, distillation, quantization, and more). The general
+compression framework is composed of the following stages: Network pre-training, reduction, and
+ﬁne-tuning. First, a full-size network Ft (or teacher network) is trained. Next, the network is reduced
+in size. In the reduction phase, parts of the network (be it weights, channels, or information) are
+discarded, producing a network Fs (or student network) that is smaller in size. For example, in the
+case of network pruning, the connections of the full network are severed with a pruning criterion and
+the according weights are discarded, shrinking the number of parameters in the network. Finally, the
+network Fs is ﬁne-tuned on the same dataset to sufﬁciently recover from the performance degradation
+caused by the reduction phase, producing the network Fs′. For certain kinds of algorithms such as
+network sparsiﬁcation [20], steps two and three can be executed simultaneously.
+Attribution maps For a neural network F, an attribution M for an input data point x at a certain
+layer is a multidimensional tensor containing the importance values of each input or neuron at that
+layer which the network considers important in making its according prediction. These attribution
+values are calculated based on the magnitude of the point and its sensitivity to change of value. Most
+attribution algorithms leverage the activation value (for magnitude) and gradient (for sensitivity) to
+determine the importance.
+This deﬁnition can be readily applied to Convolutional Neural Networks (CNN). Consider a
+convolutional layer with kernel K = Rkh×kw×cin×cout (kh and kw are the height and width of kernel
+respectively, and cin and cout are the number of input and output channels), and output activation
+A = Rah×aw×cout. Then, the attribution of this layer is a 3-dimensional tensor M ∈Rah×aw×cout.
+However, due to the spatio-local nature of CNNs, the attributions are often summed and collapsed
+along their channel dimension to produce a spatial attribution map to enhance human-interpretability.
+Speciﬁcally, suppose we have an original 3-dimensional attribution M ′ that is the concatenation of
+C 2-dimensional (in Rah×aw) attributions {M ′
+c}C
+c=1. Then, the collapsed version M is computed as
+PC
+c=1 M ′
+c.
+3.2
+Weighted Collapsed Attribution Matching Framework
+We now present our framework, Weighted Collapsed Attribution Matching, which preserves the
+attributions in a compressed network by transferring the attributional power of its past self to the
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+current self. To this end, we employ a matching loss that matches the attribution map Mt of Ft to Ms
+of Fs in the ﬁne-tuning stage of compression.
+The key ingredient of our framework is the way of computing attribution maps. Beyond naively
+collapsing the 3-dimensional attribution to a 2-dimensional matrix, our framework allows to consider
+the importance of each channel when creating an attribution map. For the l-th layer of a CNN, the
+attribution map based on the importance-aware collapsing is produced in the following way:
+M (l) = V
+
+C
+X
+c=1
+U (l)
+c
+· T
+ A(l)
+c
+
+(1)
+where A(l)
+c
+is output activation of channel c, T(·) is a function of choice, U (l)
+c
+= f(Ac, F, x) ∈R is
+the importance of channel c given by an importance calculation function f, and V (·) is an optional
+post-processing function. When it is clear from the context, we suppress the notation (l) for clarity.
+Given the weighted collapsed map in (1), we consider the following objective in the ﬁne-tuning stage
+that tries to reduce the (normalized) ℓ2 difference between Mt and Ms:
+Ltotal = L(Ws, x) + β
+X
+j∈I
+
+M (j)
+s
+M (j)
+s
+
+2
+−
+M (j)
+t
+M (j)
+t
+
+2
+
+2
+(2)
+where L(Ws, x) is the supervised learning loss for Fs, β is a tunable hyperparameter and I is the
+set of layers to match. Note here that we use ∥· ∥2 to note element-wise ℓ2 norm (or Frobenius
+norm for matrix input). The overall schematic of our framework is depicted in Figure 2. For any
+kind of attribution algorithm that is end-to-end differentiable, we can directly apply and minimize
+our weighted collapsed attribution matching regularizer via stochastic gradient descent. This form
+of framework in (2) can be applied to any compression method that involves a ﬁne-tuning phase -
+pruning, distillation, quantization, etc.
+Equally weighted collapsed activation map matching
+A simple form of (1) is to naively assign
+equal importance weights to the channels and collapsing them along its channel dimension. Setting
+Uc = 1 for all c, V (·) and T(·) as element-wise identity and square function respectively, we have
+Mact =
+C
+X
+c=1
+A2
+c.
+(3)
+where A2
+c represents the Hadamard power (or element-wise power) of Ac. This regularizer was
+proposed in a prior work on transfer learning [4] to boost knowledge transfer from a teacher network
+to a student network, just to improve performance. This regularizer is viewed in the new light of
+XAI in our framework that it is matching label aggregated, channel-wise equally weighted attribution
+map. From our experiments below, we conﬁrm that this regularizer is partially effective in preserving
+attribution maps in compression. However, this form of attribution map does not contain label-speciﬁc
+attribution information since all activation values are equally weighted and aggregated. In other
+words, this regularizer may teach the student how to look and distinguish objects, but does not pass
+on the information of ‘what’ and ‘why’ it should look at a certain region.
+Sensitivity-weighted activation map matching
+As a practical showcase of our framework, we
+demonstrate a simple sensitivity-weighted matching regularizer. We elaborate on the ﬂow of our
+framework using Grad-Cam, a simple yet effective and widely used attribution method. Grad-
+Cam produces an attribution map by aggregating the activation maps with a linear combination
+of activations, where each activation map is weighted by the sensitivity of the channel that is the
+label-speciﬁc pooled gradient of an activation map. Motivated by this, we deﬁne Uc in (1) as
+Uc =
+X
+ah,aw
+∂yt
+∂A(ah,aw,c)
+(4)
+where yt is the output logit generated by F for some target class t.We set V (·) as ReLU to remove
+negative regions [6]. We also set T(·) as identity so that
+Mcg = ReLU
+
+C
+X
+c=1
+Uc · Ac
+
+.
+(5)
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+Unlike the collapsed activation map in (3), the activation maps are weighted by the pooled gradient
+values taken with respect to the output prediction. Since grad-cam is end-to-end differentiable, this
+form of regularization can be easily implemented within the conventional automatic differentiation
+framework. Since separate attribution maps can be created for each class label, we can match the
+attribution maps for all classes. However, to reduce the computational overhead, matching the
+attribution maps of high scoring classes is more plausible.
+Stochastic matching
+Another interesting family in framework (2) is the one leveraging stochasticity
+in computing importance weight Uc. Stochasticity injection in deep learning has been proven to
+exhibit generalization beneﬁts [24, 25], and recent works are starting to utilize this concept to boost
+the performance of knowledge transfer between a teacher and a student [26, 27]. Inspired by these
+works, we formulate a stochastic matching regularizer to facilitate relevant information transfer and
+prevent overﬁtting in which the student network only learns to superﬁcially imitate the attribution
+maps of the teacher. For this purpose, we impose a probability distribution in generating importance
+weights as Uc ∼Pf(Ac, F, x) where Pf is a probability distribution of the importance generating
+function f. In the ﬁne-tuning phase, importance weights are sampled from the distribution and a
+perturbed attribution map is created.
+A simple and applicable formulation is to impose a Bernoulli distribution on the importance weights.
+Speciﬁcally, similar to dropout, we draw i.i.d. samples from a Bernoulli distribution and mask the
+importance weights before summing the attributions. This is equivalent to dropping randomly selected
+channel-wise attributions in M before collapsing them. Given the calculated channel-wise importance
+weights uc and drop probability p, the stochastic matching regularizer using Bernoulli masks in
+framework (2) is formulated as follows:
+Rc ∼Bern(p), with Uc = Rc · uc and uc = φ(Ac, Ft, x)
+(6)
+where φ(·) is a function of choice. In this way, we expect that diverse levels of attribute maps of
+the teacher network are transferred into the student network in the training process. Further diverse
+strategies can be explored under this setting, such as sharing the drop mask between the teacher
+network and the compressed network according to their similarity.
+4
+Experiments
+In this section, we evaluate the performance of our framework on three distinct methods of
+compression: unstructured pruning, structured pruning, and knowledge distillation. For the choice of
+attribution algorithm to evaluate the interpretability of the models, we use Grad-Cam [6] to generate
+the attribution map for a given data point not only due to its simplicity and popularity but also
+due to its ability to detect important regions that reﬂect a model’s decision process (Appendix E).
+For each compression method, we compare the following four methods: naive ﬁne-tuning, equally
+weighted collapsed activation map matching (3) (denoted as ‘EWA’), sensitivity-weighted activation
+map matching (4) (denoted as ‘SWA’) and its stochastic version (denoted as ‘SSWA’). We apply our
+matching regularizers on the last convolutional layer of a network. This is justiﬁed in the sense that
+the last convolutional layer conveys the most class distinctive information. For sensitivity-weighted
+matching and its stochastic variant, we match only the attribution map generated from the top 1
+prediction of the full network. This is due to the computational cost of calculating the Jacobian matrix
+with contemporary automatic differentiation libraries, in which they require separate backpropagation
+steps for each row of the Jacobian matrix. For the settings described above, we conduct extensive
+experiments on the Pascal VOC 2012 [28] multi-label classiﬁcation dataset. Further details on
+experimental settings and evaluation metrics are provided in Appendix C.
+Evaluating attribution maps
+To the best of our knowledge, there is no commonly agreed metric
+to measure the deviation of an attribution map to another due to the subjectiveness of attribution
+algorithms. To assess as objectively as possible, we measure the degree of deformation in attribution
+maps with cosine similarity, a widespread metric to represent the similarity between two vectors.
+However, cosine similarity can only measure the directional similarity between two vectors. Thus, the
+difference in intensity between two attribution maps is not captured. For this cause, we also measure
+the normalized ℓ2 distance between the attribution maps to capture the difference in intensities.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+1 0
+2 0
+3 0
+4 0
+5 0
+6 0
+7 0
+8 0
+9 0
+1 0 0
+8 7
+8 8
+8 9
+9 0
+9 1
+9 2
+m
+A P
+P r u n e R a t e ( %
+)
+ V a n i l l a f i n e - t u n e
+ E q u a l l y - w e i g h t e d
+ S e n s i t i v i t y - w e i g h t e d
+ S t o c h a s t i c S e n s i t i v i t y - w e i g h t e d
+(a) mAP
+1 0
+2 0
+3 0
+4 0
+5 0
+6 0
+7 0
+8 0
+9 0
+1 0 0
+8 3
+8 4
+8 5
+8 6
+8 7
+8 8
+8 9
+A U C
+P r u n e R a t e ( %
+)
+ V a n i l l a f i n e - t u n e
+ E q u a l l y - w e i g h t e d
+ S e n s i t i v i t y - w e i g h t e d
+ S t o c h a s t i c S e n s i t i v i t y - w e i g h t e d
+(b) AUC
+1 0
+2 0
+3 0
+4 0
+5 0
+6 0
+7 0
+8 0
+9 0
+1 0 0
+0 . 7 5
+0 . 8 0
+0 . 8 5
+0 . 9 0
+0 . 9 5
+1 . 0 0
+C o s S i m
+i l a r i t y
+P r u n e R a t e ( %
+)
+ V a n i l l a f i n e - t u n e
+ E q u a l l y - w e i g h t e d
+ S e n s i t i v i t y - w e i g h t e d
+ S t o c h a s t i c S e n s i t i v i t y - w e i g h t e d
+(c) Cosine Similarity
+1 0
+2 0
+3 0
+4 0
+5 0
+6 0
+7 0
+8 0
+9 0
+1 0 0
+0
+5
+1 0
+1 5
+2 0
+2 5
+l 2 d i s t a n c e
+P r u n e R a t e ( %
+)
+ V a n i l l a f i n e - t u n e
+ E q u a l l y - w e i g h t e d
+ S e n s i t i v i t y - w e i g h t e d
+ S t o c h a s t i c S e n s i t i v i t y - w e i g h t e d
+(d) ℓ2 Distance
+Figure 3: Results of Unstructured pruning experiments on Pascal VOC 2012.
+Since samples that the model’s prediction is wrong are not ‘understood’ by the model, their attribution
+maps are likely to break down. Thus, if we evaluate the attribution performance on the entire test
+set, models with low predictive performance are naturally at a disadvantage. To compensate for this
+effect and compare the attributions of all models on the same ground, we only consider the samples
+that each model correctly predicted.
+Comparison with ground truth segmentation labels
+We also evaluate the effectiveness of our
+framework by comparing the absolute quality of the attribution maps. Towards this, we evaluate
+the localization capability of the attribution maps by comparing them to ground truth segmentation
+labels, which is a widely used method to measure the soundness of attribution methods. We utilize
+the held out 1,449 images with segmentation masks in the PASCAL VOC 2012 dataset. However, the
+segmentation maps lack the intensity information present in attribution maps. Thus, the heatmaps
+must be thresholded to be compared. Since the ground truth segmentation labels are imbalanced,
+the performance of localization is affected by the intensity threshold in which we create the weak
+localization maps. Thus we compute the ROC-AUC by changing the intensity threshold. We separate
+the segmentation masks associated with the ground truth labels, calculate the ROC-AUC value for
+each label, and calculate their average. Moreover, to evaluate how many samples are broken due to
+compression, we utilize the Point Accuracy [8] that counts whether the max value of the heatmap is
+inside the segmentation map.
+4.1
+Knowledge Distillation
+For our experiments on knowledge distillation, we use the standard network distillation technique
+introduced in [3]: we train a smaller student model using a linear combination of the typical cross-
+entropy loss with ground truth label and the KL divergence between the teacher and student output
+logits. we use the VGG16 network [10] and create smaller student versions of the VGG16 network by
+maintaining the overall architecture but reducing the number of channels for all layers. We prepare
+3 students: one-half (VGG16/2), one-quarter (VGG16/4), and one-eighth (VGG16/8). The teacher
+network is ﬁrst initialized with off-the-shelf ImageNet pretrained weights, then trained with the
+Table 2: Results of knowledge distillation models evaluated against
+the ground truth (segmentation).
+Prediction Performance
+Attribution Score
+Network
+Method
+mAP
+F1 Score
+AUC
+Point Acc
+VGG16
+Teacher
+91.83
+78.44
+88.79
+80.21
+VGG16 / 2
+KD
+83.75
+65.92
+82.53
+72.01
+EWA
+86.48
+68.19
+85.05
+80.42
+SWA
+86.56
+67.78
+88.12
+80.66
+SSWA
+86.42
+67.94
+88.89
+81.13
+VGG16 / 4
+KD
+81.31
+62.50
+80.61
+68.86
+EWA
+82.46
+63.57
+84.18
+79.34
+SWA
+83.67
+65.14
+87.90
+80.05
+SSWA
+84.47
+66.13
+88.10
+80.26
+VGG16 / 8
+KD
+76.91
+52.51
+78.74
+67.26
+EWA
+79.56
+58.91
+81.99
+78.49
+SWA
+80.14
+60.70
+87.88
+79.59
+SSWA
+80.86
+61.43
+88.06
+79.12
+Table 3: Knowledge distillation results
+measuring the deformation of attribution
+maps from teacher to student.
+Similarity
+Network
+Method
+Cos
+ℓ2
+VGG16
+Teacher
+-
+-
+VGG16 / 2
+KD
+0.705
+29.84
+EWA
+0.788
+21.21
+SWA
+0.873
+12.98
+SSWA
+0.859
+14.36
+VGG16 / 4
+KD
+0.650
+35.52
+EWA
+0.750
+25.24
+SWA
+0.841
+16.23
+SSWA
+0.837
+16.63
+VGG16 / 8
+KD
+0.563
+44.10
+EWA
+0.652
+34.90
+SWA
+0.813
+19.04
+SSWA
+0.842
+19.49
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+Table 4: Unstructured pruning models evaluated against ground
+truth (segmentation). Among the results of iterative pruning, the
+last remaining small-est network was evaluated.
+Prediction Performance
+Attribution Score
+Method
+mAP
+F1 Score
+AUC
+Point Acc
+Full(Teacher)
+91.83
+78.44
+88.79
+80.21
+Naive
+87.42
+70.24
+84.13
+75.43
+EWA
+89.75
+74.83
+86.67
+79.37
+SWA
+89.79
+75.11
+88.22
+79.86
+SSWA
+89.96
+75.51
+88.45
+79.25
+Table 5: Unstructured pruning results
+for attribution map deformation from
+teacher to student network.
+Method
+Cos
+ℓ2
+Full(Teacher)
+-
+-
+Naive
+0.790
+21.21
+EWA
+0.895
+10.71
+SWA
+0.913
+8.407
+SSWA
+0.920
+7.826
+Raw Image          Full Network     Naïve Fine-tune       SSWA (Ours)
+Raw Image          Full Network      Naïve Fine-tune       SSWA (Ours)
+Figure 4: Attribution maps of compressed networks trained with and without attribution matching.
+PASCAL VOC 2012 dataset. When the teacher’s training is complete, a randomly initialized student
+is trained with knowledge distillation. In Table 2 and Table 3, we list the results of knowledge
+distillation experiments. We observe that the network trained with our framework not only effectively
+preserves the attribution maps, but also consistently outperforms the network distilled without our
+method in terms of prediction performance, which is measured in mean-average-precision (mAP)
+and F1 score. This result is partly expected from the work [4]. We also observe that matching the
+sensitivity-weighted activation map outperforms the equally weighted one. We suspect that this gain
+is caused by the channel weighting scheme and matching an activation map that is conditioned on a
+class rather than matching a class-degenerated map.
+4.2
+Unstructured Pruning
+We evaluate the performance of our method on networks pruned in an unstructured fashion.
+Unstructured pruning severs individual connections in the network to reduce the number of parameters,
+resulting in sparse weight matrices. We use the unstructured pruning method proposed in [18] for
+network pruning. First, we initialize the full VGG16 network with off-the-shelf weights pretrained on
+ImageNet. Then a full network is trained on the PASCAL VOC 2012 dataset. After the training is
+complete, the weights of the network are sorted according to their magnitude and a desired amount of
+weights are pruned. We use pruning rate ρw = 0.2. After pruning is complete, the remaining sparse
+network is ﬁne-tuned for 30 epochs on the same dataset. The whole process is then iterated 16 times
+to produce the ﬁnal compressed network with pruning rate ρ = 0.97. Our matching regularizer was
+employed at all pruning iterations.
+Table 6: ℓ1-structured pruning models evaluated against ground
+truth (segmentation).
+Prediction Performance
+Attribution Score
+Method
+mAP
+F1 Score
+AUC
+Point Acc
+Full(Teacher)
+91.83
+78.44
+88.79
+80.21
+Naive
+83.76
+60.71
+79.98
+75.29
+EWA
+87.62
+66.05
+83.96
+78.84
+SWA
+88.39
+67.70
+86.99
+81.65
+SSWA
+89.07
+68.28
+88.34
+81.08
+Table 7: ℓ1-structured pruning results
+for attribution map deformation from
+teacher to student network.
+Method
+Cos
+ℓ2
+Full(Teacher)
+-
+-
+Naive
+0.764
+30.04
+EWA
+0.855
+14.74
+SWA
+0.911
+9.102
+SSWA
+0.910
+9.232
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+Table 8: Attribution deformation and preservation results on other attribution methods. For this experiment, we
+use the knowledge distillation with VGG/8. We report the AUC and Point accuracy to evaluate the localization
+ability of the attribution maps.
+AUC/Point Acc
+Grad Cam
+Excitation Bp
+LRPα=1,β=0
+RAP
+Full (Teacher)
+88.79/80.21
+84.14/74.80
+85.29/65.48
+84.54/69.49
+Naive
+78.74/67.26
+76.31/66.31
+79.60/53.43
+80.85/56.87
+SSWA (Ours)
+88.06/79.12
+82.31/71.24
+82.46/64.08
+83.53/65.66
+The results of unstructured pruning is presented in Figure 3 and Table 4, 5. Similar to the results
+in Section 4.1, networks employing matching regularizers exhibit better attribution and predictive
+performance compared to naive ﬁnetuning.
+4.3
+Structured Pruning
+For structured pruning, we use the ℓ1 structured pruning proposed in [2], in which whole ﬁlters are
+pruned according to the magnitude of each ﬁlter’s ℓ1 norm. The general ﬂow of the experiment is
+similar to other methods. We use the same ImageNet-initialized VGG16 to train the full network. We
+use channel pruning rate ρc = 0.7. For structured pruning, we do not iterate the pruning cycle but
+execute the process a single time(one-shot pruning), so we set a higher pruning rate. The results of
+structured pruning experiments are summarized in Table 7 and Table 6. We observe similar tendencies.
+4.4
+Qualitative Evaluation of Attribution Maps
+Aside from the quantitative assessment done in previous sections, we also conduct a qualitative
+assessment of the attribution maps. We draw and examine the attribution maps produced by structure-
+pruned networks trained with naive ﬁne-tuning and SSWA with respect to the map of the full network.
+To this cause, we select images among the samples that all the methods have succeeded in predicting
+the correct label. The images are shown in Figure 4. We observe that even though the predictions of
+the networks are all correct, the quality of attribution maps produced by the compressed networks
+with respect to the full network varies. We see that the attribution maps produced by our method most
+resemble the maps of the teacher network.
+4.5
+Effects on Other Attribution Methods
+In the sections above, we observed the effectiveness of our method using Grad-Cam. In this section,
+in addition to Grad-Cam, we observe how maps produced by other attribution methods are deformed
+by compression and remedied by our method. We calculate the ROC-AUC curve and point accuracy
+of other attribution maps including Excitation Backprop [14], LRP [15], and RAP [29] for knowledge
+distillation with VGG/8. The experimental setting is identical to that of Section 4.1. As described
+in Table 8, we observe that the maps of the three attribution methods are indeed deformed when
+compression is performed, and exhibit inferior point accuracy and ROC-AUC performance compared
+to the network before compression. Moreover, we observe that even though SSWA utilized gradient-
+based attribution maps akin to Grad-Cam, employing this regularizer helps to preserve other attribution
+methods including non-differentiable ones [14, 15, 29]. This is partly expected as the decision-critical
+regions of an input are indeed reﬂected in Grad-Cam maps (Appendix E). Thus, if any other attribution
+method is indeed trying to reveal the decisive regions, they are bound to show the regions similar to
+Grad-Cam.
+5
+Conclusion
+In this work, we assert the problem of attribution preservation in compressed deep neural networks
+based on the observation that compression techniques signiﬁcantly alters the generated attributions.
+To this end, we propose our attribution map matching framework which effectively and efﬁciently
+enforces the attribution maps of the compressed networks to be the same as those of the full networks.
+We validate our method through extensive experiments on benchmark datasets. The results show that
+our framework not only preserves the interpretation of the original networks but also yields signiﬁcant
+performance gains over the model without attribution preservation.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+Broader Impact
+In the paper, we brought up the attribution deformation problem in compressed networks, and a novel
+method to combat this issue. As discussed in Section 1, we believe that people trying to deploy deep
+learning models to safety-critical ﬁelds must be aware of this ﬁnding to ensure the reliability and
+trustworthiness of the system. To this end, we may think of a possible scenario. Suppose that a CNN
+classiﬁer vision module trained with our matching regularizer is utilized in a self-driving system. In
+case of an accident, we may inspect the records of the deep learning module to learn the decision
+that caused the accident. In this situation, the model trained with our regularizer will provide more
+accurate attribution, leading to a cleaner and more just assessment.
+However, the sense of attributional safety presented by our method can give a false sense of security
+and blind trust towards the system and its interpretations, while by no means the system is ﬂawless. For
+example, a wearable health monitor might predict a person to be healthy, and provide its supporting
+explanations. If these explanations are blindly trusted, while they are wrong underneath the surface,
+the user might take reactive measures that are ultimately bad for oneself.
+Acknowledgments and Disclosure of Funding
+This work was supported by the National Research Foundation of Korea (NRF) grants
+(No.2018R1A5A1059921, No.2019R1C1C1009192), Institute of Information & Communications
+Technology Planning & Evaluation (IITP) grants (No.2017-0-01779, A machine learning and
+statistical inference framework for explainable artiﬁcial intelligence, No.2019-0-01371, Development
+of brain-inspired AI with human-like intelligence, No.2019-0-00075, Artiﬁcial Intelligence Graduate
+School Program (KAIST)) funded by the Korea government (MSIT). This work is also supported by
+Samsung Advanced Institute of Technology (SAIT).
+References
+[1] Song Han, Huizi Mao, and William J. Dally. Deep compression: Compressing deep neural
+networks with pruning, trained quantization and huffman coding. In International Conference
+on Learning Representations, 2015.
+[2] Hao Li, Asim Kadav, Igor Durdanovic, Hanan Samet, and Hans Peter Graf. Pruning ﬁlters for
+efﬁcient convnets. arXiv preprint arXiv:1608.08710, 2016.
+[3] Geoffrey Hinton, Oriol Vinyals, and Jeff Dean. Distilling the knowledge in a neural network.
+arXiv preprint arXiv:1503.02531, 2015.
+[4] S. Zagoruyko and N. Komodakis. Paying more attention to attention: Improving the performance
+of convolutional neural networks via attention transfer. In International Conference on Learning
+Representations, 2017.
+[5] Jie Xu, Kanmin Xue, and Kang Zhang. Current status and future trends of clinical diagnoses
+via image-based deep learning. Theranostics, 9(25):7556, 2019.
+[6] Ramprasaath R Selvaraju, Michael Cogswell, Abhishek Das, Ramakrishna Vedantam, Devi
+Parikh, and Dhruv Batra. Grad-cam: Visual explanations from deep networks via gradient-based
+localization. In Proceedings of the IEEE international conference on computer vision, pages
+618–626, 2017.
+[7] Bin Liang, Yuan Tian, Xinyuan Chen, Hui Yan, Lingling Yan, Tao Zhang, Zongmei Zhou,
+Lvhua Wang, and Jianrong Dai. Prediction of radiation pneumonitis with dose distribution: A
+convolutional neural network (cnn) based model. Frontiers in oncology, 9:1500, 2020.
+[8] Vitali Petsiuk, Abir Das, and Kate Saenko. Rise: Randomized input sampling for explanation of
+black-box models. In Proceedings of the British Machine Vision Conference (BMVC), 2018.
+[9] Bolei Zhou, Aditya Khosla, Àgata Lapedriza, Aude Oliva, and Antonio Torralba. Learning deep
+features for discriminative localization. CoRR, abs/1512.04150, 2015.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+[10] Karen Simonyan, Andrea Vedaldi, and Andrew Zisserman. Deep inside convolutional networks:
+Visualising image classiﬁcation models and saliency maps. arXiv preprint arXiv:1312.6034,
+2013.
+[11] Dumitru Erhan, Yoshua Bengio, Aaron Courville, and Pascal Vincent. Visualizing higher-layer
+features of a deep network. University of Montreal, 2009.
+[12] Jost Tobias Springenberg, Alexey Dosovitskiy, Thomas Brox, and Martin Riedmiller. Striving
+for simplicity: The all convolutional net. arXiv preprint arXiv:1412.6806, 2014.
+[13] Mukund Sundararajan, Ankur Taly, and Qiqi Yan. Axiomatic attribution for deep networks.
+In Proceedings of the 34th International Conference on Machine Learning-Volume 70, pages
+3319–3328. JMLR. org, 2017.
+[14] Jianming Zhang, Sarah Adel Bargal, Zhe Lin, Jonathan Brandt, Xiaohui Shen, and Stan Sclaroff.
+Top-down neural attention by excitation backprop. In European Conference on Computer Vision,
+2016.
+[15] Grégoire Montavon, Wojciech Samek, and Klaus-Robert Müller. Methods for interpreting and
+understanding deep neural networks. Digital Signal Processing, 73:1–15, 2018.
+[16] Yann LeCun, John S Denker, and Sara A Solla. Optimal brain damage. In Advances in neural
+information processing systems, pages 598–605, 1990.
+[17] Babak Hassibi, David G Stork, and Gregory Wolff. Optimal brain surgeon: Extensions and
+performance comparisons. In Advances in neural information processing systems, pages 263–
+270, 1994.
+[18] Song Han, Jeff Pool, John Tran, and William Dally. Learning both weights and connections
+for efﬁcient neural network. In Advances in Neural Information Processing Systems, pages
+1135–1143, 2015.
+[19] Hengyuan Hu, Rui Peng, Yu-Wing Tai, and Chi-Keung Tang. Network trimming: A data-driven
+neuron pruning approach towards efﬁcient deep architectures. arXiv preprint arXiv:1607.03250,
+2016.
+[20] Wei Wen, Chunpeng Wu, Yandan Wang, Yiran Chen, and Hai Li. Learning structured sparsity in
+deep neural networks. In Advances in neural information processing systems, pages 2074–2082,
+2016.
+[21] Adriana Romero, Nicolas Ballas, Samira Ebrahimi Kahou, Antoine Chassang, Carlo Gatta, and
+Yoshua Bengio. Fitnets: Hints for thin deep nets. arXiv preprint arXiv:1412.6550, 2014.
+[22] Yunhun Jang, Hankook Lee, Sung Ju Hwang, and Jinwoo Shin. Learning what and where to
+transfer. In Proceedings of the 36th International Conference on Machine Learning. PMLR,
+2019.
+[23] Sungsoo Ahn, Shell Xu Hu, Andreas Damianou, Neil D Lawrence, and Zhenwen Dai. Variational
+information distillation for knowledge transfer. In Proceedings of the IEEE Conference on
+Computer Vision and Pattern Recognition, pages 9163–9171, 2019.
+[24] Nitish Srivastava, Geoffrey Hinton, Alex Krizhevsky, Ilya Sutskever, and Ruslan Salakhutdinov.
+Dropout: a simple way to prevent neural networks from overﬁtting. The journal of machine
+learning research, 15(1):1929–1958, 2014.
+[25] Durk P Kingma, Tim Salimans, and Max Welling.
+Variational dropout and the local
+reparameterization trick. In Advances in neural information processing systems, pages 2575–
+2583, 2015.
+[26] Kuniaki Saito, Yoshitaka Ushiku, Tatsuya Harada, and Kate Saenko. Adversarial dropout
+regularization. arXiv preprint arXiv:1711.01575, 2017.
+[27] Sang-Woo Lee, Jin-Hwa Kim, Jaehyun Jun, Jung-Woo Ha, and Byoung-Tak Zhang. Overcoming
+catastrophic forgetting by incremental moment matching. In Advances in neural information
+processing systems, pages 4652–4662, 2017.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+[28] M. Everingham, L. Van Gool, C. K. I. Williams, J. Winn, and A. Zisserman.
+The
+PASCAL Visual Object Classes Challenge 2012 (VOC2012) Results. http://www.pascal-
+network.org/challenges/VOC/voc2012/workshop/index.html, 2012.
+[29] Woo-Jeoung Nam, Shir Gur, Jaesik Choi, Lior Wolf, and Seong-Whan Lee. Relative attributing
+propagation: Interpreting the comparative contributions of individual units in deep neural
+networks, 2019.
+[30] Olga Russakovsky, Jia Deng, Hao Su, Jonathan Krause, Sanjeev Satheesh, Sean Ma, Zhiheng
+Huang, Andrej Karpathy, Aditya Khosla, Michael Bernstein, Alexander C. Berg, and Li Fei-Fei.
+ImageNet Large Scale Visual Recognition Challenge. International Journal of Computer Vision
+(IJCV), 115(3):211–252, 2015.
+[31] Jang Hyun Cho and Bharath Hariharan. On the efﬁcacy of knowledge distillation. In Proceedings
+of the IEEE International Conference on Computer Vision, pages 4794–4802, 2019.
+[32] Daniel Kuettel, Matthieu Guillaumin, and Vittorio Ferrari.
+Segmentation propagation in
+imagenet. In European Conference on Computer Vision, pages 459–473. Springer, 2012.
+[33] Adam Paszke, Sam Gross, Soumith Chintala, Gregory Chanan, Edward Yang, Zachary DeVito,
+Zeming Lin, Alban Desmaison, Luca Antiga, and Adam Lerer. Automatic differentiation in
+pytorch. 2017.
+[34] Sara Hooker, Dumitru Erhan, Pieter-Jan Kindermans, and Been Kim.
+A benchmark for
+interpretability methods in deep neural networks. In Advances in Neural Information Processing
+Systems, pages 9737–9748, 2019.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+Supplementary Material: Attribution Preservation in
+Network Compression for Reliable Network
+Interpretation
+A
+Deformation of Other Attribution Methods
+Here, we observe the deformation of various attribution methods other than Grad-Cam for several
+compression methods. As in the main paper, we calculate the ROC-AUC curve and the localization
+accuracy (Point accuracy) of attribution maps including Excitation Backprop [14], LRP [15], and
+RAP [29]. The AUC denotes the degree of overlap between the ground truth segmentation and the
+attribution map. Point accuracy [8] is a measure of whether the max value of the heatmap is inside
+the segmentation map or not. Note that only the samples that the predictions of the network were
+correct are counted for a fair evaluation. As shown in Table 9 and Table 10, we observe that all
+attribution methods are deformed when compression is performed, and point accuracy and ROC-AUC
+performance are degraded compared to the scores before compression.
+In the main paper, we showed that our attribution matching regularizer partially preserves other
+non-differential attribution maps even though the matching is executed on the scope of differentiable
+maps such as Grad-Cam [6]. We leave the task of fully preserving various attribution methods for
+future work.
+Table 9: ROC-AUC of four attribution methods on different network compression methods for the PASCAL-
+VOC dataset.
+ROC-AUC
+Params
+Grad Cam
+Excitation Bp
+LRPα=1β=0
+RAP
+Full Network
+15.22M
+88.79
+84.14
+85.29
+84.54
+Knowledge Distillation
+0.29M
+78.74
+76.31
+79.60
+80.85
+Structured Pruning
+3.27M
+79.98
+79.03
+81.60
+79.30
+Unstructured Pruning
+0.53M
+84.72
+81.99
+81.55
+81.16
+Table 10: Point accuracy of four attribution methods on different network compression methods for the PASCAL-
+VOC dataset.
+Point Accuracy
+Params
+Grad Cam
+Excitation Bp
+LRPα=1,β=0
+RAP
+Full Network
+15.22M
+80.21
+74.80
+65.48
+69.49
+Knowledge Distillation
+0.29M
+67.26
+66.31
+53.43
+56.87
+Structured Pruning
+3.27M
+75.29
+69.22
+61.13
+65.01
+Unstructured Pruning
+0.53M
+75.43
+70.28
+60.23
+65.26
+B
+Experiments on ImageNet
+In addition to the PASCAL VOC 2012 experiments in Section 4 of the main text, we report the results
+of similar experiments on the ImageNet dataset [30]. The general outline of the experiments is held
+identical to the PASCAL VOC 2012 experiments except for a few modiﬁcations. Since several prior
+works report that performing knowledge distillation for the ImageNet-1000 classiﬁcation task is
+notoriously difﬁcult [31, 4], we omit the distillation experiment and evaluate the performance of our
+framework on two methods of compression: Unstructured Pruning and Structured Pruning. In section
+4, we measured the ROC-AUC of the attribution maps with respect to ground truth segmentation
+labels. For the following ImageNet experiments, we use the segmentation labels provided by [32].
+This data provides ground truth segmentation labels for 4276 images extracted from ImageNet.
+However, the classiﬁcation labels of these images do not belong to the ImageNet-1000 task but to
+the whole ImageNet class labels - the class labels are unusable. Thus, we cannot exclude the scores
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+produced by samples that the models have predicted wrong. We opt for generating the attribution maps
+of the top-1 prediction of the model for all samples and compare it to the ground truth segmentation
+labels.
+B.1
+Unstructured Pruning
+We conduct experiments on unstructured pruning [18]. For this experiment, we use the one-shot
+pruning pipeline instead of iterative pruning due to the computational cost of repeatedly ﬁne-tuning
+on ImageNet. In the ﬁne-tuning phase, the pruned network is ﬁne-tuned for 10 epochs with batch size
+180. We report on two pruning rates of 0.6 and 0.9. For both cases, we observe that our method better
+preserves the attribution maps compared to the naive compressed network (Table 11). However, the
+number gaps for all metrics are smaller compared to the PASCAL VOC 2012 experiment. We suspect
+that this is due to the relative easiness of the ImageNet in terms of localizing. For most ImageNet
+samples, a single main object is centered on the image. This implies that in most cases the network
+only has to focus on the center part of the image. Thus, the network only has to maintain its focus on
+the center part of the image when it is compressed, which is a relatively easy task.
+Table 11: Results of unstructured pruning on ImageNet.
+Predictive Performance
+Attribution Score
+Attribution Similarity
+Prune Ratio
+Method
+Top-1 Acc
+AUC
+Point Acc
+Cos
+ℓ2 (10−5)
+Full Network
+-
+73.37
+81.64
+91.90
+-
+-
+60%
+Naive
+73.31
+76.01
+91.21
+0.975
+1.614
+EWA
+73.33
+76.52
+91.63
+0.977
+1.603
+SWA
+73.36
+79.82
+91.67
+0.980
+1.26
+SSWA
+73.32
+80.88
+91.78
+0.981
+1.206
+90%
+Naive
+70.38
+75.43
+90.39
+0.925
+4.80
+EWA
+70.52
+75.68
+90.75
+0.919
+5.18
+SWA
+70.48
+79.85
+91.35
+0.939
+3.88
+SSWA
+70.46
+80.63
+90.93
+0.939
+3.87
+B.2
+Structured Pruning
+We conduct experiments for structured pruning methods on ImageNet. For these experiments, we
+use ResNet34 instead of VGG16 due to computational constraints. We prune the network with the
+channel pruning rate set to ρc = 0.1 due to the difﬁculty of the ImageNet classiﬁcation task. After
+pruning, the network is ﬁne-tuned for 20 epochs. We observe same tendencies in the results (Table 12).
+Our method outperforms naive compression in terms of maintaining the attribution maps.
+Table 12: Results of ℓ1-structured pruning on ImageNet.
+Predictive Performance
+Attribution Score
+Attribution Similarity
+Method
+Top-1 Acc
+AUC
+Point Acc
+Cos
+ℓ2 (10−5)
+Naive
+70.06
+81.20
+83.96
+0.982
+2.248
+SWA
+70.102
+84.70
+88.33
+0.988
+1.550
+SSWA
+70.486
+84.65
+88.51
+0.988
+1.521
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+C
+Experimental Details For the PASCAL VOC 2012 Experiments
+C.1
+Dataset
+We used the Pascal VOC 2012 [28] multi-label classiﬁcation dataset which consists of 5717 training
+and 5823 validation high-resolution images. Among the validation samples, we utilize 1,449 held out
+images with segmentation masks for localization evaluation. The dataset can be downloaded from the
+following link: http://host.robots.ox.ac.uk/pascal/VOC/voc2012/ .
+We
+normalize
+the
+input
+with
+mean
+[0.4589, 0.4355, 0.4032]
+and
+standard
+deviation
+[0.2239, 0.2186, 0.2206]. For data augmentation, we use random resized crop and random
+horizontal ﬂip provided by Torchvision and Pytorch. [33].
+C.2
+Training
+Hyperparameters.
+For the CNN implementation, we used the vgg16_bn implementation provided
+by Torchvision. To train the full network(teacher), we used stochastic gradient descent (SGD) with
+learning rate 0.1, momentum 0.9, weight decay of 5 × 10−4. We trained the model with batch size
+128 for 250 epochs. For distillation experiments, we used SGD with learning rate 0.1, momentum 0.9,
+and weight decay 10−4. We trained the models for 350 epochs with batch size 64. For unstructured
+pruning, we used SGD with learning rate 10−3, momentum 0.9, and weight decay 10−4. We trained
+the models for 16 pruning iterations where a single iteration is of 30 epochs. A batch size of 64
+was used. For structured pruning, a one-shot pruning scheme of 60 epochs was used. The optimizer
+hyperparameters and batch size are identical to unstructured pruning. We used regularizer strength of
+100 for EWA and 50 for SWA and SSWA, across all compression methods.
+Apparatus and Runtime.
+Our experiments on PASCAL took around 100 seconds per epoch on a
+single machine equipped with 2 Intel(R) Xeon(R) CPU E5-2630 v4 CPUs and 4 NVIDIA Geforce
+TITAN Xp graphics cards.
+C.3
+Evaluation
+Given a pair of attribution maps from before (Mt) and after (Ms) compression, the cosine similarity
+is computed as follows:
+cos(θ) =
+Mt ∗Ms
+∥Ms∥∥Ms∥.
+The normalized ℓ2 distance between the attribution maps are evaluated as follows:
+ℓ2 distance =
+
+Ms
+Ms
+
+2
+−
+Mt
+Mt
+
+2
+
+2
+.
+To evaluate against ground truth segmentation labels, we use ROC-AUC and point accuracy provided
+by the pointing game [8]. Since segmentation labels are provided as 0’s and 1’s, it is possible to
+evaluate the quality of attribution maps as a binary classiﬁcation task. In this sense, we normalize
+the attribution maps to take values within [0, 1] interval and apply a decision threshold to record the
+accuracy. This process can be repeated with different thresholds to produce a ROC curve. Using
+this curve, we report the AUC of the ROC curve. The pointing game accuracy is measured in the
+following manner: if the spatial location of the maximum value of an attribution map is located within
+the segmentation mask, it is a hit. Otherwise, it is a miss. This process is repeated and averaged for
+the test samples.
+D
+More Examples
+Below, we provide visualizations of attribution maps for additional samples for extended qualitative
+assessment.
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+Figure 5: Attribution maps of a network before and after network compression. These ﬁgures are examples that
+the networks are predicting the correct label (airplane, sofa, cat, bird, airplane, cat, person, person, airplane,
+bottle) before and after compression but produce different attribution maps. The last column of examples
+comes from the network trained with knowledge distillation and our regularization. The results show that our
+regularization indeed preserves attribution maps.
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+Figure 6: Attribution maps of compressed networks with structured pruning trained with and without attribution
+preservation regularization. These examples also predict the correct label (person, horse, cow, train, bus, cat).
+Examples show that our approach preserves attribution maps.
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+0
+2 0
+4 0
+6 0
+8 0
+1 0 0
+2 0
+2 5
+3 0
+3 5
+4 0
+4 5
+5 0
+5 5
+6 0
+F 1 S c o r e ( %
+)
+%
+ p i x e l s r e m
+o v e d
+ R a n d o m
+ N a i v e - K D 
+ F u l l ( T e a c h e r )
+ O u r s ( S S W
+A )
+Figure 7: Evaluation of ROAR on knowledge distilled vgg16/4 network measured with a vgg-11 classiﬁer.
+Results show that the Grad-Cam maps are signiﬁcantly better at attributing than the random baseline. Also, we
+see that the network trained with our method achieves almost equal attribution performance in terms of ROAR.
+E
+Validation of Grad-Cam Maps as a Mean to Measure Attribution Quality
+Here, we conduct additional experiments to ascertain Grad-Cam’s capability to extract regions that
+are deemed important by the model. We additionally measure the perturbation metric, RemOve-And-
+Retrain (ROAR) [34], to evaluate how well the attribution maps from compressed networks explain
+the model behavior. To measure ROAR, attribution maps for the entire training data are extracted from
+the network undergoing the test. Then, the top-k pixels of an image ranked by the attribution map is
+removed. Finally, a separate classiﬁer is retrained on this perturbed dataset. If the attribution map
+was to accurately represent the importance of the pixels, the classiﬁer must exhibit lower predictive
+performance. We measure this metric on the full network, naively distilled network, and a network
+trained with our method. Random attribution was compared as a baseline. (a) As shown in Figure 7,
+all Grad-Cam perturbations (from different models) were able to lower the F1 score more than random
+perturbations, which veriﬁes that Grad-Cam indeed reﬂects a model’s decision-making process. (b)
+The student trained with our method scored almost on par with the full network. This indicates that
+the attributions (which reﬂect a model’s decision process) are indeed preserved by our method.
+18

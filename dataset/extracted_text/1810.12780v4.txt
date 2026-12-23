@@ -1,0 +1,1156 @@
+PAPER ID: 1810.12780v4
+NUMBER OF PAGES: 10
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Advancing PICO Element Detection in Biomedical
+Text via Deep Neural Networks
+Di Jin, Peter Szolovits
+Compter Science and Artiﬁcial Intelligence Laboratory
+Massachusetts Institute of Technology
+Cambridge, MA, 02139, USA
+jindi15,psz@mit.edu
+Abstract
+In evidence-based medicine (EBM), deﬁning a clinical question in terms of the
+speciﬁc patient problem aids the physicians to efﬁciently identify appropriate
+resources and search for the best available evidence for medical treatment. In order
+to formulate a well-deﬁned, focused clinical question, a framework called PICO is
+widely used, which identiﬁes the sentences in a given medical text that belong to
+the four components typically reported in clinical trials: Participants/Problem (P),
+Intervention (I), Comparison (C) and Outcome (O). In this work, we propose a novel
+deep learning model for recognizing PICO elements in biomedical abstracts. Based
+on the previous state-of-the-art bidirectional long-short term memory (biLSTM)
+plus conditional random ﬁeld (CRF) architecture, we add another layer of biLSTM
+upon the sentence representation vectors so that the contextual information from
+surrounding sentences can be gathered to help infer the interpretation of the current
+one. In addition, we propose two methods to further generalize and improve the
+model: adversarial training and unsupervised pre-training over large corpora. We
+tested our proposed approach over two benchmark datasets. One is the PubMed-
+PICO dataset, where our best results outperform the previous best by 5.5%, 7.9%,
+and 5.8% for P, I, and O elements in terms of F1 score, respectively. And for
+the other dataset named NICTA-PIBOSO, the improvements for P/I/O elements
+are 2.4%, 13.6%, and 1.0% in F1 score, respectively. Overall, our proposed deep
+learning model can obtain unprecedented PICO element detection accuracy while
+avoiding the need for any manual feature selection.
+1
+Introduction
+In evidence-based medicine (EBM), well formulated and structured documents and questions can
+help physicians efﬁciently identify appropriate resources and search for the best available evidence for
+medical treatment [Richardson et al., 1995]. In practice, clinical studies and questions always either
+explicitly or implicitly contain four aspects: Population/Problem (P), Intervention (I), Comparison
+(C) and Outcome (O), which are known as PICO elements. Using this structure to help with the
+information retrieval (IR) of medical evidence within a large medical citation database is popular and
+advantageous [Huang et al., 2006, Schardt et al., 2007, Boudin et al., 2010a]. However, accurately
+and efﬁciently extracting PICO elements from non-structured information such as a collection of
+medical abstracts is challenging.
+The PICO element detection process can be cast as a classiﬁcation task on the sentence or segment
+level. Previously there have been many studies that sought to develop algorithms for this problem. In
+earlier work, these studies used older machine learning techniques such as Naive Bayes (NB) [Huang
+et al., 2013], Random Forest (RF) [Boudin et al., 2010b], Support Vector Machine (SVM) [Hansen
+et al., 2008], Conditional Random Field (CRF) [Kim et al., 2011], and Multi-Layer Perceptron (MLP)
+[Huang et al., 2011, Hassanzadeh et al., 2014, Chabou and Iglewski, 2018]. All these methods
+heavily rely on careful collections of features including lexical features such as bag of words (BOW),
+synonyms and hypernyms, semantic features such as part-of-speech (POS) and named entities, and
+sequential features such as the relative position of each token. More recently, emerging deep Artiﬁcial
+Neural Network (ANN) architectures such as the bi-directional Long Short-Term Memory (bi-LSTM)
+Machine Learning for Health (ML4H) at NeurIPS 2019 - Extended Abstract
+arXiv:1810.12780v4  [cs.CL]  10 Nov 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+Figure 1: Model architecture. (A) Overall model architecture; (B) RNN/CNN based sentence encoder;
+(C) Transformer based sentence encoder.
+model have been adopted to further improve performance [Jin and Szolovits, 2018]. That model
+proposed to encode each sentence into a high-dimensiomal representation vector via a recurrent
+neural network (RNN) and then added a CRF module to optimize the label sequence. We call this the
+“bi-LSTM+CRF” architecture.
+Although the preliminary application of deep learning models has demonstrated superior performance
+compared with shallow machine learning models, there still remain abundant opportunities to enlarge
+this gap. In this work, we propose to signiﬁcantly boost the PICO element detection accuracy for
+deep learning models by exploiting two observations. On one hand, we deem the PICO detection
+process as a sequential sentence classiﬁcation problem, where structured predictions need to be made
+for each sentence in the text. In this scenario, the contextual information from surrounding sentences
+can be utilized to help infer the label of the current one. Therefore, based on the state-of-the-art
+(SOTA) “bi-LSTM+CRF” architecture, we stack another layer of bi-LSTM over the encoded sentence
+representation vectors to aggregate the features of surrounding sentences so that the output hidden
+state vectors carry not only the information of the current sentence but also that of adjacent sentences.
+On the other hand, deep learning models are prone to over-ﬁt over data of small size, resulting
+in unsatisfactory PICO element extraction performance compared with shallow machine learning
+models when training data is small. To remedy this issue, we adopted two strategies to enhance the
+generalization capability of our proposed model. One is to use adversarial and virtual adversarial
+training to regularize the model by stabilizing the classiﬁcation function [Miyato et al., 2016]. The
+other is to ﬁrst pre-train a language model using a large-scale bio-medical literature corpus and
+then ﬁne-tune on the targeted datasets, which is generally called inductive transfer learning. Both
+strategies can further boost the detection performance signiﬁcantly.
+With all these contributions, we are able to validate the superiority of deep learning models by ad-
+vancing the PICO element detection task to new SOTA performance by evaluation on two benchmark
+datasets. Speciﬁcally, for one dataset PubMed-PICO, the absolute improvement of F1 score for
+the three P/I/O elements are 5.5%, 7.9%, and 5.8% in terms of F1 score, respectively. And for the
+other one named NICTA-PIBOSO, the improvements for P/I/O elements are 2.4%, 13.6%, and 1.0%
+in F1 score, respectively. We hope such success of our proposed model can encourage the wider
+incorporation of deep learning models into the PICO framework in Evidence-Based Practice (EBP).
+2
+Methods
+2.1
+Model Architecture
+The model architecture is illustrated in Figure 1(A). It mainly consists of three modules: the sentence
+encoder, the sentence contextualization layer, and the label sequence optimization layer. Detailed
+functions of each module are described below:
+Sentence Encoder
+This layer takes as input a sequence of tokens and produces a vector s to encode
+this sequence. We proposed two ways to implement this encoder and they will be described in the
+next subsection.
+Sentence Contextualization
+So far, for a paragraph or document consisting of a sequence of
+sentences, we have obtained a sequence of vectors h′1:L (h′ ∈Rdhd), each of which corresponds
+to a sentence. In this step, these vectors are further processed by a bi-LSTM layer, so that we can
+contextualize each sentence vector with the information from surrounding sentences. Each of these
+contextualized vectors is subsequently input to a feed-forward neural network with only one hidden
+layer to get the corresponding probability vector r ∈Rl, which represents the probability that this
+sentence belongs to each label, where l is the number of labels.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+Label Sequence Optimization Layer
+We ﬁnally use a CRF module to optimize the sequence of
+labels [Collobert et al., 2011]. It can model the dependencies between subsequent labels so that some
+unlikely label sequences can be avoided.
+2.2
+Sentence Encoders
+We propose two kinds of sentence encoders, each of which has its pros and cons. The ﬁrst one is
+based on CNN or RNN models and is trained from random initialization. The other is based on the
+Transformer architecture [Vaswani et al., 2017] and it is ﬁrst pre-trained over a large text corpus via
+the language modeling task and then ﬁne-tuned to the target datasets. Overall, the latter encoder
+outperforms the former one but it contains many more parameters and takes a much longer time for
+the pre-training step. Details of these two encoders are elaborated in the Appendix A.1.
+3
+Experiments
+3.1
+Datasets
+Two datasets were used in this work, described below, whose statistics are summarized in Table A2.
+PubMed-PICO
+This dataset is the benchmark dataset from [Jin and Szolovits, 2018].1 One typical
+data example is shown in Table A1.
+NICTA-PIBOSO
+This corpus was extracted by the authors of [Kim et al., 2011].2
+3.2
+Experimental Settings
+Ten-fold cross-validation was used to report the ﬁnal performance results, where we divided the full
+dataset into 10 folds and iteratively used one fold as the development set, one as the test set and
+the rest as the train set. We report the results using the standard class-based (or micro) precision,
+recall and F1 scores. The test set was always evaluated at the highest development set performance.
+This enables us to provide a clear view of the behaviour of the classiﬁer in each class, in addition to
+comparing our results to prior approaches. For NICTA-PIBOSO dataset, we use the complete “6-way”
+PIBOSO scheme.
+The key hyperparameters for the model architecture with the RNN/CNN based sentence encoder
+are tuned on the development set and summarized in Table A3 . Since the dataset sizes of the two
+dataset differ a lot, we obtained different optimal hyperparameter settings for them. Especially we
+found RNN works better than CNN for the PubMed-PICO dataset while CNN performs better for the
+NICTA-PIBOSO dataset.
+4
+Results
+4.1
+PubMed-PICO Dataset
+Table 1 summarizes the performance results of our proposed model for the PubMed-PICO dataset
+by comparing with previous results. In this table, the previously published methods for comparison
+include LR, MLP, CRF, and BiLSTM+CRF, which are all from Jin and Szolovits [2018]. For
+our proposed model, there are several variants: the baseline is our proposed architecture based on
+the RNN/CNN sentence encoder as illustrated in Figure 1 without either adversarial training or
+virtual adversarial training; “Adv.” and “V-Adv.” mean that, based on the same architecture, we
+further use adversarial training or virtual adversarial training when training the model, respectively;
+“Adv.+V-Adv.” means that we use both adversarial training methods, and the unlabeled data for
+virtual adversarial training are all coming from the original training data; since the virtual adversarial
+training does not require the data to be labeled, based on the same architecture plus both adversarial
+training methods, we experimented on adding more unlabeled data by randomly extracting some
+unannotated abstracts from the PubMed website (we have made sure they do no overlap with the
+original dataset), and the three numbers “20,000”, “100,000”, and “200,000” mean the number of
+unannotated abstracts we used for virtual adversarial training; ﬁnally “’BioBERT” means that we
+change the sentence encoder to BERT and pre-train it over the bio-medical literature corpora.
+As we can see from Table 1, our baseline model improves by a large margin compared with all
+previous methods for all three P/I/O elements. Especially for the I element, which performs the worst
+among the three labels, the absolute increase in F1 score is the highest, reaching 5%. The major
+1https://github.com/jind11/PubMed-PICO-Detection
+2https://github.com/jind11/NICTA-PIBOSO-Dataset
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+change between the baseline model and the previous “BiLSTM+CRF” architecture is the addition
+of the sentence contextualization layer, which indicates that the contextual information extracted by
+the newly added upper layer of bi-LSTM from surrounding sentences is very helpful for the PICO
+element extraction, especially for the I element.
+Furthermore, when we adopt adversarial training while optimizing the baseline model, the absolute
+increases in F1 score for all three P/I/O elements are around 1%, which demonstrates the effectiveness
+of adversarial training as a means of regularization. On the other hand, the improvement brought by
+virtual adversarial training is not as much as adversarial training, which could be because the loss
+of virtual adversarial training is calculated in an unsupervised way and thus is not speciﬁc to this
+task. However, when we combine the adversarial and virtual adversarial training, we can achieve a
+larger improvement than using either alone, indicating that these two techniques can complement
+each other. And with both adversarial training strategies, the absolute improvements of F1 score for
+the three P/I/O labels are 4.3%, 6.8%, and 5.0%, respectively.
+Table 1: Performance of the PubMed-PICO dataset in terms of precision (p), recall (r) and F1 on the
+test set (average value based on 10-fold cross validation). Best results over all models are marked in
+bold font and best results over the RNN/CNN based models are marked with underlines.
+Models
+P-element (%)
+I-element (%)
+O-element (%)
+p
+r
+F1
+p
+r
+F1
+p
+r
+F1
+LR
+66.9
+68.5
+67.7
+55.6
+55.0
+55.3
+65.4
+67.0
+66.2
+MLP
+77.8
+74.1
+75.8
+64.3
+65.9
+64.9
+73.8
+77.9
+75.8
+CRF
+82.2
+77.5
+79.8
+67.8
+70.3
+69.0
+76.0
+76.3
+76.2
+BiLSTM+CRF
+87.8
+83.4
+85.5
+72.7
+81.3
+76.7
+81.1
+85.3
+83.1
+Ours–Baseline
+90.0
+86.6
+88.3
+79.6
+84.0
+81.7
+85.5
+87.8
+86.6
+Ours–Adv.
+90.5
+88.0
+89.2
+81.8
+84.3
+83.0
+85.8
+89.7
+87.7
+Ours–V-Adv.
+90.2
+87.8
+89.0
+80.7
+83.3
+81.9
+86.3
+88.6
+87.4
+Ours–Adv.+V-Adv.
+91.7
+88.1
+89.8
+82.4
+84.6
+83.5
+87.0
+89.4
+88.1
+Ours–20,000
+92.2
+87.7
+89.9
+82.1
+84.8
+83.4
+86.4
+89.9
+88.0
+Ours–100,000
+92.0
+88.1
+90.0
+83.8
+83.5
+83.6
+86.8
+89.9
+88.3
+Ours–200,000
+92.0
+87.8
+89.9
+83.0
+85.1
+84.0
+86.7
+90.0
+88.4
+Ours–BioBERT
+92.8
+89.2
+91.0
+84.1
+85.0
+84.6
+88.0
+89.8
+88.9
+4.2
+NICTA-PIBOSO Dataset
+For the NICTA-PIBOSO dataset, when comparing with previous methods, we found that some of
+them tested their methods over the ofﬁcial split test set while others used 10 fold cross-validation.
+Therefore, for fair and comprehensive comparison, we tested our model over both data split schemes
+and reported the results in Table 2a and Table 2b, respectively. To be noted, since this dataset is
+small, there exists high variance for the results of different runs, therefore we report the average
+results after ﬁve independent runs for Table 2a. By glancing at both tables, we see that overall our
+proposed models outperform previous works signiﬁcantly, especially for “population”, “intervention”,
+“background”, and “study design” labels. For example, for the “intervention” label, in the ofﬁcial
+split, our best F1 score exceeds previous SOTA result by 27.8% in absolute value, while in the
+cross-validation, the gap between our highest F1 score and the previous highest is 13.6%. Such
+signiﬁcant improvements clearly contradict the meme that deep learning models are not good for
+small datasets and even perform worse than some simple and shallow machine learning models in
+such cases. To be mentioned, our models never used the section headings that are provided in the
+structured abstracts of the dataset as features while most previous works did so. Actually, such section
+heading information does boost the detection performance signiﬁcantly due to the high correlation
+between ground truths and section headings [Kim et al., 2011, Verbeke et al., 2012]. Our models
+do not rely on such information that is only available in structured abstracts but still achieve SOTA
+performance, which highlights the superiority of our methods.
+Table 2: Performance of the NICTA-PIBOSO dataset.
+(a) Performance of the NICTA-PIBOSO dataset for
+ofﬁcial train/test split in terms of F1 on the test set. P, I,
+O, B, SD represent population, intervention, outcome,
+background, study design labels, respectively.
+Model
+P (%)
+I (%)
+O (%)
+B (%)
+SD (%)
+Other (%)
+Marco Lui [Lui, 2012]
+58.0
+34.0
+89.0
+80.0
+59.0
+85.0
+A_MQ [Amini et al., 2012]
+51.0
+35.0
+86.0
+78.0
+58.0
+84.0
+Dernoncourt et al. [2016]
+59.2
+36.5
+89.1
+80.3
+62.1
+60.2
+Ours–Baseline
+65.2
+55.3
+89.0
+82.1
+77.8
+62.2
+Ours–Adv.
+66.1
+56.8
+90.0
+84.0
+81.4
+66.1
+Ours–V-Adv.
+65.8
+48.5
+89.3
+82.6
+80.9
+63.5
+Ours–Adv.+V-Adv.
+67.7
+57.6
+90.4
+84.1
+82.2
+66.3
+Ours–20,000
+66.9
+50.2
+90.4
+83.9
+82.4
+67.1
+Ours–100,000
+66.3
+52.6
+90.4
+83.8
+81.6
+67.6
+Ours–200,000
+66.7
+55.5
+90.1
+83.3
+78.2
+67.5
+Ours–BioBERT
+74.6
+64.3
+90.9
+85.0
+80.0
+72.7
+(b) Performance of the NICTA-PIBOSO dataset for 10
+fold cross-validation in terms of F1 on the test set. P, I,
+O, B, SD represent population, intervention, outcome,
+background, study design labels, respectively.
+Model
+P (%)
+I (%)
+O (%)
+B (%)
+SD (%)
+Other (%)
+Kim et al. [2011]
+47.4
+16.2
+81.9
+74.6
+22.3
+45.3
+Verbeke et al. [2012]
+28.0
+20.7
+84.7
+81.2
+24.5
+53.7
+Sarker et al. [2013]
+52.6
+34.7
+85.8
+80.2
+56.8
+66.5
+Chabou and Iglewski [2018]
+73.0
+43.0
+90.0
+–
+–
+–
+Ours–Baseline
+66.1
+50.9
+89.4
+81.4
+71.6
+66.5
+Ours–Adv.
+68.1
+51.2
+90.5
+83.8
+79.2
+67.1
+Ours–V-Adv.
+66.2
+47.7
+89.7
+82.1
+72.8
+67.6
+Ours–Adv.+V-Adv.
+69.8
+53.2
+90.2
+84.0
+72.9
+67.0
+Ours–20,000
+68.7
+51.7
+90.6
+84.2
+74.2
+67.9
+Ours–100,000
+69.6
+52.0
+90.8
+83.4
+73.4
+68.9
+Ours–200,000
+70.3
+50.9
+90.1
+83.4
+71.5
+68.3
+Ours–BioBERT
+75.4
+56.6
+91.0
+83.9
+77.1
+72.1
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+References
+W Scott Richardson, Mark C Wilson, Jim Nishikawa, and Robert SA Hayward. The well-built clinical question:
+a key to evidence-based decisions. ACP journal club, 123(3):A12–A12, 1995.
+Xiaoli Huang, Jimmy Lin, and Dina Demner-Fushman. Evaluation of pico as a knowledge representation for
+clinical questions. In AMIA annual symposium proceedings, volume 2006, page 359. American Medical
+Informatics Association, 2006.
+Connie Schardt, Martha B Adams, Thomas Owens, Sheri Keitz, and Paul Fontelo. Utilization of the pico
+framework to improve searching pubmed for clinical questions. BMC medical informatics and decision
+making, 7(1):16, 2007.
+Florian Boudin, Lixin Shi, and Jian-Yun Nie. Improving medical information retrieval with pico element
+detection. In European Conference on Information Retrieval, pages 50–61. Springer, 2010a.
+Ke-Chun Huang, I-Jen Chiang, Furen Xiao, Chun-Chih Liao, Charles Chih-Ho Liu, and Jau-Min Wong. Pico
+element detection in medical text without metadata: Are ﬁrst sentences enough? Journal of biomedical
+informatics, 46(5):940–946, 2013.
+Florian Boudin, Jian-Yun Nie, Joan C Bartlett, Roland Grad, Pierre Pluye, and Martin Dawes. Combining
+classiﬁers for robust pico element detection. BMC medical informatics and decision making, 10(1):29, 2010b.
+Marie J Hansen, Nana Ø Rasmussen, and Grace Chung. A method of extracting the number of trial participants
+from abstracts describing randomized controlled trials. Journal of Telemedicine and Telecare, 14(7):354–358,
+2008.
+Su Nam Kim, David Martinez, Lawrence Cavedon, and Lars Yencken. Automatic classiﬁcation of sentences to
+support evidence based medicine. In BMC bioinformatics, volume 12, page S5. BioMed Central, 2011.
+Ke-Chun Huang, Charles Chih-Ho Liu, Shung-Shiang Yang, Furen Xiao, Jau-Min Wong, Chun-Chih Liao, and
+I-Jen Chiang. Classiﬁcation of pico elements by text features systematically extracted from pubmed abstracts.
+In Granular Computing (GrC), 2011 IEEE International Conference on, pages 279–283. IEEE, 2011.
+Hamed Hassanzadeh, Tudor Groza, and Jane Hunter. Identifying scientiﬁc artefacts in biomedical literature:
+The evidence based medicine use case. Journal of biomedical informatics, 49:159–170, 2014.
+Samir Chabou and Michal Iglewski. Combination of conditional random ﬁeld with a rule based method in the
+extraction of pico elements. BMC medical informatics and decision making, 18(1):128, 2018.
+Di Jin and Peter Szolovits. Pico element detection in medical text via long short-term memory neural networks.
+In Proceedings of the BioNLP 2018 workshop, pages 67–75, 2018.
+Takeru Miyato, Andrew M Dai, and Ian Goodfellow. Adversarial training methods for semi-supervised text
+classiﬁcation. arXiv preprint arXiv:1605.07725, 2016.
+Ronan Collobert, Jason Weston, Léon Bottou, Michael Karlen, Koray Kavukcuoglu, and Pavel Kuksa. Natural
+language processing (almost) from scratch. Journal of Machine Learning Research, 12(Aug):2493–2537,
+2011.
+Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez, Łukasz Kaiser,
+and Illia Polosukhin. Attention is all you need. In Advances in Neural Information Processing Systems, pages
+5998–6008, 2017.
+Mathias Verbeke, Vincent Van Asch, Roser Morante, Paolo Frasconi, Walter Daelemans, and Luc De Raedt. A
+statistical relational learning approach to identifying evidence based medicine categories. In Proceedings
+of the 2012 Joint Conference on Empirical Methods in Natural Language Processing and Computational
+Natural Language Learning, pages 579–589. Association for Computational Linguistics, 2012.
+Marco Lui. Feature stacking for sentence classiﬁcation in evidence-based medicine. In Proceedings of the
+Australasian Language Technology Association Workshop 2012, pages 134–138, 2012.
+Iman Amini, David Martinez, Diego Molla, et al. Overview of the alta 2012 shared task. 2012.
+Franck Dernoncourt, Ji Young Lee, and Peter Szolovits. Neural networks for joint sentence classiﬁcation in
+medical paper abstracts. arXiv preprint arXiv:1612.05251, 2016.
+Abeed Sarker, Diego Mollá-Aliod, Cecile Paris, et al. An approach for automatic multi-label classiﬁcation of
+medical sentences. 2013.
+Tomas Mikolov, Ilya Sutskever, Kai Chen, Greg S Corrado, and Jeff Dean. Distributed representations of
+words and phrases and their compositionality. In Advances in neural information processing systems, pages
+3111–3119, 2013.
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+Jeffrey Pennington, Richard Socher, and Christopher Manning. Glove: Global vectors for word representation.
+In Proceedings of the 2014 conference on empirical methods in natural language processing (EMNLP), pages
+1532–1543, 2014.
+Piotr Bojanowski, Edouard Grave, Armand Joulin, and Tomas Mikolov. Enriching word vectors with subword
+information. arXiv preprint arXiv:1607.04606, 2016.
+Yoon Kim. Convolutional neural networks for sentence classiﬁcation. arXiv preprint arXiv:1408.5882, 2014.
+Zichao Yang, Diyi Yang, Chris Dyer, Xiaodong He, Alex Smola, and Eduard Hovy. Hierarchical attention
+networks for document classiﬁcation. In Proceedings of the 2016 Conference of the North American Chapter
+of the Association for Computational Linguistics: Human Language Technologies, pages 1480–1489, 2016.
+Zhouhan Lin, Minwei Feng, Cicero Nogueira dos Santos, Mo Yu, Bing Xiang, Bowen Zhou, and Yoshua Bengio.
+A structured self-attentive sentence embedding. arXiv preprint arXiv:1703.03130, 2017.
+Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. Bert: Pre-training of deep bidirectional
+transformers for language understanding. arXiv preprint arXiv:1810.04805, 2018.
+Jinhyuk Lee, Wonjin Yoon, Sungdong Kim, Donghyeon Kim, Sunkyu Kim, Chan Ho So, and Jaewoo Kang.
+Biobert: pre-trained biomedical language representation model for biomedical text mining. arXiv preprint
+arXiv:1901.08746, 2019.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+A
+Appendix
+Table A1: A typical example of the PubMed-PICO dataset with sentences and their corresponding
+annotated labels. The PMID of this abstract is 28449281.
+Labels
+Sentences
+A
+[...] The aims of the trial were to test for differences between standard 1-and 0.5-mg
+doses (both twice daily during 8weeks) in (1) abstinence, (2) adherence and (3) side
+effects.
+M
+Open-label randomized parallel-group controlled trial with 1-year follow-up. [...]
+Stop-Smoking Clinic of the Virgen Macarena University Hospital in Seville, Spain.
+P
+The study comprised smokers (n=484), 59.5% of whom were men with a mean age
+of 50.67years and a smoking history of 37.5 pack-years.
+I
+Participants were randomized to 1mg (n=245) versus 0.5mg (n=239) and received
+behavioural support, which consisted of a baseline visit and six follow-ups during
+1year.
+O
+The primary outcome was continuous self-reported abstinence during 1year, with
+biochemical veriﬁcation. [...] Also measured were baseline demographics, medical
+history and smoking characteristics.
+R
+Abstinence rates at 1year were 46.5% with 1mg versus 46.4% with 0.5mg [odds ratio
+(OR)=0.997; 95% conﬁdence interval (CI) = 0.7-1.43; P=1.0]; [...]
+C
+There appears to be no difference in smoking cessation effectiveness between 1mg
+and 0.5mg varenicline, [...].
+A.1
+Sentence Encoder
+A.1.1
+RNN/CNN Based
+As shown in Figure 1(B), given a sentence comprising T words, the RNN/CNN based sentence encoder ﬁrst
+maps each word to a real-valued vector e as its lexical-semantic representation. Word representations are
+encoded by the column vector in the embedding matrix W word ∈Rdw×|V |, where dw is the dimension of the
+word vector and V is the vocabulary of the dataset. Each column W word
+i
+∈Rdw is the word embedding vector
+for the ith word in the vocabulary. The word embeddings W word can be pre-trained on large unlabeled datasets
+using unsupervised algorithms such as word2vec [Mikolov et al., 2013], GloVe [Pennington et al., 2014] and
+fastText [Bojanowski et al., 2016].
+Then the sequence of embedding vectors is processed by a bi-directional RNN (bi-RNN) or CNN layer, similar
+to the ones used in the text classiﬁcation before [Kim, 2014]. Whether to use RNN or CNN depends on the
+dataset size. This layer outputs a sequence of hidden state vectors h1:T (h ∈Rdhs ) with each hidden state
+corresponding to a word. To obtain a single vector to represent the sentence, attentive pooling or self attention
+[Yang et al., 2016, Lin et al., 2017] is used to aggregate the sequence of hidden state vectors into one. Detailed
+equations are expressed below:
+ui = tanh(Wshi + bs), αi =
+exp(u⊤
+i us)
+P
+j exp(u⊤
+j us), s =
+X
+i
+αihi,
+(1)
+where hi is the hidden state vector of the i-th token produced by the sentence encoder, us ∈Rda is the token
+level context vector used to measure the relevance or importance of each token with respect to the whole sentence,
+Ws is a weight matrix, and bs is a bias vector.
+A = softmax(Us tanh(WsH + bs)),
+(2)
+S = AHT ,
+(3)
+where H = [h1
+h2
+· · ·
+hT ] ∈Rdhs×T , Ws ∈Rda×dhs is the transformation matrix for soft alignment,
+bs ∈Rda is the bias vector, Us ∈Rr×da is the token level context matrix used to measure the relevance or
+importance of each token with respect to the whole sentence, softmax is performed along the second dimension
+of its input matrix, and A ∈Rr×T is the attention matrix.
+Here each row of Us is a context vector us ∈Rda and it is expected to reﬂect an aspect or component of the
+semantics of a sentence. To represent the overall semantics of the sentence, we use multiple context vectors
+to focus on different parts of this sentence. Finally, the sentence encoding vector s ∈Rrdhs is obtained by
+reshaping the matrix S into a vector.
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+Adversarial Training
+Deep learning models always suffer from over-ﬁtting, which calls for the fast
+development of various regularization methods to combat this issue. Here, we apply adversarial and virtual
+adversarial training as an effective way to regularize the classiﬁer by adding small perturbations to the embeddings
+while training, as in [Miyato et al., 2016]. For this, we ﬁrst normalize the embeddings so that the embeddings
+and perturbations are on a similar scale, as shown below:
+¯ek = ek −E(e)
+p
+Var(e)
+, E(e) =
+|V |
+X
+j=1
+fjej, Var(e) =
+|V |
+X
+j=1
+fj(ej −E(e))2,
+(4)
+where fi is the frequency of the i-th word based on the statistics of training samples.
+We denote the concatenation of a sequence of word embedding vectors [¯e(1), ¯e(2), ..., ¯e(T )] as ¯s (this sequence
+can be a sentence or paragraph), and the model conditional probability of the gold label y on ¯s as p(y|¯s; θ)
+given the current model parameters θ. Then the adversarial perturbation radv is calculated using the following
+equation:
+radv = −ϵ1
+g
+∥g∥2 where g = ∇¯s log p(y|¯s; θ),
+(5)
+where ϵ1 controls the scale of the l2-norm of the perturbation. To make the classiﬁer robust to adversarial
+perturbation, we add the adversarial loss to the original classiﬁcation loss, which is deﬁned by:
+Ladv(θ) = −1
+N
+N
+X
+n=1
+log p(yn|¯sn + radv,n; θ),
+(6)
+where N is the number of labeled samples.
+For virtual adversarial training, we calculate the following approximated virtual adversarial perturbation:
+rv-adv = ϵ2
+g
+∥g∥2 where g = ∇¯s+dKL
+
+p(·|¯s; θ)∥p(·|¯s + d; θ)
+
+,
+(7)
+where d is a small random vector, and KL[p∥q] stands for the KL divergence between probability distributions p
+and q. Then the virtual adversarial loss is deﬁned as:
+Lv-adv(θ) = −1
+N ′
+N′
+X
+n=1
+KL
+
+p(·|¯sn; θ)∥p(·|¯sn + rv-adv,n; θ)
+
+,
+(8)
+where N ′ is the number of both labeled and unlabeled samples since labels are not needed to calculate the virtual
+adversarial loss.
+When applying adversarial training, the overall loss function is deﬁned as:
+L(θ) = LCE(θ) + λ1Ladv(θ) + λ2Lv-adv(θ),
+(9)
+where λ1 and λ2 are the coefﬁcients to scale the contributions of adversarial training losses.
+A.1.2
+Transformer Based
+Another sentence encoder we investigate is based on the transformer architecture [Vaswani et al., 2017], which is
+illustrated in Figure 1(C). Its success partially owes to its long-sequence processing capability, where the hidden
+state vector for any token contains the context information of any other token in the sequence even though the
+distance between the two may be very long. The other important reason is its combined use with inductive
+transfer learning, which ﬁrst pre-trains a model over large datasets in a supervised or unsupervised way and then
+ﬁne-tunes it on the targeted dataset. The induction of knowledge from the large datasets to the small targeted
+dataset can help generalize the deep models.
+Speciﬁcally, in this work, we pre-train a masked language model, named BERT [Devlin et al., 2018], whose
+model architecture is a multi-layer bidirectional Transformer encoder [Vaswani et al., 2017] as shown in
+Figure 1(C). BERT was ﬁrst pre-trained on English Wikipedia and BooksCorpus which contain around 3.3
+Billion tokens and then over a large corpus combining PubMed abstracts and PubMed Central (PMC) full-text
+articles consisting of around 18 billion tokens [Lee et al., 2019]. The pre-training and ﬁne-tuning are implemented
+without supervision, by combining two tasks: one is to predict randomly masked words in a sequence from a
+bidirectional language model, and the other is a binarized next-sentence prediction task where in two selected
+text sentences, the model is made to predict whether the latter one is the next sentence to the former one.
+We use this pre-trained BERT as a sentence encoder and extract the output high-dimensional vector corresponding
+to the ﬁrst token as the representation vector for this sequence. The parameters of the BERT sentence encoder
+are updated together with the other parts of the whole model during the training phase.
+A.2
+Discussion
+A.2.1
+BERT Pre-training Corpora
+The original BERT sentence encoder was pre-trained using the corpora in the general domain including Wikipedia
+and BooksCorpus [Devlin et al., 2018]. In general, the semantic and syntactic closeness between the pre-training
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+Table A2: Data statistics. “No.” indicates the
+number of sentences; “C.K.” means Cohen’s
+Kappa coefﬁcient.
+PubMed-PICO
+No.
+PIBOSO
+No.
+C.K.
+Aim
+39073
+Background
+2557
+0.70
+Population
+27695
+Population
+812
+0.63
+Intervention
+24602
+Intervention
+690
+0.61
+Outcome
+32525
+Outcome
+2240
+0.71
+Method
+57754
+Study Design
+233
+0.41
+Results
+94133
+Other
+3396
+0.67
+Conclusion
+44186
+-
+-
+-
+Table A3:
+Key hyperparameters for the
+RNN/CNN based sentence encoder architecture.
+Hyperparameter
+PubMed-PICO
+PIBOSO
+sentence encoder
+RNN
+CNN
+CNN ﬁlter sizes
+–
+2,3,4
+dhs
+100
+150
+da
+400
+50
+dhd
+100
+200
+dropout
+0.2
+0.4
+ϵ1
+8
+4
+ϵ2
+4
+4
+λ1
+0.2
+0.3
+λ2
+0.05
+0.3
+corpora and target datasets can affect the ﬁne-tuning performance. Therefore we extended the pre-training
+corpora to include the PubMed abstracts and PMC full text articles, the source of the two datasets used in this
+work. Table A4 compares the PICO element detection performance before and after extending the pre-training
+corpora. In this table, BERT model means the BERT sentence encoder is pre-trained only over Wikipedia and
+BooksCorpus, while BioBERT means the pre-trained corpus is the combination of the aforementioned ones and
+PubMed abstracts and full articles. As can be seen, the improvements brought by closer pre-training corpora
+exist for all labels, and when the dataset is small, for example the NICTA-PIBOSO, the increment of F1 score is
+more dramatic. Most strikingly, for instance, BioBERT almost doubles the F1 score for the “I” element in the
+NICTA-PIBOSO dataset compared with BERT.
+Table A4: Comparison of PICO element detection performance. F1 score is reported after 10 folds
+cross-validation for both datasets. P, I, O, A, M, R, C, B, and SD represent population, intervention,
+outcome, aim, method, result, conclusion, background, and study design labels, respectively. Dataset
+PubMed is PubMed-PICO and NICTA is NICTA-PIBOSO.
+Dataset
+Model
+P (%)
+I (%)
+O (%)
+A (%)
+M (%)
+R (%)
+C (%)
+PubMed
+BERT
+90.2
+83.7
+88.0
+98.7
+90.4
+97.3
+96.7
+BioBERT
+91.0
+84.6
+88.9
+98.8
+91.3
+97.4
+97.0
+Dataset
+Model
+P (%)
+I (%)
+O (%)
+B (%)
+SD (%)
+Other (%)
+NICTA
+BERT
+72.9
+27.8
+90.8
+83.9
+62.1
+69.8
+BioBERT
+75.4
+56.6
+91.0
+83.9
+77.1
+72.1
+A.2.2
+Error Analysis
+In order to gain a deeper understanding of the errors made by our method, we have compiled corresponding
+confusion matrices for the BERT based sentence encoder on the test set of both datasets, which are summarized
+in Tables A5a and A5b.
+Table A5: Confusion Matrix.
+(a) Confusion matrix for the PubMed-PICO dataset. A,
+M, P, I, O, R and C represent aim, methods, population,
+intervention, outcome, results, and conclusion. Rows
+are true labels while columns are predicted labels.
+A
+M
+P
+I
+O
+R
+C
+A
+3879
+22
+0
+5
+11
+1
+0
+M
+16
+5185
+109
+263
+192
+15
+0
+P
+13
+130
+2456
+85
+33
+34
+3
+I
+7
+203
+47
+2096
+94
+11
+1
+O
+4
+121
+19
+55
+2921
+85
+13
+R
+0
+14
+15
+6
+52
+9344
+99
+C
+0
+0
+0
+0
+4
+127
+4315
+(b) Confusion matrix for the NICTA-PIBOSO dataset.
+B, P, I, O, S, and Ot represent background, population,
+intervention, outcome, study, and other.
+B
+P
+I
+O
+S
+Ot
+B
+440
+3
+1
+20
+1
+25
+P
+6
+48
+0
+1
+1
+13
+I
+4
+1
+31
+5
+0
+20
+O
+66
+5
+4
+842
+0
+31
+S
+3
+0
+0
+0
+17
+1
+Ot
+34
+12
+10
+45
+2
+200
+By looking at Table A5a, we ﬁnd that the most confusion for all P/I/O labels in the PubMed-PICO dataset
+comes from the “Method” label, which makes sense because in terms of a broader rhetorical structure of an
+abstract, P/I/O elements can all be categorized into the “Method” group. In other words, P/I/O elements can be
+deemed as speciﬁc subsections of an upper “Method” section. The second major confusion sources for P, I and
+O elements are I, O and Results, respectively. These confusions are also reasonable since there are some cases
+where these labels are ambiguous. For example, as shown in Table A6, two sentences from the PubMed abstract
+“28592575” belong to the “intervention” label as ground truth but are predicted as “outcome”. By looking at
+these two sentences, it is indeed ambiguous which label they should be categorized into. There are also two
+other smaller error sources: 1. In some cases, the ground truth is erroneous; 2. The CRF module at the top of our
+model would cause some friction to the transition between different subsequent labels, that is, the CRF module
+prefers to outputting the same label as the former one for two subsequent predictions. These two scenarios are
+exempliﬁed by the PubMed abstract “28831814” in Table A6. The sentence “Early intervention: Cool Little
+Kids parenting group programme was implemented.” should belong to the “intervention” label but the ground
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+Table A6: Error examples for the PubMed-PICO dataset.
+PubMed ID
+True Label
+Prediction
+Sentence
+28592575
+Intervention
+Outcome
+Anthropomorphic data and blood parameters were collected
+from our electronic chart programme.
+Intervention
+Outcome
+Water Cr and V data were obtained from the Ontario Water
+(Stream) Quality Monitoring Network .
+28831814
+Population
+Intervention
+Early intervention: Cool Little Kids parenting group pro-
+gramme was implemented.
+Population
+Intervention
+Primary outcomes: the primary outcomes were child DSM-IV
+anxiety disorders (assessor blind) and internalising problems.
+Outcome
+Intervention
+The secondary outcomes were parenting practices and parent
+mental health.
+Table A7: Error examples for the NICTA-PIBOSO dataset.
+True Label
+Prediction
+Sentence
+Other
+Intervention A medical, surgical, and rehabilitation ward were each randomly
+assigned to each arm.
+Intervention
+Other
+Two oligonucleotides probes for each CYP1A1 polymorphic site
+were designed and labeled with digoxigenin.
+Other
+Outcome
+At one month’s follow-up, 42 patients had maintained sinus
+rhythm (group A), and 20 had relapsed into atrial ﬁbrillation
+(group B).
+Outcome
+Other
+Internal consistency and convergent and divergent validity were
+established .
+Population
+Other
+Subjects were 24 hemiparetics within 13 months of a stroke ,
+unselected for contracture or spasticity.
+Other
+Population
+One hundred and forty-four were followed up at approximately
+six months, 83 at 12 months, and 71 at 24 months posttrauma.
+truth is “population”, which is because the ground truth is compiled from the section headings and when the
+authors were writing the structured abstracts, some errors could happen for the headings. On the other hand, the
+following two sentences in the same abstract should be “outcomes”, but the CRF module prefers the model to
+output the same labels as the previous label, which is “intervention”.
+For the confusion matrix of NICTA-PIBOSO dataset at Table A5b, we observe that the major confusion source
+for all labels is the “other” label, which emerges when the sentence cannot be categorized into any other labels.
+Such a miscellaneous label could potentially carry some properties of all other labels, thus leading to much
+confusion, which is exempliﬁed by Table A7. From this table, we see that there is indeed much confusion
+between the “other” label and P/I/O elements.
+10

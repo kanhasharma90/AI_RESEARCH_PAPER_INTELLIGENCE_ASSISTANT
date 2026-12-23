@@ -1,0 +1,2080 @@
+PAPER ID: 2010.00684v2
+NUMBER OF PAGES: 26
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Towards Scalable Bayesian Learning of Causal DAGs
+Jussi Viinikka
+Department of Computer Science
+University of Helsinki
+jussi.viinikka@helsinki.fi
+Antti Hyttinen
+HIIT & Departiment of Computer Science
+University of Helsinki
+antti.hyttinen@helsinki.fi
+Johan Pensar
+Department of Mathematics
+University of Oslo
+johanpen@math.uio.no
+Mikko Koivisto
+Department of Computer Science
+University of Helsinki
+mikko.koivisto@helsinki.fi
+Abstract
+We give methods for Bayesian inference of directed acyclic graphs, DAGs, and the
+induced causal effects from passively observed complete data. Our methods build
+on a recent Markov chain Monte Carlo scheme for learning Bayesian networks,
+which enables efﬁcient approximate sampling from the graph posterior, provided
+that each node is assigned a small number K of candidate parents. We present
+algorithmic techniques to signiﬁcantly reduce the space and time requirements,
+which make the use of substantially larger values of K feasible. Furthermore,
+we investigate the problem of selecting the candidate parents per node so as to
+maximize the covered posterior mass. Finally, we combine our sampling method
+with a novel Bayesian approach for estimating causal effects in linear Gaussian
+DAG models. Numerical experiments demonstrate the performance of our methods
+in detecting ancestor–descendant relations, and in causal effect estimation our
+Bayesian method is shown to outperform previous approaches.
+1
+Introduction
+Bayesian learning of graphical models aims at assigning any event of interest a posterior probability
+given observed data over the variables. In causal directed acylic graph (DAG) models, examples of
+such events include presence of a causal path between two variables and the total causal effect of one
+variable on another. While the posterior of the former event is quantiﬁed by a single number, the latter
+is represented by a distribution. The Bayesian approach is particularly attractive in the causal setting
+due to its ability to properly account for the often non-negligible uncertainty in the inferred causal
+structure. In comparison, non-Bayesian structure learning methods are more limited in this aspect, as
+they typically return a single DAG, or Markov equivalence class, without any associated measure
+of uncertainty. In the case of linear Gaussian models, the prospects of the Bayesian approach have
+recently been demonstrated [31, 2], showing an improved estimation accuracy over the original non-
+Bayesian IDA method [22] and some of its later variants. However, the power of Bayesian learning
+stems from model averaging which unfortunately has appeared to be computationally intractable in
+the combinatorial space of DAGs. Hence, the currently existing and provably accurate algorithms are
+feasible only with up to around 25 variables [14, 39, 37, 31], and algorithms with somewhat looser
+accuracy guarantees to several dozens of variables [20].
+There have been several attempts to scale up Bayesian learning of graphical models using Markov
+chain Monte Carlo (MCMC). The ﬁrst methods simulated a Markov chain on the space of DAGs by
+applying edge operations (add, remove, and reverse edge), yielding a sample of DAGs approximately
+from the posterior [24, 11]. To improve the sampler’s ability to escape from local optima, subsequent
+34th Conference on Neural Information Processing Systems (NeurIPS 2020), Vancouver, Canada.
+arXiv:2010.00684v2  [cs.LG]  18 Nov 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+Table 1: Space and time requirements with n nodes and K candidate parents per node
+Task
+Space
+Time
+Previous work [19]
+Pre-processing
+O(3K + 2Kn)
+O(3Kn)
+O(3Kn) space, O(3KK2n) time
+Simulation step
+O(2Kn)
+O(n)
+O(3Kn) space
+Sampling r DAGs
+O(3K + Knr)
+O(3Kn + Knr)
+O(2Knr) time
+works collapsed the space of DAGs to linear and partial node orderings covering multiple DAGs
+[7, 29]. While the smaller state space and smoother posterior landscape enhanced the reliability
+of the order-based samplers, they still suffered from two major drawbacks. First, the sampling
+distribution is biased, favoring graphs that are compatible with a larger number of orderings. This is
+particularly problematic in the causal setting, since the bias forces one to assign a nonuniform prior
+over equivalent DAGs. Markov chains directly on equivalence classes suffer, again, from the large,
+combinatorial state space [23, 3]. Second, each simulation step is computationally expensive, since it
+requires summing over the local scores of all order-compatible parent sets for each node. This issue
+is emphasized in linear Gaussian models, where also larger parent sets are more probable a priori, as
+the number of parameters for a node grows only linearly with the number of parents.
+The two issues were partly resolved in two recent works [16, 19]. The sampling bias was avoided
+by sampling ordered node partitions instead of node orderings. The per-step computational cost, in
+turn, was dramatically reduced by restricting the parents to a small candidate set (a technique also
+proposed earlier [7]) and, importantly, precomputing all possible score sums and storing them in a
+lookup table. Inspired by this progress, we here make several contributions to further advance the
+machinery and its applicability to causal inference. Speciﬁcally, we address the following questions.
+Q1 How many candidate parents can we afford? The number of candidate parents per node, K,
+is a critical parameter. We wish to let K be as large as possible to cover well the space of
+DAGs; unfortunately, the memory requirements and preprocessing time grow exponentially
+in K. We present several algorithmic ideas to reduce the space and time requirements,
+and thereby, to allow for a substantially larger K; see Table 1. Put otherwise, for ﬁxed,
+practical values of K and the number of nodes n, the savings are by 2–3 orders of magnitude
+compared to previous work.
+Q2 How to select the candidate parents? The method assumes that we can select a moderate
+number of candidate parents per node, say K = 15, such that the posterior mass of DAGs is
+concentrated on the restricted family of DAGs, even if the number of nodes n is much larger
+than K. We study to what extent this assumption holds by (i) formulating the selection task
+as an optimization problem, (ii) giving an exact algorithm to solve the problem optimally
+for moderate n, and (iii) introducing and empirically comparing various scalable heuristic
+algorithms to ﬁnd good solutions when n is large.
+In addition to the above contributions and building upon our sampling method, we introduce a novel
+Bayesian approach for estimating causal effects in linear Gaussian DAG models with unknown causal
+structure, a subject of recent intensive ongoing research [22, 21, 36, 38, 31, 2].
+Q3 How to obtain the posterior of causal effects? In a Bayesian linear DAG model, the posterior
+of a causal effect is obtained by integrating over the unknowns (structure and parameters).
+We propose a three-stage sampling-based method to approximate the posterior: (i) we
+sample a DAG using our proposed sampling method, (ii) we sample the model parameters
+conditional on the DAG, and (iii) we map the model parameters to their implied causal effects
+using a matrix inversion technique. Importantly, the key novelty in our estimator compared to
+the IDA approach is to make use of the complete DAG structure in the estimation procedure.
+Figure 1 shows example posterior distributions obtained by this method.
+Like previous works [22], we assume the data to be complete in the sense that there are no hidden
+variables (faithfulness and causal sufﬁciency). The scalability of our methods allows us to present the
+ﬁrst empirical comparison of the Bayesian approach to non-Bayesian methods in higher dimensions.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+a)
+6
+5
+4
+3
+1
+2
+b21
+b31
+b43
+b62
+b65
+b54
+b53
+0
+1
+2
+3
+4
+−0.6
+−0.3
+0.0
+0.3
+0.6
+b)
+density
+0
+5
+10
+15
+−0.6
+−0.3
+0.0
+0.3
+0.6
+c)
+density
+0
+1
+2
+3
+4
+−0.6
+−0.3
+0.0
+0.3
+0.6
+d)
+density
+Figure 1: (a) A linear DAG model (error variances not shown). (b–d) The posteriors of the linear
+causal effect of x1 on x6 given observational data, when intervening on {x1} in (b), {x1, x2} in (c),
+and {x1, x3} in (d). The posterior in (b) is a mixture of the posteriors in (c) and (d).
+2
+Preliminaries
+We shall use the following notational conventions. For a tuple (t1, t2, . . . , tk) we may write shorter
+t1t2 · · · tk or (ti), or just t. If S is a set, we write tS for the tuple (ti : i ∈S).
+A directed acyclic graph (DAG) (V, E) consists of a node set V and an edge set E ⊆V × V that
+contains no directed cycles. If ij ∈E, call i a parent of j and, conversely, j a child of i. Denote the
+set of parents of j by paG(j), or by pa(j) when understood as a variable through the referred DAG.
+If there is a directed path from i to j, call i an ancestor of j and, conversely, j a descendant of i.
+For a vector of random variables x = x1x2 · · · xn, a Bayesian network (BN) is a pair (G, f), where
+G is a DAG on the index set V = {1, 2, . . . , n} and f is a joint distribution that factorizes along G
+as f(x) = Qn
+i=1 f(xi|xpa(i)). Speciﬁc representations of the conditional distributions yield more
+concrete models [15]. Among the most popular models are discrete BNs, in which the support of
+each variable is ﬁnite with fully parameterized conditional probabilities, and linear Gaussian DAGs
+[41, 8], in which the local distributions are Gaussians. The latter corresponds to a structural equation
+model x := µ + B(x −µ) + e, with e ∼N(0, Q). Here Q is a diagonal matrix of the error term
+precisions and B = (bij) a matrix of edge weights. The joint distribution of x is then N(µ, W),
+with the precision matrix W = (I −B)TQ(I −B).
+When a BN (G, f) is interpreted as a causal model, G encodes a hypothesis of the direction of causal
+relations. From G alone, we can read off whether a node j is an ancestor of i, and thus xj potentially
+has a causal effect on xi. The magnitude is speciﬁed by the distribution f. We will focus on linear
+Gaussian DAGs, in which the causal effect of xj on xi is quantiﬁed by a single scalar aij obtained by
+summing up the weights of all directed paths from j to i, the weight of a path equalling the product
+of the coefﬁcients associated with the edges. In Figure 1(a), node 1 is an ancestor of node 6 and
+a61 = b62b21 + b65(b53 + b54b43)b31.
+To learn a BN (G, f), we assume N independent samples x1, x2, . . . , xN from f. We denote by X
+the N × n data matrix. We take a Bayesian approach and specify a joint distribution p(G, f, X) as
+the product of the priors p(G) and p(f|G) and the likelihood p(X|G, f) = Q
+s f(xs). We assume
+the priors satisfy standard modularity properties, so that the posterior of G can be written as
+p(G|X) ∝π(G) :=
+n
+Y
+i=1
+πi
+ paG(i)
+
+,
+with
+πi(S) := ρi(S) ℓi(S) ,
+(1)
+where ρi and ℓi are factors of the DAG prior and the marginal likelihood: p(G) ∝Q
+i ρi
+ pa(i)
+
+and
+p(X|G) = Q
+i ℓi
+ pa(i)
+
+. For example, in our experiments we put ρi(S) = 1
+ n−1
+|S|
+
+and composed
+the prior p(f|G) from conjugate priors so that ℓi(S) admits a closed-form expression that is efﬁciently
+evaluated for any given node set S, and that yield the marginal likelihoods known as the BDe and
+BGe scores for discrete and Gaussian models, respectively. With these choices the posterior p(G|X)
+is score equivalent, meaning that the posterior probability is the same for Markov equivalent DAGs.
+3
+Scalable sampling of directed acyclic graphs
+To draw a sample of DAGs approximately from the posterior distribution, we adopt the approach of
+Kuipers et al. [16, 19], implemented in the BiDAG package, with some major modiﬁcations.
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+Algorithm 1 The Gadget method for sampling DAGs
+1: Preprocessing. Select a set of candidate parents Ci for each node i ∈V . Build a data structure
+that enables fast evaluation of τi(U, T) for any i ∈V, T ⊆U ⊆V \{i}.
+2: Markov chain simulation. Generate a realization of a Markov chain R0, R1, . . . , RL whose
+stationary distribution is the posterior of root-partitions on V using the Metropolis–Hastings
+algorithm. Store every nth sample Rs.
+3: Postprocessing. Generate a DAG Gs per sampled and stored Rs.
+3.1
+Outline
+The basic idea is to sample DAGs by simulating a Markov chain whose stationary distribution is the
+posterior distribution. However, to enhance the mixing of the chain, we build a Markov chain on the
+smaller space of ordered partitions of the node set, each state being associated with multiple DAGs.
+Let R = R1R2 · · · Rk be an ordered set partition of V . We call R the root-partition of a DAG G if
+R1 consists of the root nodes of G, R2 consists of the root nodes of the residual graph G −R1, and
+so forth; here G −R1 is the graph obtained by removing from G the nodes in R1 and all incident
+arcs. Note that a DAG has a unique root-partition, whereas there may be several topological orders.
+For example, the root partition of the example DAG in Figure 1(a) is {1}{2, 3}{4}{5}{6}.
+The root-partition of G is R exactly when every node in R1 has zero parents and every node in
+Rt, with t ≥2, has at least one parent from the previous part Rt−1 and the rest from the union
+R1,t−1 := R1 ∪R2 ∪· · · ∪Rt−1. This is also evident in Figure 1(a). Thus, by the factorization (1),
+the posterior probability of R, i.e., the total probability of DAGs with root-partition R, is given by
+π(R) =
+k
+Y
+t=1
+Y
+i∈Rt
+τi(R1,t−1, Rt−1) ,
+with
+τi(U, T) :=
+X
+S⊆U:S∩T̸ =∅
+πi(S) .
+In words, τi(U, T) is the sum of local scores of node i over all parents sets that contain at least one
+parent from T and the rest from U. The factorization enables fast evaluation of π(R), provided that
+the score sums τi(R1,t−1, Rt−1) can be computed fast. A fast evaluation is crucial for the scalability
+of the method, as the evaluation is required in every simulation step of the Markov chain.
+The key observation is the following [19]. If node i can only take parents from a small candidate
+parent set Ci, then it is feasible to precompute the needed values τi(U, T), for they only depend on
+the intersections U ∩Ci and T ∩Ci. The evaluation then corresponds to a (nearly) constant-time table
+lookup. In Figure 1(a), we might discover that C1 = {2, 3}, C2 = {1}, C3 = {1, 4, 5}, C4 = {3, 5},
+C5 = {3, 4}, and C6 = {2, 5} are good choices for the candidate parents by simple linear regression.
+Finally, we generate DAGs conditionally on the sampled partitions. Generating a single DAG by
+enumerating all possible parent sets would require time O(2Kn) [19], which is expensive. Instead,
+we will generate DAGs as postprocessing in time O(Kn) per DAG, by investing O(3K) space.
+Algorithm 1 outlines the three phases of our method, we dub Gadget (Generating Acyclic DiGraphs
+Efﬁciently from Target). We describe the phases in more detail the remainder of this section.1
+3.2
+Preprocessing
+In what follows, we assume that each node i is assigned a set of candidate parents Ci of size K. We
+will consider the task of selecting the candidate parents for each node in Section 4.
+We aim at building a data structure that enables fast evaluation of the node-wise score sum τi(U, T)
+for any given i, U, T. To this end, for any i ∈V and J ⊆V \{i}, let
+τi(J) :=
+X
+S⊆J∩Ci
+πi(S) ,
+the sum of all local scores for node i with parents from J ∩Ci. Clearly, τi(J) = τi(J ∩Ci).
+Furthermore, the values τi(J) are sufﬁcient for instant evaluation of a score sum, by subtraction:
+1For the sake of exposition, we here consider simpliﬁcations of BiDAG and Gadget that require all parents be
+from the K candidates. In experiments we ran extended versions: BiDAG additionally allows one parent outside
+the candidates, and Gadget any three or fewer parents; using known techniques [7, 28] this is still feasible.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+Lemma 1. Let i ∈V and T ⊂U ⊆V \{i}. Then τi(U, T) = τi(U) −τi(U \T).
+(Indeed, if S ⊆U, then either S intersects T or S ⊆U\T, implying τi(U) = τi(U, T) + τi(U \ T).)
+Put together, it sufﬁces to precompue for each node i the values τi(J) for all J ⊆Ci. Since τi
+is the zeta transform of πi over the subset lattice of Ci, it can be computed in time O(2KK); see
+Supplement A.1. The space requirement is O(2K) per node. This improves upon a brute-force
+approach, which requires building time O(3KK2) and storage size O(3K) per node [19].
+When the arithmetic is with ﬁxed-precision numbers, there is a risk of so-called catastrophic cancella-
+tion. That is, the outcome of a subtraction may vanish (due to limited precision), even if the exact
+value is non-zero. While such cases occured only rarely in our experiments, we build a secondary data
+structure to handle them; if there are m cases, the construction takes O(3Kn) time and O(3K + m)
+space (Suppl. A.2). Note: in Table 1 we made the mild assumption that m = O(2Kn).
+3.3
+Markov chain simulation
+We follow the partition MCMC method [16, 19] and simulate a Markov chain R1, R2, . . . , RL of
+some appropriate length L on ordered set partitions of V using the Metropolis–Hastings algorithm.
+At state Rs a candidate R′ for the next state is generated by either splitting a part, merging two
+adjacent parts, or swapping nodes in different parts, uniformly at random over the valid choices;
+denote this distribution by q(R′|Rs). The proposal is accepted as the new state Rs+1 with probability
+min{1, α}, where α = π(R′)/π(Rs) × q(Rs|R′)/q(R′|Rs); otherwise Rs+1 is set to Rs.
+Instead of simulating a single long chain, we enhance the mixing of the chain by employing Metropolis
+coupling [10]: we run M > 1 shorter “heated” chains in parallel, the kth chain with stationary
+distribution proportional to πk/M. In every other step, two chains k and l = k + 1 are selected
+uniformly at random, and a swap of their states, Rs,k and Rs,l, is proposed; the acceptance ratio α
+equals the Mth root of π(Rs,k)/π(Rs,l). In our experiments, we put M := 16.
+3.4
+Postprocessing
+We generate a DAG per sampled partition as postprocessing, in order to save space. The key
+observation is that, instead of generating an entire DAG for each partition in turn, we can proceed
+one node in turn, and generate the parent sets of the node for all the DAGs we are generating.
+This “transposition trick” enables reusing the space we need for efﬁcient sampling of parent sets.
+Furthermore, for sampling the parent sets of a ﬁxed node, we introduce a data structure to index
+certain weighted sums, enabling efﬁcient sampling of constrained sets.
+Recall that the root-partition of the DAG in Figure 1(a) is {1}{2, 3}{4}{5}{6}. Now, consider
+generating a random DAG compatible with this partition. Since each node must take at least one
+parent from the predecessor part, we must include the edges 5 →6, 4 →5, 1 →2 and 1 →3. In
+addition, either 2 →4 or 3 →4 is included. The parent sets will be sampled according to the scores
+πi as explained below such that these restrictions are satisﬁed.
+For a more technical description, consider generating a DAG G from the posterior distribution given
+that the root-partition of G is R. We can draw G by sampling independently for each node i ∈Rt a
+parent set S ⊆R1,t−1 that intersects Rt−1, with probability proportional to πi(S). If implemented
+in a direct way, this takes time O(2K) per node, but no additional space [19].
+We reduce the time requirement to O(K), by investing O(3K) preparation time per node and O(3K)
+space in total. Consider a ﬁxed node i. The idea is to construct a data structure that, given any node
+sets T ⊆U ⊆Ci, enables drawing a parent set S ⊆U that intersects T, with probability proportional
+to πi(S). We draw S in O(|U|) iterative steps, in each step deciding whether a particular node j ∈U
+is included in S or not. To enable this, our data structure stores the sum of πi(S) over T ′ ⊆S ⊆U ′
+for all pairs T ′ ⊆U ′ ⊆Ci; see Supplement A.3 for details.
+If the number of sampled DAGs is r, the total space and time requirements of postprocessing are
+O(3K + Knr) and O(3Kn + Knr), respectively. In contrast to the brute-force approach [19], our
+trick makes it feasible to sample large numbers of DAGs.
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+Table 2: Algorithms for selecting the candidate parents of node i
+Opt
+Select a K-set Ci so as to maximize the posterior probability that pa(i) ⊆Ci (cf. Prop. 2)
+Top
+Select the K nodes j with the highest local score πi({j})
+PCb
+Merge the neighborhoods of i, excluding children, returned by PC on 20 bootstrap samples
+MBb
+Merge the Markov blankets of i returned by IA on 20 bootstrap samples
+GESb
+Merge the neighborhoods of i, excluding children, returned by GES on 20 bootstrap samples
+Greedy
+Iteratively, add a best node to Ci, initially empty; the goodness of j is maxS⊆Ci πi(S ∪{j})
+Back&Forth
+Starting from a random K-set delete a worst and add a best node, alternatingly, until the same
+4
+Selection of candidate parents
+We wish to ﬁnd a good set of K candidate parents for each node. Our interest is in algorithms that
+scale up to hundreds of nodes. While we cannot expect an algorithm that always returns an optimal
+set, we can hope for a heuristic that ﬁnds sets covering a large fraction of the graph posterior mass.
+We formalize this problem, consider the issue of evaluating the performance of a given algorithm,
+and ﬁnally, brieﬂy describe several alternative algorithms and report on an empirical study.
+4.1
+The maximum coverage problem
+Consider a tuple of candidate parent sets C = C1C2 · · · Cn. Deﬁne the coverage of C as the posterior
+probability that the parents of i belong to Ci for all nodes i. Likewise, deﬁne the mean coverage of C
+as the average of the marginal posterior probabilities that the parents of i belong to Ci.
+Given a C, we can compute the coverage and mean coverage in time O(3nn) and space O(2nn).
+Namely, within this complexity we can evaluate the partition function [39] as well as the marginal
+posterior probabilities of all the 2n−1 possible parent sets of each node [31]. Thus exact evaluation
+of a given C is computationally feasible up to around n = 22.
+The maximum (mean) coverage problem is to ﬁnd a C so as to maximize the (mean) coverage, subject
+to the constraint |Ci| ≤K for all i. The mean variant is tractable for small n:
+Proposition 2. The maximum mean coverage problem can be solved in time O(3nn).
+Proof. Compute ﬁrst the marginal posterior probabilities gi(S) := p(pa(i) = S|X) for all S ⊆
+V \{i} in time O(3nn) [31]. Then compute g′
+i(T) := P
+S⊆T gi(S) for all T ⊆V \{i} in time
+O(3nn). Finally, for each i return a K-set Ci that maximizes g′
+i(Ci); this takes time O(2nn).
+4.2
+Scalable algorithms for the maximum coverage problem
+For larger numbers of nodes n, we have to resort to faster algorithms that are only guaranteed to ﬁnd
+a locally optimal collection of candidate parent sets. We tested several heuristics, summarized in
+Table 2 (details in Suppl. C). Some rely on existing sophisticated algorithms for ﬁnding the Markov
+equivalence class (the PC algorithm, using independence tests [35, 5]; greedy equivalence search,
+6
+9
+12
+0
+0.2
+0.4
+0.6
+0.8
+1
+Mean coverage
+(a) Gaussian, N = 50
+6
+9
+12
+0
+0.2
+0.4
+0.6
+0.8
+1
+(b) Gaussian, N = 200
+6
+9
+12
+0
+0.2
+0.4
+0.6
+0.8
+1
+(c) Discrete, varying N
+−1
+−0.50
+0.51
+Opt
+Top
+PCb
+MBb
+GESb
+Greedy
+Back&Forth
+Figure 2: Performance comparison on selecting K = 6, 9, 12 candidate parents with (a, b) synthetic
+data over 20 nodes and (c) benchmark data sets over 17–23 nodes with 101 ≤N ≤8124 data points.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+Algorithm 2 The Beeps method for sampling from the posterior of linear causal effects
+1: Sample DAGs {Gs}L
+s=1 approx. from the posterior p(G|X), e.g., using Gadget (Section 3).
+2: For each Gs, sample Bs from the posterior p(B|Gs, X), each row independently (Eq. 2).
+3: For each Bs, compute the matrix of pairwise causal effects As via A = (I −B)−1.
+4: Output {As}L
+s=1.
+GES using the BIC score [4]) or the Markov blanket of a target node (the Incremental Association
+algorithm, IA [40]) of the unknown DAG; we ran the basic algorithms on 20 bootstrap samples
+of the data, took the union of the returned neighborhoods, and removed or added the lowest- or
+highest-scoring nodes to get exactly K candidates. Other algorithms are more elementary and handle
+each node separately, considering parent sets that are either singletons or subsets of an already
+constructed candidate set. Our implementations build on standard software [33, 13, 12, 1].
+For an empirical comparison of the heuristics, we set n to 20 to enable exact evaluation of the achieved
+coverage and comparison to the best possible performance (Opt, cf. Prop. 2). We sampled two data
+sets of size N = 50 and N = 200 from each of 100 synthetic linear Gaussian DAGs, generated so
+that the expected neighborhood size was 4, the edge coefﬁcients and the variances of the disturbances
+uniformly distributed on ±[0.1, 2] and [0.5, 2], respectively. We observe that the coverage of optimal
+sets of K candidates increases with K and N, reaching 0.90 on average at K = 12 and N = 200
+(Fig. 2(a, b)). Greedy is the best of the heuristics and gets the closer to Opt, the larger the size K.
+To investigate the performance on discrete real data, we also ran the algorithms on 8 data sets obtained
+from the UCI machine learning repository [6], with up to 23 variables, using available preprocessed
+sets [25]. In Fig. 2(c), we observe that Greedy and its Back&Forth variant achieve coverages close
+to Opt; the other algorithms perform worse. GESb is not shown for discrete data, as the employed
+software only allowed Gaussian BIC to be used.
+5
+Bayesian estimation of linear causal effects
+The ability to sample DAGs (approximately) from the posterior distribution offers us a way to sample
+(pairwise) causal effects from the posterior distribution in linear Gaussian models. Algorithm 2
+outlines our method, dubbed Beeps (Bayesian Effect Estimation by Posterior Sampling).
+Our goal is to draw a sample from the posterior p(A|X), where A = (aij) is the matrix of pairwise
+causal effects and X the data. Conveniently, A can be expressed as a converging geometric series
+w.r.t. the edge weight matrix B, resulting in A = (I −B)−1. Using this relation, A can readily
+be computed from samples of B drawn from the posterior p(B|X). To draw B, we view p(B|X)
+as a marginal of p(B, G|X), and by the chain rule, draw ﬁrst G from p(G|X) and then B from
+p(B|G, X). In what follows, we assume that G has already been sampled and focus on the latter task.
+Recall that we parameterize our linear Gaussian DAG by the mean vector µ, the matrix B, and the
+diagonal matrix of error term precisions Q. Geiger and Heckerman [8, 9] showed that there is a unique
+class of priors over these parameters satisfying the desirable properties of global and local modularity
+and the score-equivalence of the marginal likelihood p(X|G), the BGe score. Moreover, for any
+prior from this class, we obtain the posterior of B analytically: the rows of B are independent with a
+t-distribution whose parameters can be efﬁciently computed. Since some of the key formulas in the
+literature contain small errors and typos; we give a complete derivation below and in Supplement B.
+We begin with a normal–Wishart prior on the parameterization by µ and the precision matrix W:
+µ | W ∼N(ν, αµW) ,
+W ∼W(T −1, αw) .
+Here the scalars αµ, αw, vector ν, and matrix T are hyperparameters, which do not depend on the
+DAG G.2 By change of variables, this is transformed to a prior over µ, B and Q, conditional on G [9].
+After integrating out µ, the marginal prior p(B, Q|G) factorizes, due to global and local parameter
+modularity, into a product of p(bi, qi|pa(i)) over the nodes i; here bi is the ith row of B and qi the
+ith diagonal element of Q. The prior for bi and qi given pa(i) is then (see Suppl. B)
+bi | qi ∼N
+ (T11)−1T12 , qiT11
+
+,
+qi ∼W
+ (T22 −T21(T11)−1T12)−1 , αw −n + l
+
+,
+2With the notation αµ and αw we adhere to the choices in the key references [9, 17].
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+0.7
+0.8
+0.9
+1.0
+20
+50
+Number of nodes
+Area under the ROC curve
+Gadget
+BiDAG
+BEANDisco
+Exact
+(a) Ancestor relations
+0.00
+0.05
+0.10
+0.15
+0.20
+20
+Number of nodes
+Mean Squared Error
+Beeps+Gadget
+Beeps+BiDAG
+BIDA
+IDA+GES
+aIDA
+IDA
+(b) Causal effects
+0.0
+0.2
+0.4
+0.6
+50
+Number of nodes
+Mean Squared Error
+Beeps+Gadget
+jIDA(RRC)+GES
+jIDA(RRC)
+jIDA(MCD)+GES
+jIDA(MCD)
+(c) Joint causal effects
+0.000
+0.005
+0.010
+0.015
+100
+200
+400
+800 1600
+Number of data points
+Mean Squared Error
+Beeps+Gadget
+Beeps+BiDAG
+IDA+GES
+IDA
+(d) 107-node ARTH150
+Figure 3: Performance comparisons. (a) Bayesian methods on inferring ancestor relations from
+discrete data. Estimating (b) marginal and (c) joint causal effects from Gaussian data. (d) Estimating
+causal effects from data sets from a benchmark BN. The MCMC methods were ran for 1 and 3 hours
+for the 20- and 50-node data, respectively, and 12 hours for (d); the other methods were faster.
+where the blocks of T are T11 := T[pa(i), pa(i)], T12 := (T21)T = T[pa(i), i], T22 := T[i, i], and
+l−1 is the number of parents of i. This corrects some errors in the formulas of Geiger and Heckerman
+[9] for the degrees of freedom (noted also by Kuipers et al. [17]) and some typos in the matrices.
+The posterior is of exactly the same form, just αw and T replaced, respectively, by
+α′
+w := αw + N
+and
+R := T + SN +
+αµN
+αµ + N (ν −¯xN)(ν −¯xN)T ,
+where ¯xN := 1
+N
+P
+s xs and SN = P
+s(xs −¯xN)(xs −¯xN)T. Finally, integrating out qi yields
+bi | X, pa(i) ∼t
+
+(R11)−1R12 ,
+α′
+w −n + l
+R22 −R21(R11)−1R12
+R11 , α′
+w −n + l
+
+.
+(2)
+Beeps differs from IDA-based methods (including the Bayesian ones, BIDA [31] and OBMA [2]),
+which estimate the causal effect from x to y by a linear regression of y on x and the parents of x. In
+contrast, Beeps takes into account the whole graph structure and estimates of the single coefﬁcients.
+This improves accuracy: e.g., the estimate is always exactly zero when x is not an ancestor of y.
+Furthermore, our method enables estimation of causal effects under multiple interventions [27] by
+replacing the coefﬁcients into the intervened variables in B with zero in Step 3 of Algorithm 2.
+6
+Experiments on causal inference
+We compared our algorithms3 to state-of-the-art Bayesian and non-Bayesian methods for discovering
+ancestor relations and estimating causal effects (marginal and joint). For a complete set of results and
+the choices of the various user parameters of the methods, we refer to Supplement D.
+We ﬁrst evaluated the efﬁciency of Gadget in sampling DAGs from the posterior and detecting ancestor
+relations. We considered data on 20 and 50 nodes to enable comparison to an exact algorithm (for
+n = 20) [31] and two state-of-the-art MCMC methods, BEANDisco [29] and BiDAG [19]. We
+generated 400 data points from 50 binary BNs with av. neighbourhood size 4. We observe that
+Gadget closely matches or outperforms the other MCMC methods and the exact algorithm (Fig. 3(a)).
+We then evaluated the performance of our Beeps method in estimating causal effects, using either
+Gadget or BiDAG as the DAG sampler. To enable an informative comparison to the state-of-the-art
+scalable methods, i.e., variants of the IDA method [22], we condense the effect estimates to the mean
+value and calculate the mean-squared error [31, 2]. We generated 200 data points from 50 Gaussian
+BNs with neighourhood size 4. Our method achieves better accuracy in causal effect estimation
+compared to the BIDA method, which uses exact computation (but a different effect estimation
+technique (Fig. 3(b)). We evaluated the performance of Beeps also in estimating joint causal effects
+(Fig. 3(c)). Our method clearly outperforms the available IDA-based methods [27] in accuracy.
+3We provide a Python interface for both algorithms, with many time critical parts implemented in C++. For
+source code see https://www.cs.helsinki.ﬁ/group/sop/gadget-beeps.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+Finally, we obtained 50 datasets with 100–1600 data points from a benchmark Gaussian BN on gene
+expressions of Arabidopsis thaliana with n = 107 nodes [34, 30]. We ran the MCMC methods 12
+hours or up to 108 MCMC iterations. Despite data from a single source, the performance of BiDAG
+varies considerably: for 200-400 data points it can often reach the limiting 108 iterations but for 800
+and 1600 data points BiDAG fails to complete 100 iterations for 4/10 and 8/10 datasets respectively.
+Gadget is able to use K = 15 candidate parents for all data sets, and with Beeps provide an improved
+accuracy especially with fewer data points (Fig. 3(d)). See Supplement D for further experiments.
+7
+Concluding remarks
+We presented Bayesian methods for discovering causal relations and for estimating linear causal
+effects from passively observed data. Gadget samples DAGs along a Markov chain, building on
+a recently introduced partition MCMC strategy [16, 19], with several algorithmic modiﬁcations to
+improve the time and memory requirements. We have demonstrated that our method is feasible
+on systems with one hundred variables, and the theory (Table 1) and simulations suggest that even
+larger systems, with several hundreds of variables, should be within reach. Beeps takes as input a
+sample of DAGs drawn from a posterior distribution, samples model parameters conditionally on
+each sampled DAG to obtain a fully speciﬁed BN, thereby yielding a sampling-based approximation
+of the joint posterior of the causal effects; Beeps relies on the fact that in a linear model, the effects
+can be efﬁciently computed via matrix inversion. A similar sampling-based approach has recently
+been implemented also for non-linear models with binary variables [26, 18]. However, it requires
+either computationally expensive exact or approximate inference in the model. Our empirical results
+on causal effect estimation suggest that Bayesian methods outperform non-Bayesian (IDA-based)
+ones especially when the data are scarce.
+We conclude with two remarks. First, while our data structure for DAG sampling was motivated by a
+space saving, we may alternatively trade the saving for quick DAG sampling during the Markov chain
+simulation. This would enable a sophisticated edge-reversal move [11], which has proven beneﬁcial
+in partition MCMC [16] but is not implemented in BiDAG, apparently due to its computational cost.
+Second, we found that optimal sets of K candidate parents often yield a good coverage of the posterior
+with moderate K, and that simple heuristics often achieve nearly optimal performance—but not
+always. The problem warrants further research. E.g., could one here successfully employ techniques
+that quickly list large numbers of high-scoring parent sets [32]? We believe our approach to compare
+to optimal sets on moderate-size problem instances should be valuable in the quest.
+Acknowledgments
+This work was partially supported by the Academy of Finland, Grant 316771.
+Statement of broader impact
+Our work advances computational methods for learning from data. Speciﬁcally, we give more
+efﬁcient and reliable methods for Bayesian statistical inference when the stucture of the underlying
+graphical model is unknown. A Bayesian posterior is a key enabler in informed and principled risk
+management and decision making under uncertainty, e.g., via the principle of expected utility; clearly,
+the concept of causality is essential here. We believe that, in the long run, our work will have broad
+impact in various areas of other sciences, technology, and in society, by making more efﬁcient use of
+the available data and incorporating quantiﬁcations of uncertainty.
+Positive outcomes:
+• This work addresses some of the key methodological challenges in computational causal in-
+ference, bringing the relatively new ﬁeld closer towards high-impact real-world applications.
+• Shows the advantages of Bayesian inference, inviting and encouraging to use of similar
+approaches also in other domains.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+Negative outcomes:
+• Making causal predictions based on observational data is inherently difﬁcult even under
+rather strong assumptions. Not being aware of these limitations, a non-expert user could
+potentially overinterpret the results.
+• Our methods contribute to the practice of discovering causal and statistical relations from
+data. There is a risk of biased conclusions if the data are biased (cf. fairness in machine
+learning).
+References
+[1] Mark Bartlett and James Cussens. Integer Linear Programming for the Bayesian network structure learning
+problem. Artiﬁcial Intelligence, 244:258–271, 2017.
+[2] Federico Castelletti and Guido Consonni. Bayesian inference of causal effects from observational data in
+Gaussian graphical models. Biometrics, 2020.
+[3] Federico Castelletti, Guido Consonni, Marco L. Della Vedova, and Stefano Peluso. Learning Markov equiv-
+alence classes of directed acyclic graphs: An objective Bayes approach. Bayesian Analysis, 13(4):1235–
+1260, 2018.
+[4] David Chickering. Optimal structure identiﬁcation with greedy search. Journal of Machine Learning
+research, 3:507–554, 2002.
+[5] Diego Colombo and Marloes H. Maathuis. Order-independent constraint-based causal structure learning.
+Journal of Machine Learning Research, 15(1):3741–3782, 2014.
+[6] Dheeru Dua and Casey Graff. UCI machine learning repository. http://archive.ics.uci.edu/ml,
+2017. University of California, Irvine, School of Information and Computer Sciences.
+[7] Nir Friedman and Daphne Koller. Being Bayesian about network structure. A Bayesian approach to
+structure discovery in Bayesian networks. Machine Learning, 50(1-2):95–125, 2003.
+[8] Dan Geiger and David Heckerman. Learning Gaussian networks. In The Tenth International Conference
+on Uncertainty in Artiﬁcial Intelligence, UAI 1994, pages 235–243. Morgan Kaufmann Publishers Inc.,
+1994.
+[9] Dan Geiger and David Heckerman. Parameter priors for directed acyclic graphical models and the
+characterization of several probability distributions. The Annals of Statistics, 30(5):1412–1440, 2002.
+[10] Charles J. Geyer. Markov chain Monte Carlo maximum likelihood. In The 23rd Symposium on the
+Interface, pages 156–163. Interface Foundation of North America, 1991.
+[11] Marco Grzegorczyk and Dirk Husmeier. Improving the structure MCMC sampler for Bayesian networks
+by introducing a new edge reversal move. Machine Learning, 71:265–305, 2008.
+[12] Alain Hauser and Peter Bühlmann. Characterization and greedy learning of interventional Markov
+equivalence classes of directed acyclic graphs. Journal of Machine Learning Research, 13:2409–2464,
+2012.
+[13] Markus Kalisch, Martin Mächler, Diego Colombo, Marloes H. Maathuis, and Peter Bühlmann. Causal
+inference using graphical models with the R package pcalg. Journal of Statistical Software, 47(11):1–26,
+2012.
+[14] Mikko Koivisto and Kismat Sood. Exact Bayesian structure discovery in Bayesian networks. Journal of
+Machine Learning Research, 5:549–573, 2004.
+[15] Daphne Koller and Nir Friedman. Probabilistic Graphical Models: Principles and Techniques. MIT Press,
+2009.
+[16] Jack Kuipers and Giusi Moffa. Partition MCMC for inference on acyclic digraphs. Journal of the American
+Statistical Association, 112:282–299, 2017.
+[17] Jack Kuipers, Giusi Moffa, and David Heckerman. Addendum on the scoring of Gaussian directed acyclic
+graphical models. The Annals of Statistics, 42(4):1689–1691, 2014.
+[18] Jack Kuipers, Giusi Moffa, Elizabeth Kuipers, Daniel Freeman, and Paul Bebbington. Links between
+psychotic and neurotic symptoms in the general population: an analysis of longitudinal british national
+survey data using directed acyclic graphs. Psychological Medicine, 49(3):388–395, 2019.
+[19] Jack Kuipers, Polina Suter, and Giusi Moffa. Efﬁcient sampling and structure learning of Bayesian
+networks, 2020. arXiv:1803.07859v3 [stat.ML].
+[20] Zhenyu A. Liao, Charupriya Sharma, James Cussens, and Peter van Beek. Finding all Bayesian network
+structures within a factor of optimal. In Proceedings of the AAAI Conference on Artiﬁcial Intelligence,
+AAAI 2019, pages 7892–7899. AAAI Press, 2019.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+[21] Marloes H. Maathuis, Diego Colombo, Markus Kalisch, and Peter Bühlmann. Predicting causal effects in
+large-scale systems from observational data. Nature Methods, 7:247–248, 2010.
+[22] Marloes H. Maathuis, Markus Kalisch, and Peter Bühlmann. Estimating high-dimensional intervention
+effects from observational data. The Annals of Statistics, 37(6A):3133–3164, 2009.
+[23] David Madigan, Steen A. Andersson, Michael D. Perlman, and Chris T. Volinsky. Bayesian model
+averaging and model selection for Markov equivalence classes of acyclic digraphs. Communications in
+Statistics - Theory and Methods, 25(11):2493–2519, 1996.
+[24] David Madigan and Jeremy York. Bayesian graphical models for discrete data. International Statistical
+Review, 63:215–232, 1995.
+[25] Brandon Malone, Kustaa Kangas, Matti Järvisalo, Mikko Koivisto, and Petri Myllymäki. Empirical
+hardness of ﬁnding optimal Bayesian network structures: Algorithm selection and runtime prediction.
+Machine Learning, 107(1):247–283, 2018.
+[26] Giusi Moffa, Gennaro Catone, Jack Kuipers, Elizabeth Kuipers, Daniel Freema, Steven Marwaha, Belinda R
+Lennox, Matthew R Broome, and Paul Bebbington. Using directed acyclic graphs in epidemiological
+research in psychosis: An analysis of the role of bullying in psychosis. Schizophrenia Bulletin, 43(6):1273–
+1279, 2017.
+[27] Preetam Nandy, Marloes H. Maathuis, and Thomas S. Richardson. Estimating the effect of joint interven-
+tions from observational data in sparse high-dimensional settings. The Annals of Statistics, 45(2):647–674,
+2017.
+[28] Teppo Niinimäki and Mikko Koivisto. Treedy: A heuristic for counting and sampling subsets. In The
+Twenty-Ninth Conference on Uncertainty in Artiﬁcial Intelligence, UAI 2013, pages 469–477. AUAI Press,
+2013.
+[29] Teppo Niinimäki, Pekka Parviainen, and Mikko Koivisto. Structure discovery in Bayesian networks by
+sampling partial orders. Journal of Machine Learning Research, 17:1–47, 2016.
+[30] Rainer Opgen-Rhein and Korbinian Strimmer. From correlation to causation networks: a simple approxi-
+mate learning algorithm and its application to high-dimensional plant gene expression data. BMC Systems
+Biology, 1:37, 2007.
+[31] Johan Pensar, Topi Talvitie, Antti Hyttinen, and Mikko Koivisto. A Bayesian approach for estimating
+causal effects from observational data. In The Thirty-Fourth AAAI Conference on Artiﬁcial Intelligence,
+AAAI 2020. AAAI Press, 2020.
+[32] Mauro Scanagatta, Giorgio Corani, Cassio Polpo de Campos, and Marco Zaffalon. Approximate structure
+learning for large Bayesian networks. Machine Learning, 107(8–10):1209–1227, 2018.
+[33] Marco Scutari. Learning Bayesian networks with the bnlearn R package. Journal of Statistical Software,
+35(3):1–22, 2010.
+[34] Steven M. Smith, Daniel C. Fulton, Tansy Chia, David Thorneycroft, Andrew Chapple, Hannah Dunstan,
+Christopher Hylton, Samuel C. Zeeman, and Alison M. Smith. Diurnal changes in the transcriptome
+encoding enzymes of starch metabolism provide evidence for both transcriptional and posttranscriptional
+regulation of starch metabolism in arabidopsis leaves. Plant physiology, 136(1):2687–2699, 2004.
+[35] Peter Spirtes, Clark Glymour, and Richard Scheines. Causation, Prediction, and Search. Lecture Notes in
+Statistics 81. Springer-Verlag New York, ﬁrst edition, 1993.
+[36] Daniel J. Stekhoven, Gardar Sveinbjörnsson, Izabel Moraes, Lars Hennig, Marloes H. Maathuis, and Peter
+Bühlmann. Causal stability ranking. Bioinformatics, 28(21):2819–2823, 2012.
+[37] Topi Talvitie, Aleksis Vuoksenmaa, and Mikko Koivisto. Exact sampling of directed acyclic graphs from
+modular distributions. In The Thirty-Fifth Conference on Uncertainty in Artiﬁcial Intelligence, UAI 2019,
+pages 345–354. AUAI Press, 2019.
+[38] Franziska Taruttis, Rainer Spang, and Julia C. Engelmann. A statistical approach to virtual cellular
+experiments: improved causal discovery using accumulation IDA (aIDA). Bioinformatics, 31(23):3807–
+3814, 2015.
+[39] Jin Tian and Ru He. Computing posterior probabilities of structural features in Bayesian networks. In The
+Twenty-Fifth Conference on Uncertainty in Artiﬁcial Intelligence, UAI 2009, pages 538–547. AUAI Press,
+2009.
+[40] Ioannis Tsamardinos, Constantin Aliferis, Alexander Statnikov, and Er Statnikov. Algorithms for large
+scale Markov blanket discovery. In The 16th International FLAIRS Conference, St, pages 376–380. AAAI
+Press, 2003.
+[41] Sewall Wright. The method of path coefﬁcients. Annals of Mathematical Statistics, 5(3):161–215, 1934.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+Towards Scalable Bayesian Learning of Causal DAGs
+Supplement
+Jussi Viinikka
+Department of Computer Science
+University of Helsinki
+jussi.viinikka@helsinki.fi
+Antti Hyttinen
+HIIT & Departiment of Computer Science
+University of Helsinki
+antti.hyttinen@helsinki.fi
+Johan Pensar
+Department of Mathematics
+University of Oslo
+johanpen@math.uio.no
+Mikko Koivisto
+Department of Computer Science
+University of Helsinki
+mikko.koivisto@helsinki.fi
+Contents
+A Algorithms
+2
+A.1
+Fast zeta transform . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+2
+A.2
+Preparing for catastrophic cancellations
+. . . . . . . . . . . . . . . . . . . . . . .
+2
+A.3
+Sampling random subsets . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+2
+A.4
+Allowing parents outside the candidates . . . . . . . . . . . . . . . . . . . . . . .
+3
+B
+Bayesian posterior: a derivation
+4
+B.1
+Prior and posterior distributions with respect to all variables
+. . . . . . . . . . . .
+4
+B.2
+Prior and posterior distributions with respect to subsets of variables . . . . . . . . .
+4
+B.3
+Change of parameterization . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5
+B.4
+Posterior of the coefﬁcients and the precision
+. . . . . . . . . . . . . . . . . . . .
+6
+B.5
+Prior of the coefﬁcients and the precision
+. . . . . . . . . . . . . . . . . . . . . .
+7
+B.6
+Marginal posterior of the edge coefﬁcients . . . . . . . . . . . . . . . . . . . . . .
+7
+C Candidate parent selection
+7
+C.1
+Optimal algorithm and heuristics . . . . . . . . . . . . . . . . . . . . . . . . . . .
+7
+C.2
+Test data . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+8
+C.3
+Empirical results
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+9
+D DAG sampling and causal effect estimation
+9
+D.1
+Tested methods . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+9
+D.2
+Test data . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+12
+D.3
+Empirical results
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+12
+34th Conference on Neural Information Processing Systems (NeurIPS 2020), Vancouver, Canada.
+arXiv:2010.00684v2  [cs.LG]  18 Nov 2020
+
+================================================================================
+PAGE 13
+================================================================================
+
+A
+Algorithms
+We ﬁrst recall an algorithm from the literature and then describe in detail our two novel data structures
+along with associated algorithms for constructing and using them. The last section describes ways to
+allow a node to take parents also outside the set of candidate parents.
+A.1
+Fast zeta transform
+We describe a transform that is a basic building block in several of our algorithms (see Sections 3.2
+of the main article and Section A.2 below).
+Let U = {1, 2, . . . , m}. Let f be a function from the subsets of U to real numbers (or, to any ring).
+The zeta transform of f (over the subset lattice of U) is the function g, deﬁned for all T ⊆U by
+g(T) :=
+X
+S⊆T
+f(S) .
+We can evaluate the zeta transform, i.e., compute g given f as input, with O(2mm) additions
+[22, 11]. This is achieved by the fast zeta transform algorithm, which ﬁrst puts g0 := f and then for
+i = 1, 2, . . . , m uses the recurrence
+gi(T) := gi−1(T \{i}) + [i ∈T] gi−1(T) ,
+T ⊆U ,
+where [i ∈T] evaluates to 1 if i belongs to T, and to 0 otherwise. One can show that gm = g.
+A.2
+Preparing for catastrophic cancellations
+Lemma 1 in Section 3.2 of the main article gives us a way to compute any requested score sum
+by subtracting a smaller sum from a larger sum. We noted that this may result in a catastrophic
+cancellation due to ﬁxed-precision arithmetic. Here we show how we handle the problematic cases
+by scanning through them and storing the exact (or, more accurate) values as preprocessing.
+Let i ∈V . Let T ⊆U ⊆V \ {i}. Recall that the score sum of interest is deﬁned as
+τi(U, T) :=
+X
+S⊆U:S∩T̸ =∅
+πi(S) .
+It easy to verify that, for any j ∈T,
+τi(U, T) = τi(U, {j}) + τi(U \{j}, T \{j}) .
+In particular, this recurrence holds when U ⊆Ci. Thus, for a ﬁxed i, we can compute the values
+τi(U, T) for all T ⊆U ⊆Ci with O(3K) additions. Observe that the base cases can be written as
+τi(U, {j}) =
+X
+S⊆U\{j}
+πi(S ∪{j}) ,
+and can thus be computed using fast zeta transform with O(2KK2) additions.
+To avoid storing all the n3K numbers, we loop over all T ⊆U ⊆Ci and store τi(U, T) if and only if
+it cannot be reliably computed from the values τi(U) and τi(U \T), that is, if τi(U) −τi(U \T) ≈0
+(say, the relative difference is less than 2−32).
+A.3
+Sampling random subsets
+Section 3.4 of the main article sketches an efﬁcient technique for sampling a DAG from the posterior
+conditionally on a given root-partition. The essence of the technique is to construct a data structure
+for each node i separately so that, given “query” sets U and T, we can efﬁciently generate a parent set
+S ⊆U that intersects T. Below we describe our technique in more abstract terms of subset sampling.
+Let C be a set of K elements. With each subset X ⊆C associate a weight w(X) ≥0. Consider the
+problem of generating a random X with probability proportional to w(X) and satisfying X ⊆U and
+X ∩T̸ = ∅, where U ⊆C and T ⊆U are given sets.
+We next give a data structure with the following properties:
+2
+
+================================================================================
+PAGE 14
+================================================================================
+
+• Constructing the data structure takes O(3K) time and O(3K) space.
+• Sampling a random subset takes O(K) time.
+For comparison, a straightforward approach would take either O(2|U|) time (linear scan) or O(4K)
+space and preprocessing time (preprocessing the queries for all T and U).
+Construction
+For all X ⊆Y ⊆C, deﬁne
+f(X, Y ) :=
+X
+X⊆S⊆Y
+w(S) .
+Observe that the function f can be computed with O(3K) additions using the recurrence f(X, Y ) =
+f(X ∪{i}, Y ) + f(X, Y \{i}) for any i ∈Y \X.
+Sampling
+Sample a subset X, given U and T, as follows. For each i ∈U in turn, in an arbitrary
+order, include i with probability
+g(X ∪{i}, E)
+g(X, E)
+,
+(1)
+where g(X, E) := f(X, U\E) −f(X, U\E\T) and X and E denote the sets of elements that were
+already included and excluded, respectively; initially, we set both X and E empty.
+To see that X is generated with the correct probability, observe ﬁrst that the probability of excluding
+i can be written as
+g(X, E ∪{i})
+g(X, E)
+.
+(2)
+Namely, a set S contributes to the denominator with weight w(S) exactly when X ⊆S ⊆U \E and
+S ∩T̸ = ∅, and to the numerator in (2) exactly when, in addition, i̸ ∈S, and to the numerator in (1)
+exactly when, in addition, i ∈S.
+Thus, the probability of the decision made in the tth round is g(Xt, Et)/g(Xt−1, Et−1), where Xt
+and Et are the sets of elements included and excluded after the ﬁrst t rounds. By the chain rule, we
+get from the telescoping product that X := X|U| is generated with probability g(X, U \X)/g(∅, ∅).
+Observe that g(X, U \X) = w(X) if X intersects T, and g(X, U \X) = 0 otherwise.
+Confronting catastrophic cancellation
+Due to ﬁxed-precision arithmetic, the computed value of
+g(X, E) may be zero even if the exact value was non-zero. This approximation may result in an
+uncontrolled bias in the sampling distribution.
+As a remedy, if the computed value g(X, E) has a large relative error (deduced by the terms in the
+subtraction), we switch over to brute-force sampling, which takes time O(2|U|).
+A.4
+Allowing parents outside the candidates
+Strictly requiring all parents of each node i to come from the established set of K candidate parents
+Ci has two drawbacks: (i) For some nodes i, the found set Ci may not be optimal or sufﬁciently large
+to cover the posterior well. (ii) The posterior landscape may contain large zero-probability regions,
+which makes moving between node partitions inefﬁcient for the Markov chain. A remedy for both
+issues is to allow any single node j̸ = i be a parent of i, either in combination with a small number
+of other arbitrary nodes, like implemented in Gadget, or in combination with any number of other
+parents from the candidates, like implemented in BiDAG [13]. Below we present some further details.
+Implementation in Gadget
+Currently Gadget allows a node i to have a parent set that either is
+contained in the set of candidates Ci, or is of size at most d, where d is a user parameter, set to 3 in
+our experiments. Compared to the basic case of d = 0, this extension requires some additional work
+both in preprocessing and in the Markov chain simulation phase.
+In preprocessing, we compute the local score for O(nd) parent sets per node, in addition to the O(2K)
+subsets of the candidate set. Adopting previously proposed techniques [5, 17], we sort the parents
+3
+
+================================================================================
+PAGE 15
+================================================================================
+
+sets in decreasing order by the score; this will enable a tolerably fast computation of any queried
+partial sum of the scores to within a given relative error.
+In the simulation phase, when the score sum is needed for a node i over the parent sets that are
+contained in U and intersect T, we scan the sorted list until the accumulated sum is quaranteed to
+be sufﬁciently large (we allowed a relative error of 0.1 in our experiments). Compared to previous
+implementations of this idea [5, 17], a distinctive feature in our implementation is that we can initiate
+the accumulating sum by the partial sum contributed by the parent sets that are contained in the
+candidates; this contribution is often non-zero and expedites the computation.
+Implementation in BiDAG
+Constant-time score sum computation during simulation is maintained
+in BiDAG by precomputing the score sums for the extended parent sets. This increases the space
+requirement and the preprocessing time by a factor of n, further increasing the gap to the complexity
+bounds of Gadget, necessitating the use of a smaller value of K.
+Furthermore, a preliminary simulation run is used to extend the initial candidate parent sets (found by
+the PC algorithm) based on visited high-scoring DAGs [13]. The extension is vital for this procedure.
+B
+Bayesian posterior: a derivation
+Here we derive formulas for the posterior of the parameters of a linear Gaussian DAG model assuming
+a normal–Wishart prior. We follow previous similar derivations by Geiger and Heckerman [7] and
+Kuipers, Moffa, and Heckerman [12]. We refer to the two reference articles by GH and KMH. In
+more detail, GH derive a prior distribution for the model parameters similar to ours. KMH derives
+the BGe score, noting errors in the original derivation [6]. We derive here the prior and the posterior
+of the model parameters, taking into account the KMH corrections and further correcting additional
+inconsistencies in GH.
+B.1
+Prior and posterior distributions with respect to all variables
+The basic idea is to ﬁrst consider a complete DAG. We will specify the prior so that it does not
+distinguish between equivalent DAGs. Thus, it does not matter which complete DAG we consider.
+Then, when we proceed to consider a node i in an arbitrary DAG, we can make use the result we have
+for any complete DAG that contains the same local pattern, i.e., node i has the same parent set.
+We assume x is distributed normally with precision matrix W and mean µ:
+x ∼N(µ, W) .
+Following GH and KMH, µ and W have a (conjugate) normal–Wishart prior distribution:
+µ ∼N(ν, αµW) ,
+W ∼Wn(T −1, αw)
+where αµ and αw are equivalent sample sizes, ν is a mean vector, and T is an inverse scale matrix.
+Because this is a conjugate prior to normal likelihood, we have that the posterior is of the same form:
+µ ∼N(ν′, α′
+µW) ,
+W ∼Wn(R−1, α′
+w)
+with updated hyperparameters α′
+µ := αµ + N, α′
+w := αw + N,
+ν′ := αµν + N ¯xN
+αµ + N
+,
+and
+R := T + SN +
+αµN
+αµ + N (ν −¯xN)(ν −¯xN)T ,
+where ¯xN = 1
+N
+PN
+s=1 xs and SN = PN
+s=1(xs −¯xN)(xs −¯xN)T.
+B.2
+Prior and posterior distributions with respect to subsets of variables
+Now consider a node i in an arbitrary DAG. Our goal is to determine the joint posterior distribution
+of the coefﬁcients bi associated with the edges from pa(i) to i and the precision of the error term qi.
+Under the modularity assumption, the local distribution and parameter prior of node i is the same for
+all DAGs where pa(i) is the parent set of node i. In particular, let us consider a complete DAG that
+has this property and where, in addition, the topological ordering within pa(i) conincides with the
+4
+
+================================================================================
+PAGE 16
+================================================================================
+
+natural ordering of integers. Let Y := pa(i) ∪{i}, let l be the size of Y , and let Z denote the set of
+remaining n −l nodes. We will need the fact that subgraph induced by Y is complete in the change
+of parameterization later on. For a vector v and set S, we let vS denote the subvector (vj : j ∈S)
+where we order the entries in increasing order by j, except that i is the last if it belongs to S. We use
+an equivalent notation for submatrices indexed by subsets of rows and columns.
+Following KMH, we consider the subvector y = xY which has the distribution
+y ∼N(µY , WY )
+where WY := WY Y −WY Z(WZZ)−1WZY is obtained by inverting to covariance matrix, marginal-
+izing and inverting back to precision. The prior on µY and WY is
+µY ∼N(νY , αµWY ) ,
+WY ∼Wl
+ (TY Y )−1, αw −n + l
+
+.
+This result is obtained in Equation A.24 in KMH. To get to the posterior, we can make a similar
+transformation of the full posterior to this subset:
+µY ∼N(ν′
+Y , α′
+µWY ) ,
+WY ∼Wl
+ (RY Y )−1, α′
+w −n + l
+
+.
+Note that the degrees of freedom in the above Wishart distribution has been reduced compared to the
+corresponding distribution in the previous subsection. This result is in Equation A.26 in KMH.
+B.3
+Change of parameterization
+We have that BY Y is a full lower triangular l × l matrix with (bi, 0) as the lth row. Likewise, QY Y is
+an l × l diagonal matrix including the precisions of the error terms with qi as the last element. We
+will utilize the structural equation model
+y := µY + BY Y (y −µY ) + eY ,
+from which we can solve for y:
+y = µY + (I −BY Y )−1eY .
+Now we change the parameterization from WY to (BY Y , QY Y ) using a bijective transformation f.
+Following Gelman et al. [8, p. 21–22], the density function of (BY Y , QY Y ) is obtained as
+p
+ BY Y , QY Y
+
+= | det J| · p
+ f −1(BY Y , QY Y )
+
+where
+f −1(BY Y , QY Y ) = (I −BY Y )TQY Y (I −BY Y ),
+and J is the Jacobian matrix, i.e., the square matrix of partial derivates of f −1; f is one-to-one, since
+BY Y corresponds to a full DAG. The matrix WY can be represented in a block form as follows:
+Denote by B11 (resp. Q11) the submatrix of BY Y (resp. QY Y ) where the last row and the last column
+are removed. Now we have
+WY
+=
+
+(I −B11)T
+−bi
+0
+1
+ 
+Q11
+0
+0
+qi
+  I −B11
+0
+−biT
+1
+
+=
+
+(I −B11)TQ11
+−biqi
+0
+qi
+  I −B11
+0
+−biT
+1
+
+=
+
+(I −B11)TQ11(I −B11) + qibibiT
+−qibi
+−qibiT
+qi
+
+.
+The absolute value of the Jacobian determinant can be obtained by direct calculation using a similar
+recursion as in Theorem 6 of Geiger and Heckerman [6]:
+| det J| =
+Y
+j∈Y
+qkj−1
+j
+(3)
+where kj is the index of the node j in Y . Note that this product contains the factor ql−1
+i
+.
+5
+
+================================================================================
+PAGE 17
+================================================================================
+
+B.4
+Posterior of the coefﬁcients and the precision
+Following KMH, the posterior density function of the k-dimensional Wishart distribution is
+Wk(W|T −1, αw)
+=
+|W|(αw−k−1)/2
+ZW (k, T, αw) exp
+n
+−1
+2 tr(TW)
+o
+,
+(4)
+where ZW (k, T, αw) is the normalizing constant and W is positive deﬁnite. Plugging in the parame-
+ters T := RY Y , W := WY , k := l, and αw := α′
+w −n + l yields
+Wl
+ WY |(RY Y )−1, α′
+w −n + l
+
+=
+|WY |(α′
+w−n−1)/2
+ZW (l, RY Y , α′w −n + l) exp
+n
+−1
+2 tr(RY Y WY )
+o
+.
+The change of parametrization then gives us the posterior density
+π(BY Y , QY Y )
+∝
+ Y
+j∈Y
+qkj−1
+j
+(I −BY Y )TQY Y (I −BY Y )
+(α′
+w−n−1)/2
+× exp
+n
+−1
+2 tr
+ RY Y (I −BY Y )TQY Y (I −BY Y )
+o
+.
+The trace term in the exponent can be calculated by blocks:
+tr
+ RY Y (I −BY Y )TQY Y (I −BY Y )
+
+=
+tr
+ 
+R11
+R12
+R21
+R22
+ 
+(I −B11)TQ11(I −B11) + qibibiT
+−qibi
+−qibiT
+qi
+ !
+=
+tr
+ R11(I −B11)TQ11(I −B11) + qiR11bibi
+T −qiR12bi
+T
++ R22qi −qiR21bi
+=
+qibi
+TR11bi −2qiR21bi + R22qi + c
+=
+qibi
+TR11bi −2qiR21(R11)−TR11bi + qiR21(R11)−TR11(R11)−1R12
+−qiR21(R11)−TR11(R11)−1R12 + R22qi + c
+=
+qi
+ bi −(R11)−1R12
+TR11
+ bi −(R11)−1R12
+
++ qi
+ R22 −R21(R11)−1R12
+
++ c , (5)
+where c collects any terms that are constant with respect to bi and qi.
+The determinant term simpliﬁes since the determinant of a triangular matrix is the product of its
+diagonal entries:
+(I −BY Y )TQY Y (I −BY Y )
+(α′
+w−n−1)/2 = |QY Y |(α′
+w−n−1)/2 =
+Y
+j∈Y
+q(α′
+w−n−1)/2
+j
+.
+(6)
+Putting together the exponent (Eq. 5), determinant (Eq. 6), and the Jacobian (Eq. 3) gives
+π(bi, qi) ∝ql−1
+i
+q(α′
+w−n−1)/2
+i
+exp
+n
+−1
+2
+h
+qi
+ bi −(R11)−1R12
+TR11
+ bi −(R11)−1R12
+
++ qi
+ R22 −R21(R11)−1R12
+io
+.
+(7)
+The ﬁrst term in the exponent implies that:
+bi | qi ∼N
+ (R11)−1R12 , qiR11
+
+.
+The normalizing constant for the normal distribution includes the term
+(qiR11)−1−1/2 =
+(qiR11)
+1/2 ∝q(l−1)/2
+i
+.
+Thus, marginalizing out bi leaves
+π(qi) ∝q(l−1)/2
+i
+q(α′
+w−n−1)/2
+i
+exp
+n
+−1
+2qi
+ R22 −R21(R11)−1R12
+o
+.
+This is a one-dimensional Wishart (Gamma) distribution, see Equation 4. Thus
+qi ∼W1
+ R22 −R21(R11)−1R12
+−1 , α′
+w −n + l
+
+.
+6
+
+================================================================================
+PAGE 18
+================================================================================
+
+B.5
+Prior of the coefﬁcients and the precision
+If we replace R with T and α′
+w with αw in the above derivation, we can obtain the priors:
+bi | qi ∼N
+
+(T11)−1T12 , qiT11
+
+,
+qi ∼W1
+ T22 −T21(T11)−1T12
+−1 , αw −n + l
+
+.
+Compared to p. 1425 in GH the precision/covariance of bi is different. The dimensions obtained in
+our derivation correspond to the dimensions of bi correctly. Furthermore, the degrees of freedom
+differ; ours take into account the change due to considering subset of variables, pointed out by KMH.
+B.6
+Marginal posterior of the edge coefﬁcients
+We can still integrate out qi to get the marginal posterior of bi. The non-constant terms in the joint
+density in Equation 7 are
+q(α′
+w−n+2l−3)/2
+i
+exp
+n
+−1
+2
+h bi −(R11)−1R12
+TR11
+ bi −(R11)−1R12
+
++
+ R22 −R21(R11)−1R12
+i
+qi
+o
+.
+Integrating this over qi results in a Gamma integral, which evaluates to
+Γ
+ (α′
+w −n + 2l −1)/2
+ n1
+2
+h bi −(R11)−1R12)TR11
+ bi −(R11)−1R12
+
++
+ R22 −R21(R11)−1R12
+io−(α′
+w−n+2l−1)/2
+.
+This implies that
+π(bi) ∝
+
+1 +
+1
+α′w −n + l
+ bi −(R11)−1R12
+T
+α′
+w −n + l
+R22 −R21(R11)−1R12
+× R11
+ bi −(R11)−1R12
+−(α′
+w−n+l+l−1)/2
+,
+and since bi has l −1 elements, we have that (see, e.g., Gelman et al. [8])
+bi ∼tl−1
+
+(R11)−1R12 ,
+α′
+w −n + l
+R22 −R21 (R11)−1R12
+R11 , α′
+w −n + l
+
+,
+where the middle term marks precision.
+C
+Candidate parent selection
+Here we describe in detail the algorithms used for selecting the K candidate parents and how the
+performance of the algorithms was evaluated. Some implementation practicalities are also discussed.
+C.1
+Optimal algorithm and heuristics
+Unless otherwise speciﬁed, the local scores referred to in the following are as speciﬁed in section D.1.
+Opt The Opt (i.e., optimal) algorithm selects a K-set Ci so as to maximize the posterior
+probability that pa(i) ⊆Ci (cf. Proposition 2 in the main paper). First all the local
+scores are computed, after which the (unnormalized) parent set probabilities are
+computed by summing for each node and parent set the scores of DAGs where the
+variable has the given parent set. As a last step, for each node i and subset of nodes
+Ci ⊆V \ {i} of size K (that is, for each possible set of candidate parents) the sum
+of probabilities over the subsets of Ci is computed, and the set maximizing the sum
+is ﬁnally output. Note that Opt is scalable only up to around 25 variables and we use
+it here for a reference.
+Top Select the K nodes j with the highest local score πi({j}). The heuristic therefore
+only considers parent sets of size 1 and will miss any candidate parent whose value
+is dependent on being in a set with a number of others.
+7
+
+================================================================================
+PAGE 19
+================================================================================
+
+PCb Merge the neighbourhoods of i, excluding children, returned by PC on 20 bootstrap
+samples. The parameters of the algorithm are the p-value threshold and the maximum
+conditioning set size in the independence tests. To avoid being overly conservative,
+we set the p-value to 0.10 and the maximum conditioning set size to 1.
+MBb Merge the Markov blankets of i returned by the incremental association (IA) algorithm
+on 20 bootstrap samples. The p-value threshold and maximum conditioning set size
+were set to the same values as in PCb.
+GESb Merge the neighborhoods of i, excluding children, returned by greedy equivalence
+search (GES) on 20 bootstrap samples. The score function used (in pcalg [10, 9]) is
+BIC.
+Greedy Iteratively, add a best node to Ci, initially empty, where goodness of j is
+maxS⊆Ci πi(S ∪{j}). That is, add the node with which we can get the next highest
+uncovered local score covered.
+Back&Forth Using the deﬁnition of goodness from Greedy, start from a random K-set, delete a
+worst and add a best node, alternatingly, until the added node is the one deleted in
+the previous step.
+Greedy-lite A computationally more efﬁcient variant of Greedy. First, build a candidate set Ci
+of K −s nodes with Greedy. Then, instead of adding the single best node, add the
+s best nodes in a single step, where the goodness of a node is deﬁned as in Greedy.
+We set s := 6 to limit the number of scores that we have to compute by a factor of
+26 = 64, as compared to Greedy.
+Gadget, including the candidate selection phase, in its current version is implemented mostly in
+Python, with some time critical parts in C++. The local scores are computed with the Python version
+of Gobnilp [1, 4]. The PC and Incremental Association algorithms are implemented in the bnlearn
+R-package [20], which our code interfaces with. Similarly, we use GES as implemented in the pcalg
+R-package [10, 9]. To compute the marginal posterior parent set probabilities (as per Proposition 2
+in the main paper), allowing both for the evaluation of the heuristics and for computing the optimal
+parent sets when n is small, we use software developed by Pensar et al. [19].
+As the algorithms PCb, MBb and GESb as described can return any number of candidate parents for
+each node, there has to be a mechanism for adjusting the number to match the desired K exactly. In
+our experiments we tried two approaches: adding (removing) nodes randomly, or in the order given
+by the scores of their singular parent sets. The latter proved more performant and was therefore used.
+Consequently, the selection of the parameters for the used PC and IA algorithms also determines how
+closely the returned candidates mirror those of Top – if the initial phase of the heuristics return an
+empty graph, the candidates ﬁnally returned equal those given by Top. Bootstrapping the input data
+has a similar effect, as it can only increase the number of candidates returned by the initial parts of
+the heuristics.
+In terms of speed, the scoring code we use does not seem particularly well suited to Opt, or the
+heuristics Greedy and Back&Forth, which require large numbers of scores to be computed. On
+the other hand, Greedy seems like a good candidate as the default algorithm, as it achieves the
+greatest coverage of the posterior mass for sufﬁciently large K, close to that of the reference Opt.
+Back&Forth possibly offers only a slight advantage over Greedy in some cases (Figure 2 in main
+paper; Figure C.2). Thus, in order to avoid the candidate selection phase dominating the time use
+in the MCMC runs, while still constructing candidate sets that cover close to equal amount of the
+posterior mass as those constructed by Greedy, we used the more efﬁcient Greedy-lite variant of it for
+the main experiments in the paper.
+Apart from the heuristics listed, we also experimented with numerous others. These included, for
+example, hybrid ones which ran a number of heuristics in parallel for increasing K′ ≤K until the
+size of the union of the candidates they found reached the target K. The results, however, did not
+show marked improvement over the simpler methods.
+C.2
+Test data
+Gaussian data was generated as explained in section 4.2 of the main paper.
+8
+
+================================================================================
+PAGE 20
+================================================================================
+
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+Coverage
+(a) Gaussian, n = 20, N = 50
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+(b) Gaussian, n = 20, N = 200
+−1
+−0.50
+0.51
+Opt
+Top
+PCb
+MBb
+GESb
+Greedy
+Back&Forth
+Figure C.1: Distribution of coverages over the n nodes for 4 randomly selected Gaussian datasets.
+For the experiments on discrete data, we used the UCI data sets utilized by Malone et al. [15] for
+learning discrete Bayesian networks. In the paper we included all the data sets with up to 23 variables,
+to allow for exact evaluation of the parent set probabilities1.
+C.3
+Empirical results
+To evaluate the returned candidates for a given node, when the number of variables is sufﬁciently
+small to allow for computing the exact parent set posteriors, we simply summed over all the posteriors
+of the subsets of the candidates. Finally, we reported the mean over the nodes of the coverages thus
+obtained (Figure 2 in the main paper). Here we break down the analysis further by considering the
+distribution of the posterior mass covered by the candidate parents of each node. The results in
+Figures C.1 and C.2 indicate, apart from the variation between different data sets, that even when a
+heuristic performs well on average there are often nodes for which the candidate parents do not cover
+a proportionate part of the posterior mass (e.g., Figure C.2(f)).
+D
+DAG sampling and causal effect estimation
+Here we describe in detail the algorithms used for estimating causal effect and discovering ancestor
+relations. We also describe how the data was generated and how the performance of the algorithms
+was evaluated. We present further results and discuss some implementation practicalities.
+D.1
+Tested methods
+We ﬁrst describe the hyperparameters and implementation particulars of our novel methods, and then
+previous methods. We also present further simulation results.
+Hyperparameters of Bayesian models
+Unless noted otherwise, we set the hyperparameters of
+the priors as follows. For continuous data we use BGe (i.e., a normal–Wishart prior) with αµ = 1,
+αw = n + 2, and T = 1
+2In as default in Gobnilp [4]. For discrete data we employ BDeu with
+equivalent sample size 10. As described in Section 2 of the main paper, we set the prior probability
+of a DAG proportional to 1
+ Qn
+i=1
+ n−1
+di
+
+, where di is the number of parents of node i in the DAG.
+These choices ensure that Markov equivalent DAGs receive the same score, i.e., posterior probability;
+while we regard this result as a folklore, we include the following proof for completeness:
+Proposition D.1. The multiset of node indegrees is unique for DAGs in the same equivalence class.
+Proof. An edge i →j is called covered in a DAG G if paG(j) = paG(i) ∪{i} [3, Def. 2]. Consider
+reversing i →j to i ←j in G to form G′. Because a covered edge cannot be a part of an unshielded
+v-structure, we have that G and G′ are in the same Markov equivalence class. Furthermore, a covered
+edge reversal does not change the multiset of node indegrees, since the indegrees of nodes i and
+1We did not include LETTER (n = 17, N = 20 000), however, which proved to be too difﬁcult to compute
+all local scores for with our setup, presumably due to the large number of data points.
+9
+
+================================================================================
+PAGE 21
+================================================================================
+
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+Coverage
+(a) VOTING, n = 17, N = 435
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+(b) ZOO, n = 17, N = 101
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+(c) LYMPH, n = 18, N = 148
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+Coverage
+(d) EUCALYPTUS, n = 20, N = 736
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+(e) HEPATITIS, n = 20, N = 155
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+(f) CREDIT-G, n = 21, N = 1000
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+Coverage
+(g) HYPOTHYROID, n = 22, N = 3772
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+(h) MUSHROOM, n = 22, N = 8124
+K=6
+K=9
+K=12
+0
+0.2
+0.4
+0.6
+0.8
+1
+(i) SPECT, n = 23, N = 267
+−1
+−0.50
+0.51
+Opt
+Top
+PCb
+MBb
+Greedy
+Back&Forth
+Figure C.2: Distribution of coverages over the n nodes for each included UCI data set.
+j are simply switched. Now, by Theorem 2 of Chickering [3], one can move through all DAGs in
+a Markov equivalence class by a sequence of covered edge reversals. Hence, since the multiset of
+node indegrees remains unaltered in any single covered edge reversal, all members of a Markov
+equivalence class must have the same multiset of node indegrees.
+Our methods
+Gadget For selecting candidate parents, Gadget uses Greedy-lite. The number of candidate
+parents K was set as large as possible such that computations other than MCMC
+iterations took at most a half of the allowed time budget. The running time perfor-
+mance of the different parts of the system was estimated for each input by a short
+preliminary test run. The ﬁrst 50 % of the iterations were disregarded as burn-in, and
+thinning was set to obtain 10 000 DAGs.
+Beeps This essentially implements Algorithm 2 of the main paper in R. Beeps can utilize
+DAGs sampled by either Gadget or BiDAG. The employed normal–Wishart prior is
+the same as used for sampling DAGs.
+Previous methods for averaging over DAGs
+BiDAG We use the partitionMCMC function implemented in the BiDAG R-package [13].
+The algorithm determines its sampling space and the number of candidate parents
+automatically using a search. In some of the 107-variable runs, partitionMCMC exits
+and suggests to increase HARDLIMIT of the allowed number of possible parents (K).
+In these cases we reran partitionMCMC with an increased HARDLIMIT. The ﬁrst 50 %
+10
+
+================================================================================
+PAGE 22
+================================================================================
+
+0.00
+0.01
+0.02
+0.03
+100
+200
+400
+800
+1600
+Number of data points
+Mean Squared Error
+Beeps+Gadget
+IDA+GES
+IDA
+(a) 46-node ECOLI70
+0.00
+0.01
+0.02
+0.03
+100
+200
+400
+800
+1600
+Number of data points
+Mean Squared Error
+Beeps+Gadget
+IDA+GES
+IDA
+(b) 44-node MAGIC-NIAB
+0.00
+0.01
+0.02
+0.03
+100
+200
+400
+800
+1600
+Number of data points
+Mean Squared Error
+Beeps+Gadget
+IDA+GES
+IDA
+(c) 64-node MAGIC-IRRI
+0.7
+0.8
+0.9
+1.0
+20
+Number of nodes
+Area under the ROC curve
+Gadget
+BiDAG
+BEANDisco
+Exact
+(d) Ancestor relations for Gaussian data
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+20
+Number of nodes
+Mean Squared Error
+IDA 0.01
+IDA 0.05
+IDA 0.1
+aIDA 0.01
+aIDA 0.05
+aIDA 0.1
+IDA+GES
+(e) The effect of different p-value thresholds on IDA and aIDA
+Figure D.1: Further performance comparisons. The MCMC methods were run for 1 hours for 20-node
+data and 3 hours for the benchmarks.
+of the iterations were disregarded as burn-in, and thinning was set such that we obtain
+10 000 DAGs.
+BEANDisco We use the authors’ implementation available online [18]. For 20 and 50 variables, the
+maximum number of parents was set to 5 and 4, respectively. Note that BEANDisco
+employs a so-called order modular graph prior, which results in a posterior that is not
+score equivalent. The ﬁrst 50 % of the iterations were disregarded as burn-in.
+Exact This is the ARP algorithm of Pensar et al. [19], which computes the exact posterior of
+ancestor relations using dynamic programming and inclusion–exclusion recurrences.
+Methods based on IDA
+BIDA For BIDA we use the available original implementation with the default priors and
+scores mentioned in the paper [19]. In particular, they employ a fractional marginal
+likelihood based score.
+IDA We use IDA and PC from the pcalg package [10]. The p-value threshold is set to
+0.05. Figure D.1(e) shows that the threshold does not have a major effect on the
+accuracy for the considered datasets.
+IDA+GES We use IDA from the pcalg package [10, 14]. We employ the GES algorithm in
+combination with the BIC score, also from pcalg [10]. IDA has been previously
+coupled with GES [2] and other structure learning algorithms [19].
+aIDA We use aIDA with the default settings suggested in the implementation [21], thus
+setting p-value threshold of the PC algorithm to 0.1. Figure D.1(e) shows that the
+threshold does not have a major effect on the accuracy for the considered datasets.
+jIDA We test both methods, RRC and MCD, as implemented in the pcalg package [10, 16].
+We employ PC with a p-value threshold 0.05 and GES with BIC for obtaining the
+Markov equivalence class.
+Unfortunately, we were not able to get sensible results from the R-code accompanying Castelletti and
+Consonni [2] for the data set sizes considered here.
+11
+
+================================================================================
+PAGE 23
+================================================================================
+
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+20
+50
+Number of nodes
+Mean Squared Error
+K=6
+K=9
+K=12
+K=13
+K=14
+K=15
+(a) Marginal causal effects for Gaussian data.
+0.85
+0.90
+0.95
+1.00
+20
+50
+Number of nodes
+Area under the ROC curve
+K=6
+K=9
+K=12
+K=13
+K=14
+K=15
+(b) Ancestor relations for Gaussian data.
+Figure D.2: The effect of the number of candidate parents (K) on estimation performance. The
+MCMC methods were run for 1 hours for 20-node data and 3 hours for the 50-node data.
+D.2
+Test data
+For the synthetic models, edges were included in the graph randomly such that the average neighbour-
+hood size was 4. The linear Gaussian data were generated as described in the main paper Section 4.2,
+and standardized to zero mean and unit variance [14, Assumption B]. The true causal effects were
+calculated from the standardized models. For the discrete case, we considered binary variables and
+the model parameters were drawn from a Dirichlet with an equivalent sample size (ESS) of 10.
+D.3
+Empirical results
+Marginal causal effects
+Figures D.1(a–c) show the performance of Gadget and the IDA-based
+methods in estimating causal effects for additional benchmark datasets obtained from the BNLEARN-
+network repository [20]. Beeps+Gadget, with the running time of 3 hours, is able to provide more
+accurate estimates, and the accuracy is improved with increasing number of data points. IDA+GES
+needs twice as many data points to reach a similar level of accuracy as Beeps+Gadget. Figure D.1(e)
+shows that different p-value thresholds do not improve the performance of the methods employing
+the PC algorithm.
+Ancestor relations
+Figure D.1(d) shows that all MCMC methods are able to closely match the
+performance of the exact approach in detecting ancestor relations in linear Gaussian data. This is
+similar behaviour as seen in Figure 3(a) in the main paper for discrete data. Note that ancestor relation
+posteriors are more accurate in predicting the presence of ancestor relations in the true graph, than
+various applied IDA-based approaches [19].
+Joint causal effects
+In Figure 3(c) in the main paper we evaluated the quality of the estimated
+causal effects under multiple interventions. We plot the MSE of the estimated causal effects w.r.t.
+the true ones, where all successive pairs of variables (i.e., {x1, x2}, {x2, x3}, . . . , {xn−1, xn}) are
+intervened on and we consider all causal effects of the intervened variables on the remaining variables.
+The effect of the number of candidate parents (K)
+Figure D.2 shows the accuracy performance
+of Beeps+Gadget when using different values for the number of candidate parents K. These results
+indicate that larger K values generally produce better accuracy performance. For 50 variable the
+higher K values mean shorter MCMC chains are possible within the time budget of 3 hours—this
+results in a slight drop in accuracy for detecting ancestor relations in Figure D.2(b).
+Mixing of Markov chains
+Figure D.3 shows the mixing performance of Gadget on datasets of
+100 and 1600 data points sampled from two benchmark Gaussian BNs from the BNLEARN-network
+repository [20]. The networks, ECOLI70 and ARTH150, specify a distribution on 46 and 107 nodes,
+respectively. The running times were 3 hours for ECOLI70 (as in Figure D.1), and 12 hours for
+ARTH150 (as in Figure 3 in the main paper). The 7 independent runs for each data set reach similar
+levels of posterior probability, with similar variance, indicating good mixing performance.
+Running time performance
+Table D.1 reports example running times for the different parts of our
+methods. Most time is spend in pre-computation, and in sampling root-partitions and DAGs.
+12
+
+================================================================================
+PAGE 24
+================================================================================
+
+−4.780k
+−4.750k
+−4.720k
+−4.690k
+−4.660k
+−67.36k
+−67.34k
+−67.32k
+−67.29k
+−67.27k
+−5.360k
+−5.315k
+−5.270k
+−5.225k
+−5.180k
+−60.62k
+−60.57k
+−60.52k
+−60.47k
+−60.42k
+ECOLI70, N = 100
+ECOLI70, N = 1600
+ARTH150, N = 100
+ARTH150, N = 1600
+Figure D.3: Mixing of Gadget on data sampled from two benchmark BNs. Y -axis shows the posterior
+probability of the sampled DAGs (a logarithm of the unnormalized posterior). X-axis represents the
+simulation steps after the burn-in phase, during which 100 evenly spaced DAGs were sampled. The
+columns show the results for 7 independent runs. Burn-in was set to 50% of the chain length, and the
+running time was set to 3 hours for ECOLI70 and 12 hours for ARTH150.
+Infrastructure
+The experiments were run in computer clusters employing Intel Xeon E5-2680 v4
+processors.
+References
+[1] Mark Bartlett and James Cussens. Integer Linear Programming for the Bayesian network structure learning
+problem. Artiﬁcial Intelligence, 244:258–271, 2017.
+[2] Federico Castelletti and Guido Consonni. Bayesian inference of causal effects from observational data in
+Gaussian graphical models. Biometrics, 2020.
+13
+
+================================================================================
+PAGE 25
+================================================================================
+
+Table D.1: Examples of the share of running time among the components of Gadget and Beeps. Note
+that the running times spent on different components depend on which K and number of iterations
+are used. The discrete data runs did not include any computations for causal effects.
+Data type
+Gaussian
+Discrete
+Gaussian
+Number of nodes n
+20
+50
+107
+Number of candidate parents K
+14
+14
+15
+Search for candidate parents
+< 1 %
+< 1 %
+1 %
+Precomputing for MCMC
+3 %
+3 %
+9 %
+MCMC iterations
+79 %
+86 %
+69 %
+Precomputing for DAG sampling
+14 %
+9 %
+17 %
+DAG sampling
+2 %
+2 %
+4 %
+Computing causal effects
+1 %
+–
+< 1 %
+Total time
+1 h
+3 h
+12 h
+[3] David Maxwell Chickering. A transformational characterization of equivalent Bayesian network structures.
+In Proceedings of the Eleventh Annual Conference on Uncertainty in Artiﬁcial Intelligence, UAI 1995,
+pages 87–98. Morgan Kaufmann, 1995.
+[4] James Cussens. Bayesian network learning with cutting planes. In The Twenty-Seventh Conference on
+Uncertainty in Artiﬁcial Intelligence, UAI 2011, pages 153–160. AUAI Press, 2011.
+[5] Nir Friedman and Daphne Koller. Being Bayesian about network structure. A Bayesian approach to
+structure discovery in Bayesian networks. Machine Learning, 50(1-2):95–125, 2003.
+[6] Dan Geiger and David Heckerman. Learning Gaussian networks. In The Tenth International Conference
+on Uncertainty in Artiﬁcial Intelligence, UAI 1994, pages 235–243. Morgan Kaufmann Publishers Inc.,
+1994.
+[7] Dan Geiger and David Heckerman. Parameter priors for directed acyclic graphical models and the
+characterization of several probability distributions. The Annals of Statistics, 30(5):1412–1440, 2002.
+[8] Andrew Gelman, Hal S Stern, John B Carlin, David B Dunson, Aki Vehtari, and Donald B Rubin. Bayesian
+data analysis. Chapman and Hall/CRC, third edition, 2014.
+[9] Alain Hauser and Peter Bühlmann. Characterization and greedy learning of interventional Markov
+equivalence classes of directed acyclic graphs. Journal of Machine Learning Research, 13:2409–2464,
+2012.
+[10] Markus Kalisch, Martin Mächler, Diego Colombo, Marloes H. Maathuis, and Peter Bühlmann. Causal
+inference using graphical models with the R package pcalg. Journal of Statistical Software, 47(11):1–26,
+2012.
+[11] Robert Kennes. Computational aspects of the Möbius transformation of graphs. IEEE Transactions on
+Systems, Man and Cybernetics, 22(2):201–223, 1992.
+[12] Jack Kuipers, Giusi Moffa, and David Heckerman. Addendum on the scoring of Gaussian directed acyclic
+graphical models. The Annals of Statistics, 42(4):1689–1691, 2014.
+[13] Jack Kuipers, Polina Suter, and Giusi Moffa. Efﬁcient sampling and structure learning of Bayesian
+networks, 2020. arXiv:1803.07859v3 [stat.ML].
+[14] Marloes H. Maathuis, Markus Kalisch, and Peter Bühlmann. Estimating high-dimensional intervention
+effects from observational data. The Annals of Statistics, 37(6A):3133–3164, 2009.
+[15] Brandon Malone, Kustaa Kangas, Matti Järvisalo, Mikko Koivisto, and Petri Myllymäki. Empirical
+hardness of ﬁnding optimal Bayesian network structures: Algorithm selection and runtime prediction.
+Machine Learning, 107(1):247–283, 2018.
+[16] Preetam Nandy, Marloes H. Maathuis, and Thomas S. Richardson. Estimating the effect of joint interven-
+tions from observational data in sparse high-dimensional settings. The Annals of Statistics, 45(2):647–674,
+2017.
+[17] Teppo Niinimäki and Mikko Koivisto. Treedy: A heuristic for counting and sampling subsets. In The
+Twenty-Ninth Conference on Uncertainty in Artiﬁcial Intelligence, UAI 2013, pages 469–477. AUAI Press,
+2013.
+[18] Teppo Niinimäki, Pekka Parviainen, and Mikko Koivisto. Structure discovery in Bayesian networks by
+sampling partial orders. Journal of Machine Learning Research, 17:1–47, 2016.
+14
+
+================================================================================
+PAGE 26
+================================================================================
+
+[19] Johan Pensar, Topi Talvitie, Antti Hyttinen, and Mikko Koivisto. A Bayesian approach for estimating
+causal effects from observational data. In The Thirty-Fourth AAAI Conference on Artiﬁcial Intelligence,
+AAAI 2020. AAAI Press, 2020.
+[20] Marco Scutari. Learning Bayesian networks with the bnlearn R package. Journal of Statistical Software,
+35(3):1–22, 2010.
+[21] Franziska Taruttis, Rainer Spang, and Julia C. Engelmann. A statistical approach to virtual cellular
+experiments: improved causal discovery using accumulation IDA (aIDA). Bioinformatics, 31(23):3807–
+3814, 2015.
+[22] Frank Yates. The Design and Analysis of Factorial Experiments. Imperial Bureau of Soil Science,
+Harpenden, England, 1937.
+15

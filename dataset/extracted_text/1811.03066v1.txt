@@ -1,0 +1,1168 @@
+PAPER ID: 1811.03066v1
+NUMBER OF PAGES: 12
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Prototypical Clustering Networks for Dermatological Disease Diagnosis
+Viraj Prabhu∗,1
+Anitha Kannan3
+Murali Ravuri3
+Manish Chablani3
+David Sontag†2
+Xavier Amatriain3
+1Georgia Tech
+2MIT
+3Curai
+virajp@gatech.edu
+dsontag@csail.mit.edu
+{anitha, murali, manish, xavier}@curai.com
+Abstract
+We consider the problem of image classiﬁcation for
+the purpose of aiding doctors in dermatological diagnosis.
+Dermatological diagnosis poses two major challenges for
+standard off-the-shelf techniques: First, the data distribu-
+tion is typically extremely long tailed. Second, intra-class
+variability is often large. To address the ﬁrst issue, we for-
+mulate the problem as low-shot learning, where once de-
+ployed, a base classiﬁer must rapidly generalize to diag-
+nose novel conditions given very few labeled examples. To
+model diverse classes effectively, we propose Prototypical
+Clustering Networks (PCN), an extension to Prototypical
+Networks [22] that learns a mixture of prototypes for each
+class. Prototypes are initialized for each class via cluster-
+ing and reﬁned via an online update scheme. Classiﬁcation
+is performed by measuring similarity to a weighted combi-
+nation of prototypes within a class, where the weights are
+the inferred cluster responsibilities.
+We demonstrate the
+strengths of our approach in effective diagnosis on a realis-
+tic dataset of dermatological conditions.
+1. Introduction
+Globally, skin disease is one of the most common human
+illnesses that affects 30% to 70% of individuals, with even
+higher rates in at-risk subpopulations where access to care is
+scarce [17, 2, 13, 10, 1]. Untreated or mistreated skin con-
+ditions often lead to detrimental effects including physical
+disability and death [1].
+A large fraction of skin conditions are diagnosed and
+treated at the ﬁrst point of contact, i.e. by primary care and
+general practitioners. While this makes access to care faster,
+recent studies indicate that general physicians, especially
+those with limited experience, may not be well-trained for
+diagnosing many skin conditions [5, 8]. In addition, peo-
+ple with no or little access to health care systems often de-
+pend on their own search and ‘image recognition capabili-
+ties’ to self (mis-)diagnose and treat. While there is a recent
+∗Work done while V.P. was an intern at Curai.
+†Work done as an advisor to Curai.
+surge in online services and telemedicine for closing the gap
+of healthcare access, these services also have similar prob-
+lems [20]. The need to ﬁnd effective solutions to aid doctors
+in accurate diagnosis motivates this work.
+Why is diagnosis of skin conditions hard for doctors?
+One important factor is the sheer number of dermatological
+conditions. The International Classiﬁcation of Disease 10
+(ICD 10) classiﬁcation of human disease1 enumerates more
+than 1000 skin or skin-related illnesses.
+However, most
+general physicians are trained on a few tens of common
+skin ailments under the assumption that this will enable ac-
+curate diagnoses in most cases. Recent studies indicate that
+this assumption may be ﬂawed [27]. To make an accurate
+diagnosis, the knowledge of all possible diseases becomes
+important, especially to workup and eliminate possible life-
+threatening conditions. The difﬁculty of diagnosis is further
+compounded by the large intra-class variability within sev-
+eral conditions. To motivate the scale of this problem, see
+Figure 1, where we show the class distribution of Dermnet2,
+a publicly available large-scale dataset of dermatological
+conditions. The plot shows examples illustrating the intra-
+class variability found in the dataset. This makes accurate
+diagnosis challenging even for experienced dermatologists.
+These issues create an opportunity for incorporating au-
+tomated machine learning systems as part of the doctor’s
+workﬂow, aiding them in sieving through possible skin con-
+ditions. AI systems have shown promising results in many
+applications in computer vision (see c.f. [11],[12] and cita-
+tions within). These advances have started to impact the
+healthcare domain, with early applications on automated
+classiﬁcation of skin lesions using images [4] and diagnosis
+based on radiology data [15].
+Inspired by these recent successes, this paper tackles the
+problem of ﬁne-grained skin disease classiﬁcation. We con-
+jecture that a high ﬁdelity AI system can serve as a diagnos-
+tic decision support system to general physicians. By sug-
+gesting candidate diagnoses, it can greatly reduce effort and
+compensate for the possible lack of experience or time at
+1http://www.who.int/classiﬁcations/icd/en/
+2http://www.dermnet.com/
+arXiv:1811.03066v1  [cs.CV]  7 Nov 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+the point of care. In the context of teledermatology with
+a store-and-forward approach that involves asynchronous
+evaluation by dermatologists, such a system can aid in triag-
+ing the right doctor resource in a timely manner, especially
+when acute conditions need immediate care [8].
+Learning a model for dermatological image classiﬁca-
+tion poses some major challenges:
+• Access. Access to large amounts of data may not al-
+ways be possible.
+As dermatology images are col-
+lected as part of Electronic Health Records (EHR), ac-
+cess is usually strictly controlled for privacy reasons.
+For a new healthcare platform that wants to build a der-
+matological classiﬁer, starting with a small set of con-
+ditions and rapidly increasing the scope of predictable
+diagnoses is often the only practical alternative.
+• Long tail.
+The data distribution is invariably long
+tailed.
+Some skin conditions are rare and may not
+have many recorded examples. Others may be com-
+mon but are so easily diagnosable that they are simply
+not recorded in EHR. In Figure 1, notice how common
+conditions such as ﬂea bites and rarer diseases such as
+melanoma both end up in the tail of the dataset.
+• Intra-class diversity. Several conditions contain sig-
+niﬁcant intra-class variability, for eg. a condition like
+acne may occur on the face, back, scalp, etc.
+Despite these issues, we need robust mechanisms to
+make correct diagnoses. Our approach pursues the follow-
+ing objectives: First, the model needs to be able to handle
+the long-tail in the data and perform well on classes in both
+the head and the tail. Second, once deployed, it needs to
+be easily extensible to novel classes that it encounters given
+very few labeled examples (potentially labeled by a physi-
+cian). With these objectives, we pose dermatological im-
+age classiﬁcation as a few-shot learning problem. Our pro-
+posed model, that we call Prototypical Clustering Networks
+(PCN), extends prior work on Prototypical Networks [22]
+to represent a class as a mixture of prototypes instead of a
+single prototype. Training this classiﬁer involves learning
+an embedding space while simultaneously learning to rep-
+resent each class as a mixture of prototypes. Prototypes are
+initialized for each class via clustering and reﬁned via an
+online update scheme. Classiﬁcation is performed by mea-
+suring similarity to a weighted combination of prototypes
+within a class, where the weights are the inferred cluster re-
+sponsibilities. The examples shown in Figure 1 are in fact,
+nearest neighbors to prototypes of the classes learned using
+the proposed approach. We extensively compare the perfor-
+mance of the algorithm to Prototypical Networks and other
+strong baselines on Dermnet.
+Figure 1: Long-tailed class distribution of Dermnet (shown
+here for the top-200 classes). Also shown are nearest neigh-
+bors to four of the many prototypes learned for select classes
+using the proposed Prototypical Clustering Network ap-
+proach. This is illustrative of the huge intra-class variability
+in the data. For a novel test image, shown at the upper right
+corner, the model predicts the correct class by measuring
+weighted similarity to per-class clusters in the embedding
+space learned through a deep convolutional neural network.
+2. Related Work
+Dermatological Classiﬁcation. A few prior works address
+the problem of dermatological classiﬁcation. In [4], authors
+focus speciﬁcally on diagnosing skin cancer, and establish a
+benchmark on a large closed-source dataset of skin lesions
+by ﬁnetuning a pretrained deep convolutional neural net-
+work (CNN). In [16], authors study the problem of skin dis-
+ease diagnosis on the Dermnet dataset but focus on coarse
+23-way classiﬁcation using its top-level hierarchy. In this
+work, we study ﬁne-grained recognition of skin conditions
+on the Dermnet dataset in a few-shot setup, and propose a
+method to model multimodal classes and generalize effec-
+tively to unseen novel classes with very little data.
+Class-imbalanced datasets. Real world datasets typically
+possess long tails [24, 26, 29], and learning robust CNN
+representations from such data is a topic of active research.
+Conventional training methods typically lead to poor gener-
+alization on tail classes as class-prior statistics are skewed
+towards the head of the distribution. Simple techniques such
+as random oversampling (or undersampling) by repeating
+(or removing) tail instances are found to help mitigate this
+issue to a degree [3]. Alternative approaches include [26],
+that proposes a meta learning algorithm to transfer knowl-
+edge from data-rich head classes to the tail. In this work, we
+propose a few-shot learning approach on a real-world im-
+balanced dataset of dermatological conditions, and demon-
+strate strong generalization capabilities even in the presence
+of very few training examples.
+
+================================================================================
+PAGE 3
+================================================================================
+
+Few-shot learning.
+Few-shot learning aims to learn
+good class representations given very few training exam-
+ples [22, 25, 23, 9, 21]. Main paradigms of approaches
+include simulating data starved environments at training
+time, and including non-parametric structures in the model
+as regularizers. Matching networks[25] learn an attention
+mechanism over support set labels to predict query set
+labels for novel classes. Prototypical networks[22] jointly
+learn an embedding and centroid representations (as class
+prototypes), that are used to classify novel examples based
+on Euclidean distance. In both [25] and [22], embeddings
+are learned end-to-end and training employs episodic
+sampling.
+In an incremental few-shot learning context,
+[19] propose a class-centroid based representation in an
+embedding space learned using a generative model.
+In
+[9], authors study few-shot learning on an imbalanced
+dataset, treating tail classes as novel, and propose a method
+to “hallucinate” additional samples for such data-starved
+classes. In this work, we focus on a similar setup on the
+real-world long-tailed Dermnet dataset.
+We propose an
+extension to [22] to model the multimodal nature of diverse
+classes, and demonstrate how this also helps generalize
+better to data-starved novel classes.
+Prototypical Networks.
+Prior extensions to Protoypical
+Networks exist in the literature, and here we distinguish our
+contributions [23, 6]. In [23], authors propose extending
+prototypical networks to a semi-supervised setting by us-
+ing unlabeled examples while producing prototypes. In [6],
+authors propose additionally predicting a covariance esti-
+mate for each embedding and using a direction and class
+dependent distance metric instead of euclidean distance. In
+this work, we extend prototypical networks to model multi-
+modal classes in an automated diagnostic setting by learn-
+ing multiple prototypes per class, that are initialized via
+clustering and reﬁned via an online update scheme.
+3. Approach
+We formulate dermatological image classiﬁcation as
+a low-shot learning problem.
+During training time,
+we have access to a labeled dataset of images S
+=
+{(x1, y1), ..., (xN, yN)} where each xi is an observation
+and yi ∈{1, ..., Kbase} is the label mapping to one of
+the base classes known at training time. At test time, we
+are also provided with a small labeled dataset correspond-
+ing to Knovel novel classes, and must learn to perform
+Kbase+novel way classiﬁcation.
+3.1. Model
+Prototypical Clustering Networks (PCN) builds upon re-
+cent work in Prototypical Networks [22]. PCN represents
+each class using a set of prototypical representations learned
+from the data. Let {µz,k}Mk
+z=1 be the collection of Mk proto-
+types for class k. Then, at test time, we measure similarity
+to these representations to derive its corresponding class la-
+bel. In particular,
+p(y = k|x; φ) =
+exp(−P
+z q(z|k, x)d(fφ(x), µz,k))
+P
+k′ exp(−P
+z′ q(z′|k′, x)d(fφ(x), µz′,k′))
+(1)
+where fφ(x) is the embedding function with learnable pa-
+rameters φ that maps input x to a learned representation
+space, d is a distance function and q(z|k, x) (eq. 3) is soft
+assignment of examples to clusters from the class. When
+Mk = 1 for all classes, we revert to prototypical networks.
+3.1.1
+Model training
+The goal is to learn a model with parameters φ so as to
+maximize the likelihood of the correct class:
+φ∗= arg max
+φ
+X
+(x,y)
+log p(y|x; φ),
+(2)
+and minimize its corresponding loss function Lφ. We use
+episodic training [22, 25, 18] to learn the embedding func-
+tion by optimizing the loss and updating the cluster proto-
+types for each class. In particular, a training epoch consists
+of E episodes. Algo. 1 provides the details of computing
+the loss for one episode that is used in learning the func-
+tion. We describe key components of the algorithm below:
+Class-speciﬁc cluster responsibilities: The assignment of
+an example within each class is given by:
+q(z|k, x) =
+exp(−d(fφ(x), µz,k)/τ)
+P
+z′ exp(−d(fφ(x), µz′,k)/τ),
+(3)
+where τ is temperature parameter that controls the variance
+of the distribution. As we decrease the temperature, the
+distribution becomes more peaky, and becomes ﬂatter as
+we increase it. The importance of τ can be understood by
+studying the loss function Lφ in line 15 of Algo. 1. Dur-
+ing training, if clusters are well-separated, q(z|k, x) will be
+peaky so that each example effectively contributes to the up-
+date of a single cluster in a class, whereas if clusters over-
+lap, q(z|k, x) will be diffuse and the corresponding exam-
+ple will contribute to multiple prototypes. Therefore, during
+training, we typically set τ to favor peaky distributions so
+that learned clusters focus on different regions of the input
+space.
+Class-speciﬁc cluster prototypes: In episodic training, an
+epoch corresponds to a ﬁxed number of episodes and within
+each episode, classes are sampled uniformly. In our set-
+ting with huge class imbalances, this translates to examples
+from tail classes being oversampled, while examples from
+the head may be undersampled within an epoch. This can
+adversely affect model training. To mitigate this, at the start
+of an epoch, we initialize cluster prototypes for each class
+
+================================================================================
+PAGE 4
+================================================================================
+
+Algorithm 1 Training episode loss computation for Prototypical Clustering Networks. N is the number of examples in
+the training set, Kbase is the number of base classes for training, Mk is the number of clusters for class k, NC ≤Kbase
+is the number of classes per episode, NS is the number of support examples per class, NQ is the number of query
+examples per class. RANDOMSAMPLE(S, N) denotes a set of N elements chosen uniformly at random from set S,
+without replacement. Differences from Algorithm 1 in [22] in blue
+1: Input:Training set D = {(x1, y1), · · · , (xN, yN)}, where each yi ∈{1, · · · , K}. Dk denotes the subset of D containing
+all class prototypes, i.e. elements (xi, yi) = {µz,k}Mk
+z=1∀k ∈{1, · · · , K}
+2: Output: The loss J for a randomly generated training episode
+3:
+4: V ←RANDOMSAMPLE({1, · · · , K}, NC)
+▷Select class indices for episode
+5: for k ∈{1, · · · , NC} do
+6:
+Sk ←RANDOMSAMPLE(Dvk, NS)
+▷Select support examples
+7:
+Qk ←RANDOMSAMPLE(Dvk\Sk, NQ)
+▷Select query examples
+8:
+for (x, y) ∈Sk do
+▷Compute probabilistic assignment of x to y’s clusters
+9:
+q(z|k, x) =
+exp(−d(fφ(x),µz,k)/τ)
+P
+z′ exp(−d(fφ(x),µz′,k)/τ)
+10:
+for z ∈{1, · · · , Mk} do
+11:
+µnew
+z,k ←αµold
+z,k + (1 −α)
+P
+(x,y)∈Sk q(z|k,x)fφ(x)
+P
+(x,y)∈Sk q(z|k,x)
+12: Lφ ←0
+13: for k ∈{1, · · · , NC} do
+14:
+for (x, y) ∈Qk do
+15:
+Lφ ←Lφ +
+1
+NCNQ
+hP
+z q(z|k, x)d(fφ(x), µz,k) + log P
+k′ exp(−P
+z′ q(z′|k′, x)d(fφ(x), µz′,k′))
+i
+using k-means on the learned embedding representation of
+examples from the entire training set of that class. We re-
+run this clustering step at the start of each epoch to prevent
+collapse to using only a single cluster per class.
+Subsequently, in each episode, we use an online update
+scheme that balances between the local estimate of the pro-
+totype computed from embeddings of the current support
+set (to account for the evolving embedding space), and the
+prototypes learned so far:
+µnew
+z,k ←αµold
+z,k + (1 −α)
+P
+(x,y)∈Sk q(z|k, x)fφ(x)
+P
+(x,y)∈Sk q(z|k, x)
+, (4)
+where α trades off memory from previous episodes and its
+current estimate.
+3.2. Understanding the role of multiple clusters
+We can derive insights about the role of multiple clus-
+ters by interpreting PCN as a non-linear generalization of
+PN ([22]). Using squared Euclidean distance in Eqn. 1, we
+expand the term in the exponent so that:
+−
+X
+z
+q(z|k, x)||fφ(x) −µz,k||2
+= −
+X
+z
+q(z|k, x)fφ(x)T fφ(x) −
+X
+z
+q(z|k, x)µT
+z,cµz,k
++ 2
+X
+z
+q(z|k, x)fφ(x)T µz,k
+(5)
+= constant for k + wT
+k,xfφ(x) −bk
+(6)
+where
+wk,x
+=
+2
+X
+z
+q(z|k, x)µz,k
+(7)
+bk,x
+=
+X
+z
+q(z|k, x)µT
+z,kµz,k
+(8)
+The last two terms in Eqn. 6 are non-linear functions of the
+data, where the non-linearity is captured through both the
+embedding and the mixing variables. The functional forms
+of the factors, namely wk,x and bk,x, also sheds light on the
+advantage of using multiple clusters per class. In particular,
+unlike in prototypical networks, wk,x is an example-speciﬁc
+“prototypical” representation for class k, obtained by using
+a convex combination of prototypes for the class, weighted
+by posterior probability over within-class cluster assign-
+ments. When q(z|k, x) is conﬁdent with a peaky posterior,
+the model behaves like a regular prototypical network. In
+contrast, when the posterior has uncertainty, PCN interpo-
+lates between the prototypes by modulating q(z|k, x).
+4. Results
+4.1. Experimental setup
+Dataset: We construct our dataset from the Dermnet Skin
+Disease Atlas3, one of the largest public photo dermatology
+sources containing over 23,000 images of dermatological
+conditions. Images are annotated at a two level hierarchy
+– a coarse top-level containing parent 23 categories, and
+3http://www.dermnet.com/
+
+================================================================================
+PAGE 5
+================================================================================
+
+a ﬁne-grained bottom-level containing more than 600 skin
+conditions. We focus on the more challenging bottom-level
+hierarchy for our experiments. First, we remove duplicates
+from the dataset based on name, and also based on colli-
+sions found using perceptual image hashing [28].
+Figure 1 presents a histogram of the resulting class dis-
+tribution, ﬁltered to the top-200 classes. We can see that
+the dataset has a long tail with only the 100 largest classes
+having more than 50 images; beyond 200 classes, the num-
+ber of images per class reduces to double digits, and with
+300 classes to single digits. Unless otherwise stated, for ex-
+perimental comparisons, we focus on the top-200 classes
+so that Kbase+novel = 200, which contains 15507 im-
+ages.
+Similar to [9], we treat the largest 150 classes as
+base classes (Kbase = 150) and the remaining 50 classes
+as novel (Knovel = 50). This helps in ensuring reasonably
+sized splits for training, validation and evaluation. In par-
+ticular, we sample max(5, 20%) without replacement for
+each base class to get validation and test splits (3163 im-
+ages each). The remaining is used for training (9181 im-
+ages). For the low-shot learning phase, following the pro-
+cedure used in [9], we sample 5 examples each for training
+and testing, respectively. We report mean and standard de-
+viation of metrics over 10 cross validation runs.
+Metrics: We report mean of per-class accuracy (mca), treat-
+ing each class as equally important. For a dataset consisting
+of C classes, with Tc examples in each class, mean accuracy
+is the average of per-class accuracies:
+mca = 1
+C
+X
+c
+PTc
+t=1 I[ˆy(t)[0] = y(t)]
+Tk
+,
+(9)
+where, for tth example, ˆy(t)[j] is the jth top class predicted
+from a model and y(t) is its corresponding ground truth la-
+bel, where I denotes the indicator function.
+We use mcabase+novel to report combined mca perfor-
+mance of examples from all classes. mcabase corresponds to
+evaluation of classiﬁer on Kbase+novel classes but restricted
+to only test examples from base classes. Similarly, mcanovel
+corresponds to evaluation of test examples in novel classes
+while performing Kbase+novel way classiﬁcation.
+We also report recall@k (k ∈{5, 10}). This metric (also
+called sensitivity in the medical literature) is valuable in de-
+ployment contexts that involve aiding doctors in diagnosis.
+This metric is not as strict as mca but it ensures that the rel-
+evant disease condition is considered within a small range
+of false positives.
+Model: We initialize a 50-layer ResNet-v2 convolutional
+neural network [11] with ImageNet pretraining, and train a
+Prototypical Clustering Network as described in Sec. 3 on
+Kbase classes. We use 10 and 4 clusters per class for base
+and novel classes respectively (picked via grid search).
+Baselines
+• Prototypical Network (PN): We train an ImageNet Pre-
+trained ResNet-V2 CNN as a Prototypical Network
+[22] on Kbase classes.
+• Finetuned Resnet with nearest neighbor (FTK-*NN):
+Here, we ﬁnetune an ImageNet-pretrained ResNet-v2
+convolutional neural network with 50 layers [11] on
+training data from K classes. We report numbers for
+K ∈{Kbase, Kbase+novel}. The model is trained as a
+softmax classiﬁer with a standard cross entropy objec-
+tive. Then, we obtain embeddings for the entire train-
+ing set consisting of Kbase+novel classes. This is used
+to perform ∗-nearest neighbor classiﬁcation on the test
+set from all of Kbase+novel classes.
+• Finetuned ResNet (FTK-CE): We use the same
+ResNet model as the above, with K = Kbase+novel,
+i.e. trained for Kbase+novel way classiﬁcation using
+training data from both base and novel classes, and
+validated using the corresponding validation set on the
+base classes (due to lack of data in novel classes). We
+train the model with class balancing. This is a strong
+baseline as we use all Kbase+novel during training, and
+also due to class balancing, which has shown to im-
+prove generalization [3].
+Hyperparameters: For PN and PCN, we use episodic
+batching with 10-way 10-shot classiﬁcation (at train), and
+200 episodes per epoch. At test, we compute per-class pro-
+totypes using the training set for all Kbase+novel classes,
+and perform Kbase+novel way classiﬁcation. The embed-
+ding function for PCN and PN produces 256-dimensional
+embeddings, and uses the same architecture as in FTK-CE
+(with one less fully connected layer). Models are trained
+with early stopping using Adam [14], a learning rate of
+10−4, and L2 weight decay of 10−5.
+4.2. Main results
+Table 4 highlights our main results. The table shows test
+set MCA over the 200 classes available during test time for
+two different low shot settings: train shots of 5 and 10 with
+test set of 5. In both low shot settings, we observe the fol-
+lowing trends:
+• FTK-CE and PCN shares similar performance on
+combined MCA. However, their performance on the
+base and novel classes are quite distinct.
+Much of
+the performance gains for FTK-CE come from the
+base classes that have a lot more training examples
+than novel classes. In contrast, PCN, through episodic
+training aims at learning discriminative feature repre-
+sentations that are generalizable to novel classes with
+highly constrained number of examples; this is evident
+by its signiﬁcantly better performance (9% absolute
+gains) in generalizing to novel classes. At the same
+
+================================================================================
+PAGE 6
+================================================================================
+
+n = 5
+n = 10
+Approach
+mcabase+novel
+mcabase
+mcanovel
+mcabase+novel
+mcabase
+mcanovel
+FT150-1NN
+46.18 +/- 0.81
+55.32 +/- 0.30
+18.76 +/- 3.30
+49.51 +/- 0.34
+54.86 +/- 0.50
+33.44 +/- 1.35
+FT150-3NN
+44.28 +/- 0.32
+54.77 +/- 0.47
+12.80 +/- 1.50
+47.01 +/- 0.56
+54.13 +/- 0.43
+25.64 +/- 1.51
+FT200-1NN
+46.52 +/- 0.39
+54.17 +/- 0.30
+22.50 +/- 0.75
+49.92 +/- 0.47
+53.80 +/- 0.35
+38.27 +/- 1.32
+FT200-3NN
+44.69 +/- 0.39
+52.61 +/- 0.21
+20.93 +/- 2.00
+47.96 +/- 0.11
+52.53 +/- 0.14
+34.27 +/- 0.19
+FT200-CE
+47.82 +/- 0.46
+55.75 +/- 0.71
+24.00 +/- 3.22
+51.51 +/- 0.41
+55.21 +/- 0.26
+40.40 +/- 2.36
+PN
+43.92 +/- 0.40
+48.71 +/- 0.37
+29.56 +/- 2.35
+44.93 +/- 0.79
+47.55 +/- 0.37
+37.08 +/- 3.39
+PCN (ours)
+47.79 +/- 0.71
+53.70 +/- 0.18
+30.04 +/- 2.77
+50.92 +/- 0.63
+51.38 +/- 0.34
+49.56 +/- 2.76
+Table 1: Mean per-class accuracy (MCA) on top 200 classes. We focus on the low-shot setting, using all training data for
+the base classes (the largest 150) and n = 5 or 10 examples for the remaining 50 classes (denoted as “novel”). Note that
+FT200-CE and FT200-*NN use training data for all 200 classes, whereas the other models use only the base classes for
+representation learning, using support sets from the remaining 50 classes after training to derive prototypes. We report recall
+metrics in the appendix.
+time, PCN ensures that performance on novel classes
+doesn’t come at the cost of lower accuracy on the base
+classes. Also note that the FT-CE model requires re-
+training for adding novel classes while PCN only re-
+quires a single forward pass to learn prototypes for
+novel classes.
+• FTK-*NN models learn robust representations for
+base classes, but are unable to generalize to novel
+classes, outperforming a regular PN model on top-200
+MCA but underperforming against PCN. Interestingly,
+we ﬁnd that increasing the number of nearest neigh-
+bors leads to poor performance, especially on novel
+classes. This could be due to sparsity of training data.
+• PCN outperforms PN on combined base and novel
+classes by a large margin. This demonstrates that rep-
+resenting classes with multiple prototypes leads to bet-
+ter generalization on both base and novel classes. In
+Figure 2, we show the nearest neighbor to class proto-
+type for PN and to four of the PCN prototypes, for se-
+lect classes. We can see that PCN has learned to model
+intra-class variability much more effectively. As an ex-
+ample, for eczema and acne classes we can see that
+PCN learns clusters corresponding to these skin con-
+ditions in different anatomical regions. We provide a
+more in-depth comparison in the next section.
+4.3. Comparison between PCN and PN
+PCN or PN with post-hoc clustering? To understand the
+effectiveness of PCN, we compare it to a PN model in which
+we perform “post-hoc” clustering: (a) cluster novel class
+representations using the PN model’s learned embeddings
+(with cluster size of 4) (b) cluster both base and novel class
+representations (with cluster size of 10 and 4, as in PCN).
+Figure 2: Learned prototypes are shown using their nearest
+neighbors in the training set. Each skin condition is in a
+2 × 3 grid; The image below the name of the skin condition
+corresponds to PN while the 2×2 grid corresponds to near-
+est neighbors of four cluster prototypes. +X% below the
+name denotes improvement of PNC over PN for that class
+for mcabase+novel,. Note that novel classes such as ‘Distal
+splitting hang nail’ can also be diverse, as shown by clusters
+identiﬁed with PCN.
+Rows 1-3 in Table 2 compare the performance between dif-
+ferent post-hoc clustering variants of PN against PCN. We
+see that PCN leads in all metrics across the board; thus such
+post-hoc clustering does not lead to improved performance.
+A reason for this is that the PN model is optimized to learn
+representations assuming a projection to a single cluster for
+each class, and hence clustering on such learned represen-
+tation does not improve performance. This further validates
+the importance of training with multiple clusters.
+Role of shot in novel classes: Figure 3 highlights the effect
+of number of support examples (shot). As we increase the
+shot, the performance improves on both methods, but that
+
+================================================================================
+PAGE 7
+================================================================================
+
+Model
+Eval CPC
+(base / novel)
+mcabase+novel
+mcabase
+mcanovel
+recall@5
+recall@10
+PN
+1 / 1
+43.92 +/- 0.40
+48.71 +/- 0.37
+29.56 +/- 2.35
+70.88 +/- 0.36
+80.19 +/- 0.26
+PN
+1 / 4
+44.35 +/- 0.53
+50.35 +/- 0.42
+26.36 +/- 2.34
+74.16 +/- 0.21
+83.45 +/- 0.25
+PN
+10 / 4
+43.78 +/- 0.78
+50.30 +/- 0.21
+24.20 +/- 3.02
+75.58 +/- 0.23
+84.03 +/- 0.19
+PCN (ours)
+10 / 4
+47.79 +/- 0.71
+53.70 +/- 0.18
+30.04 +/- 2.77
+77.76 +/- 0.19
+85.96 +/- 0.38
+Table 2: Does post-hoc clustering on PN help?
+mca (base+novel)
+30
+35
+40
+45
+50
+55
+Shot
+2
+5
+10
+PN
+PCN
+Figure 3: Comparison between PN and PCN as a function
+of training shot size for novel classes.
+Table 3: Importance of episodic memory
+Approach
+α
+mcabase+novel
+PCN
+0
+45.62 +/- 0.89
+PCN
+0.5
+47.49 +/- 0.71
+PN
+0
+44.35 +/- 0.53
+PN*
+0.5
+45.84 +/- 0.46
+improvement is larger for PCN than for PN. Because of this,
+the performance gap between the two methods drastically
+increases. PCN is better at utilizing the availability of more
+data by partitioning the space with clusters.
+Effect of increasing the novel classes: In this experiment,
+we study the performance as we vary the number of novel
+classes at test time from 50 to 150, bringing the total number
+of classes up from 200 to 300. Fig 4 provides the compar-
+ison. We used a train and test shot of 2 and 5, respectively
+since most classes in these additional 100 novel classes in
+the long tail have less than 10 examples. Results are re-
+ported with 10-fold cross validation. While there is a drop
+in performance for both models due to very small shot sizes,
+we can see that the performance gap between PCN and PN
+continues to hold.
+4.4. Role of Hyperparameters
+Importance of Temperature: Fig. 5 presents the perfor-
+mance by varying ∆τ = τtest −τtrain, the difference in
+mca (base+novel)
+30
+35
+40
+45
+50
+K (base+novel)
+200
+250
+300
+PN
+PCN
+Figure 4: Comparison between PN and PCN as a function
+of number of novel classes. Due to lack of sufﬁcient data,
+we compare using a train shot of 2 and test shot of 5.
+mca (base+novel)
+0
+15
+30
+45
+60
+𝜟T
+-2
+0
++3
+Overall
+Base
+Novel
+Figure 5: Effect of temperature on PCN
+temperature used in test versus train time. We can see that
+the performance is agnostic for the base classes, as these
+classes have been used in the training phases. However, for
+the novel classes, higher interpolation through an increased
+temperature leading to ∆τ > 0 leads to improved perfor-
+mance. Conversely, when ∆τ < 0, performance drops.
+This means that at test time, the model requires interpolat-
+ing between the cluster prototypes to effectively predict a
+class label, as described in Sec 3.2.
+Does episodic memory help? Table 3 shows that we can
+get improvements even with a simple online update rule that
+blends prototypes computed using the support set in the cur-
+rent episode with the past, using α = 0.5. This trend is also
+
+================================================================================
+PAGE 8
+================================================================================
+
+Figure 6: For each query image in test set, we compare PCN with PN and FT200-CE. For each image, we color code correct
+label with green and incorrect with red. For PN, we show the nearest neighbor to the prototype of the predicted class. For
+PCN, we show the nearest neighbor of the top cluster according to q(z|c, x) of the predicted class. The last three columns
+correspond to examples from novel classes.
+seen for prototypical networks (denoted by PN*). We leave
+as future work the task of modeling adaptive α.
+4.5. Qualitative Results
+Figure 6 provides qualitative examples comparing the
+three methods. Acne is one of the largest classes in the base
+classes with large intra-class variability. Both FT-CE and
+PCN can diagnose this example correctly. However, PN due
+to its limited capacity to represent the huge variability in the
+class is confused with another large class, namely, eczema.
+PCN, due to having access to multiple clusters can learn a
+better representation and correctly diagnose acne.
+In column 4, we present a case in which both PN and FT-
+CE identiﬁed the query image as atypical nevi dermoscopy,
+while PCN correctly classiﬁed it as malignant melanoma.
+Atypical nevi are ‘funny-looking’ moles that are precur-
+sors to melanoma. It has been recently studied that dermo-
+scopic features discriminating between atypical naevi and
+melanoma require expert interpretation through longitudi-
+nal monitoring, but are often ignored as simple moles [7].
+In contrast, consider Column 7: FT-CE misdiagnose atyp-
+ical nevi as Angiokeratoma, a benign skin lesion of capil-
+laries, resulting in small marks of red to blue color. In the
+data-starved setting, FT-CE and PN are unable to differenti-
+ate the two skin conditions while PCN can better match up
+to the support set.
+Effectiveness of multiple clusters.
+In Sec 3, we show
+how PCN can interpolate between the learned prototypes
+by modulating q(z|c, x). In Figure 7 we show some qual-
+itative examples to illustrate this. We show query images
+from the test set for various classes, with a mix of correct
+and incorrectly classiﬁed examples. Below the class label,
+we show the nearest neighbor image from the training set
+to each of the learned prototypes for the class predicted by
+PCN, and below each query image, cluster responsibilities
+placed by the model on each of these prototypes. As an
+example, consider examples corresponding to acne in Fig-
+ure 7(a). For this class, we show three examples, all of
+which are correctly classiﬁed by PCN. We can see that the
+q(z|c, x) distribution varies quite a bit across examples, be-
+ing a lot more diffuse in some cases than others. It can
+also be seen that the model learns to accurate place proba-
+bility mass on similar prototypes. For instance, in column
+2 of 7(a), the model appears to interpolate between two
+prototypes that are similar to the query image in pose and
+skin texture respectively, to make a correct prediction. Sim-
+ilarly for 7(b) (eczema), the model is accurately able to
+identify eczemas on the face, arm, and hand, by combining
+the most relevant prototypes. While these classes see rela-
+tively diffuse responsibility distributions, the distribution is
+far more peaked for the varicella class in (c). Figure 7(d)-(e)
+shows incorrectly predicted examples; Even for these ex-
+amples, the model seems to interpolate, albeit incorrectly,
+to make predictions. In Figure 8, we show similar examples
+for novel classes.
+5. Discussion
+We now discuss some of the salient features of our ap-
+proach that make it well suited to deployment on healthcare
+platforms. First, our approach is privacy preserving, i.e. it
+is trivial to extend a base classiﬁer (possibly trained on large
+hardware infrastructures and deployed as a service) to learn
+to recognize novel conditions, without requiring access to
+
+================================================================================
+PAGE 9
+================================================================================
+
+Figure 7: Effectiveness of using multiple clusters. Shown for base classes. (a)-(c): Examples from test set that are correctly
+classiﬁed by PCN. For each class, we show the nearest neighbor to the learned prototypes. We also present three examples
+(columns) whose labels are correctly predicted and the inferred cluster responsibilities q(z|c, x) conditioned on the correct
+class. (d)-(e): Examples from the test set that are incorrectly classiﬁed by PCN. Correct label is shown in black, while
+the incorrect prediction is shown in red. We show the nearest neighbors to the learned cluster prototypes of the predicted
+(incorrect) class, and the corresponding cluster responsibilities. Note that green outlines around query images denote correct
+classiﬁcation while red denotes incorrect classiﬁcation.
+
+================================================================================
+PAGE 10
+================================================================================
+
+Figure 8: Effectiveness of using multiple clusters for novel classes. (a)-(d) examples from test set that are correctly classiﬁed
+by PCN. For each class, we show the nearest neighbor to the prototypes of the four clusters that are learned for each novel
+class. For each example, the distribution of inferred cluster responsibilities q(z|c, x) conditioned on the correct (predicted)
+class is shown. (e): Query example that is incorrectly classiﬁed by PCN. Correct label is shown in black, while incorrect
+prediction is in red. Shown alongside are the nearest neighbors to the cluster prototypes of the predicted (incorrect) label,
+and the corresponding cluster responsibilities.
+either the original (potentially proprietary) training data, or
+training infrastructure (a single forward pass is required).
+Additionally, our approach makes it possible to very
+quickly generate learning curves for novel classes, which
+can be used to guide data acquisition for classes which are
+determined most likely to beneﬁt from additional data (ac-
+tive few-shot learning). On the other hand, re-training FT-
+CE to create such learning curves would be extremely time
+and computationally intensive.
+While in this work we focus the applicability of our ap-
+proach in few-shot diagnosis, there exist a number of fu-
+ture directions worth pursuing. The true effectiveness and
+utility of our system is in aiding the physician, and this re-
+quires studies that include such a deployment. Immediate
+extensions include determining the absence of any condi-
+tion (adding i.e. a ‘normal’ class), and controlling for de-
+mographic variables when appropriate. Another interesting
+direction would be to incorporate additional modalities of
+data for more robust prediction. Dermatologists use symp-
+toms that patients experience, such as itchiness of the skin,
+in disambiguating skin conditions [20]. Incorporating these
+medical symptoms as part of the classiﬁcation task will be
+an interesting direction to pursue. Finally, while this ap-
+proach has been developed in the context of the very speciﬁc
+needs of dermatological diagnosis, we believe that similar
+requirements exist in other domains. As follow up work,
+we will study the generalization of our approach across do-
+mains and datasets.
+6. Conclusion and Future Work
+We propose Prototypical Clustering Networks: a few
+shot learning approach to dermatological image classiﬁca-
+tion. This method is scalable to novel classes, and can ef-
+fectively capture intra-class variability. We observe that our
+approach outperforms strong baselines on this task, espe-
+cially on the long tail of the data distribution. Such a ma-
+chine learning system can be a valuable aid to telemedicine
+services, and improve access, equity, quality, and cost-
+effectiveness of healthcare.
+References
+[1] M. Basra and M. Shahrukh. Burden of skin diseases. Expert
+Review Pharmacoeconomics Outcomes Research, 2009.
+[2] D. Bickers, H. Lim, and D. Margolis. The burden of skin dis-
+eases: 2004 a joint project of the american academy of der-
+matology association and the society for investigative derma-
+tology. Journal of American Academy Dermatology, 2006.
+[3] M. Buda, A. Maki, and M. A. Mazurowski. A systematic
+study of the class imbalance problem in convolutional neural
+networks. Neural Networks, 106:249–259, 2018.
+[4] A. Esteva, B. Kuprel, R. A. Novoa, J. Ko, S. M. Swetter,
+H. M. Blau, and S. Thrun.
+Dermatologist-level classiﬁ-
+cation of skin cancer with deep neural networks. Nature,
+542(7639):115, 2017.
+[5] D. Federman, J.Concato, and R. Kirsner. Comparison of der-
+matologic diagnoses by primary care practitioners and der-
+matologists. a review of the literature. Archives of Family
+Medicine, 8(2), 1999.
+[6] S. Fort. Gaussian prototypical networks for few-shot learn-
+ing on omniglot. arXiv preprint arXiv:1708.02735, 2017.
+[7] S. R. Fuller, G. M. Bowen, B. Tanner, S. R. Florell, and
+D. Grossman. Digital dermoscopic monitoring of atypical
+nevi in patients at risk for melanoma. Dermatologic Surgery,
+33(10):1198–1206, 2007.
+
+================================================================================
+PAGE 11
+================================================================================
+
+[8] E. E. Goldman. Skin diseases get misdiagnosed in primary
+care. Family Practice News, 2007.
+[9] B. Hariharan and R. B. Girshick. Low-shot visual recogni-
+tion by shrinking and hallucinating features. In ICCV, pages
+3037–3046, 2017.
+[10] R. Hay and L. Fuller.
+The assessment of dermatological
+needs in resource-poor regions.
+International Journal of
+Dermatology, 2012.
+[11] K. He, X. Zhang, S. Ren, and J. Sun. Deep residual learn-
+ing for image recognition. In Proceedings of the IEEE con-
+ference on computer vision and pattern recognition, pages
+770–778, 2016.
+[12] G. Huang, Z. Liu, L. Van Der Maaten, and K. Q. Weinberger.
+Densely connected convolutional networks. In CVPR, vol-
+ume 1, page 3, 2017.
+[13] J.K.Scholﬁeld, D. Grindlay, and H. Williams. Skin condi-
+tions in the uk: A health needs assessment. University of
+Nottingham, Centre of Evidence Based Dermatology UK;
+Nottingham, UK, 2009.
+[14] D. P. Kingma and J. Ba. Adam: A method for stochastic
+optimization. arXiv preprint arXiv:1412.6980, 2014.
+[15] Z. Li, C. Wang, M. Han, Y. Xue, W. Wei, L. Li, and F. Li.
+Thoracic disease identiﬁcation and localization with limited
+supervision. IEEE Computer Vision and Pattern Recogni-
+tion, 2018.
+[16] H. Liao. A deep learning approach to universal skin disease
+classiﬁcation. University of Rochester Department of Com-
+puter Science, CSC, 2016.
+[17] NHANES. Skin conditions and related need for medical care
+among persons 174 years. NHANES: United State, 1978.
+[18] S. Ravi and H. Larochelle. Optimization as a model for few-
+shot learning. 2016.
+[19] S.-A. Rebufﬁ, A. Kolesnikov, G. Sperl, and C. H. Lampert.
+icarl: Incremental classiﬁer and representation learning. In
+Proc. CVPR, 2017.
+[20] J. Resneck, M. Abrouk, M. Steuer, and et al.
+Choice,
+transparency, coordination, and quality among direct-to-
+consumer telemedicine websites and apps treating skin dis-
+ease. JAMA Dermatology, 152(7), 2016.
+[21] A. Santoro, S. Bartunov, M. Botvinick, D. Wierstra, and
+T. Lillicrap.
+One-shot learning with memory-augmented
+neural networks. arXiv preprint arXiv:1605.06065, 2016.
+[22] J. Snell, K. Swersky, and R. Zemel. Prototypical networks
+for few-shot learning. In Advances in Neural Information
+Processing Systems, pages 4077–4087, 2017.
+[23] E. Triantaﬁllou, H. Larochelle, J. Snell, J. Tenenbaum, K. J.
+Swersky, M. Ren, R. Zemel, and S. Ravi. Meta-learning for
+semi-supervised few-shot classiﬁcation. 2018.
+[24] G. Van Horn and P. Perona.
+The devil is in the tails:
+Fine-grained classiﬁcation in the wild.
+arXiv preprint
+arXiv:1709.01450, 2017.
+[25] O. Vinyals, C. Blundell, T. Lillicrap, D. Wierstra, et al.
+Matching networks for one shot learning. In Advances in
+Neural Information Processing Systems, pages 3630–3638,
+2016.
+[26] Y.-X. Wang, D. Ramanan, and M. Hebert. Learning to model
+the tail. In Advances in Neural Information Processing Sys-
+tems, pages 7029–7039, 2017.
+[27] E. Wilmer, C. Gustafson, C. Ahn, S. Davis, S. Feldman, and
+W. Huang. Most common dermatologic conditions encoun-
+tered by dermatologists and nondermatologists. Cutis, 94(6),
+2014.
+[28] C. Zauner. Implementation and benchmarking of perceptual
+image hash functions. 2010.
+[29] X. Zhu, D. Anguelov, and D. Ramanan. Capturing long-tail
+distributions of object subcategories. In Proceedings of the
+IEEE Conference on Computer Vision and Pattern Recogni-
+tion, pages 915–922, 2014.
+A. Appendix
+In this appendix we ﬁrst provide a per-class performance
+comparison of our proposed approach against the FT-CE
+baseline. Next, we report additional recall@k metrics for
+all studied approaches.
+B. Per-class Accuracy
+In Figure 9 we provide a class-wise performance compar-
+ison between the PCN and FT200-CE models as a scatter
+plot, in order to demonstrate their efﬁcacies (shown here
+for the best performing PCN model evaluated with a train
+shot of 10 with mcabase+novel = 50.92, details in Table 1).
+We make the following observations. Overall metrics indi-
+cate that FT-CE demonstrates slightly stronger average per-
+formance on base classes. For a large fraction of the base
+classes, both methods have similar performance. For the
+ones in which PCN performance is lower, there is usually
+a reasonable lower bound on the classiﬁcation accuracy. In
+contrast, for novel classes, PCN performs better on average.
+Importantly, when FT-CE performance is lower than PCN,
+it is usually signiﬁcantly lower. As an example is the novel
+class ’distal splitting hang nail’ for which PCN performs
+signiﬁcantly better.
+C. Additional Metrics
+In table 4 we provide recall@5 and recall@10 metrics for
+PN, PCN, and FT-CE approaches, for train shot n = 5 and
+n = 10. PCN performs on par with the FT-CE baseline and
+outperforms PN on these metrics. We note that since our
+test set is imbalanced, recall@k metrics unfairly reward
+strong performance on the head classes (which is observed
+with FT-CE). However, it is clear that PCN and PN models
+dominate in recall@k metrics on novel classes.
+To provide a fairer comparison, in Table 5 we report bal-
+anced (or macro) recall@k metrics, wherein we compute
+recall@k for each class and average, treating each class as
+equally important. Here we clearly ﬁnd PCN to outperform
+all baselines owing to strong performance across the board
+on base and novel classes.
+
+================================================================================
+PAGE 12
+================================================================================
+
+Figure 9: Comparison between FT200-CE and PCN: Per-class accuracy. Each class is denoted by a dot and the area of dot is
+proportional to the number of training examples for the class.
+Table 4: Recall@k on top 200 classes.
+Approach
+r@5base+novel
+r@5base
+r@5novel
+r@10base+novel
+r@10base
+r@10novel
+n=5
+FT-CE
+77.7 +/- 0.79
+80.84 +/- 0.83
+38.0 +/- 2.14
+84.92 +/- 0.47 88.06 +/- 0.44 45.33 +/- 1.47
+PN
+70.88 +/- 0.36 71.48 +/- 0.33
+63.24 +/- 2.34
+80.19 +/- 0.26 80.50 +/- 0.18 76.28 +/- 2.13
+PCN (ours) 77.76 +/- 0.19 79.23 +/- 0.22
+59.24 +/- 2.57 85.96 +/- 0.38 87.05 +/- 0.20 72.16 +/- 3.59
+n=10
+FT-CE
+78.59 +/- 0.13 80.22 +/- 0.33
+58.0 +/- 3.22
+86.42 +/- 0.25 88.05 +/- 0.12 65.87 +/- 2.62
+PN
+69.36 +/- 0.29 69.14 +/- 0.31
+72.16 +/- 1.66 78.59 +/- 0.25 78.11 +/- 0.26 84.68 +/- 2.22
+PCN (ours) 76.29 +/- 0.22 76.43 +/- 0.23
+74.52 +/- 2.62 85.03 +/- 0.23 85.04 +/- 0.25 85.04 +/- 2.00
+Table 5: Balanced Recall@k on top 200 classes.
+Approach
+br@5base+novel
+br@5base
+br@5novel
+br@10base+novel
+br@10base
+br@10novel
+n=5
+FT-CE
+65.44 +/- 0.65 74.57 +/- 0.16
+38.0 +/- 2.14
+73.08 +/- 0.54
+82.33 +/- 0.24 45.33 +/- 1.47
+PN
+66.47 +/- 0.58 67.55 +/- 0.15 63.24 +/- 2.34
+75.28 +/- 0.54
+74.94 +/- 0.13 76.28 +/- 2.13
+PCN (ours) 70.66 +/- 0.64 74.47 +/- 0.18 59.24 +/- 2.57
+79.10 +/- 1.04
+81.41 +/- 0.29 72.16 +/- 3.59
+n=10
+FT-CE
+69.86 +/- 0.46
+73.81 +/- 0.6
+58.0 +/- 3.22
+77.9 +/- 0.60
+81.91 +/- 0.18 65.87 +/- 2.62
+PN
+67.51 +/- 0.39 65.96 +/- 0.28 72.16 +/- 1.66
+75.87 +/- 0.57
+72.94 +/- 0.27 84.68 +/- 2.22
+PCN (ours) 71.41 +/- 0.66 70.37 +/- 0.16 74.52 +/- 2.62
+79.93 +/- 0.47
+78.23 +/- 0.21 85.04 +/- 2.00

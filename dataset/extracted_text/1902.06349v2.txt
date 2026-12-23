@@ -1,0 +1,1462 @@
+PAPER ID: 1902.06349v2
+NUMBER OF PAGES: 16
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Learning to Infer Program Sketches
+Maxwell Nye 1 2 Luke Hewitt 1 2 3 Joshua Tenenbaum 1 2 4 Armando Solar-Lezama 2
+Abstract
+Our goal is to build systems which write code
+automatically from the kinds of speciﬁcations hu-
+mans can most easily provide, such as examples
+and natural language instruction. The key idea of
+this work is that a ﬂexible combination of pattern
+recognition and explicit reasoning can be used
+to solve these complex programming problems.
+We propose a method for dynamically integrating
+these types of information. Our novel intermedi-
+ate representation and training algorithm allow a
+program synthesis system to learn, without direct
+supervision, when to rely on pattern recognition
+and when to perform symbolic search. Our model
+matches the memorization and generalization per-
+formance of neural synthesis and symbolic search,
+respectively, and achieves state-of-the-art perfor-
+mance on a dataset of simple English description-
+to-code programming problems.
+1. Introduction
+An open challenge in AI is to automatically write code from
+the kinds of speciﬁcations humans can easily provide, such
+as examples or natural language instruction. Such a system
+must determine both what the task is and how to write the
+correct code. Consider writing a simple function which
+maps inputs to outputs:
+[2, 3, 4, 5, 6] →[2, 4, 6]
+[5, 8, 3, 2, 2, 1, 12] →[8, 2, 2, 12]
+A novice programmer would not recognize from experience
+any of the program, and would have to reason about the en-
+tire program structure from ﬁrst principles. This reasoning
+would be done by considering the deﬁnitions and syntax of
+the primitives in the programming language, and ﬁnding a
+1MIT Brain and Cognitive Sciences 2MIT CSAIL 3MIT-IBM
+AI Lab 4Center for Brains, Minds and Machines (CBMM). Corre-
+spondence to: Maxwell Nye <mnye@mit.edu>.
+Proceedings of the 36 th International Conference on Machine
+Learning, Long Beach, California, PMLR 97, 2019. Copyright
+2019 by the author(s).
+way to combine these language constructs to construct an
+expression with the desired behavior.
+A moderately experienced programmer might immediately
+recognize, from learned experience, that because the output
+list is always a subset of the input list, a filter function
+is appropriate:
+filter(input, <HOLE>)
+where <HOLE> is a lambda function which ﬁlters elements
+in the list. The programmer would then have to reason about
+the correct code for <HOLE>.
+Finally, a programmer very familiar with this domain might
+immediately recognize both the need for a filter func-
+tion, as well as the correct semantics for the lambda function,
+allowing the entire program to be written in one shot:
+filter(input, lambda x:
+x%2==0)
+Depending on the familiarity of the domain and the com-
+plexity of the problem, humans use a ﬂexible combination
+of recognition of learned patterns and explicit reasoning to
+solve programming problems (Lake et al., 2017). Familiar
+patterns are used, when they exist, and for unfamiliar code
+elements, explicit reasoning is employed.
+This ﬂexibility is not unique to input-output examples. For
+example, a natural language speciﬁcation could be used to
+further specify the desired program, i.e., “Find the even
+values in a list.” In this case, the process of writing code
+is analogous. For example, a programmer might learn that
+“ﬁnd X in a list” means filter, and “even” corresponds
+to the code x%2==0. For a less familiar task, such as “Find
+values in the list which are powers of two,” a programmer
+might recognize the need for filter, but would need to
+reason about how to write a lambda function which classiﬁes
+powers of two.
+We propose a system which mimics the human ability to
+dynamically incorporate pattern recognition and reasoning
+to solve programming problems from examples or natural
+language speciﬁcation. We show that without direct super-
+vision, our model learns to ﬁnd good intermediates between
+pattern recognition and symbolic reasoning components,
+and outperforms existing models on several programming
+tasks.
+arXiv:1902.06349v2  [cs.AI]  4 Jun 2019
+
+================================================================================
+PAGE 2
+================================================================================
+
+Learning to Infer Program Sketches
+Recent work (Murali et al., 2017; Dong & Lapata, 2018)
+has attempted to combine learned pattern recognition and
+explicit reasoning using program sketches—schematic out-
+lines of full programs (Solar-Lezama, 2008). In Murali
+et al. (2017), a neural network is trained to output program
+sketches when conditioned on a spec, and candidate sketches
+are converted into full programs using symbolic synthesis
+techniques, which approximate explicit reasoning from ﬁrst
+principles.
+However, previous systems use static, hand-designed inter-
+mediate sketch grammars, which do not allow the system
+to learn how much to rely on pattern recognition and how
+much to rely on symbolic search. The neural network is
+trained to map from spec to a pre-speciﬁed sketch, and can-
+not learn to output a more detailed sketch, if the pattern
+matching task is easy, or learn to output a more general
+sketch, if the task is too difﬁcult.
+Ideally, a neuro-symbolic synthesis system should dynami-
+cally take advantage of the relative strengths of its compo-
+nents. When given an easy or familiar programming task,
+for example, it should rely on its learned pattern recognition,
+and output a fuller program with a neural network, so that
+less time is required for synthesis. In contrast, when given
+a hard task, the system should learn to output a less com-
+plete sketch and spend more time ﬁlling in the sketch with
+search techniques. We believe that this ﬂexible integration
+of neural and symbolic computation, inspired by humans,
+is necessary for powerful, domain-general intelligence, and
+for solving difﬁcult programming tasks.
+The key idea in this work is to allow a system to learn a suit-
+able intermediate sketch representation between a learned
+neural proposer and a symbolic search mechanism. Inspired
+by Murali et al. (2017), our technique comprises a learned
+neural sketch generator and a enumerative symbolic pro-
+gram synthesizer. In contrast to previous work, however,
+we use a ﬂexible and domain-general sketch grammar, and
+a novel self-supervised training objective, which allows the
+network to learn how much to rely on each component of
+the system. The result is a ﬂexible, domain-general program
+synthesis system, which has the ability to learn sophisti-
+cated patterns from data, comparably to Devlin et al. (2017),
+as well as utilize explicit symbolic search for difﬁcult or
+out-of-sample problems, as in Balog et al. (2016).
+Without explicit supervision, our model learns good inter-
+mediates between neural network and synthesis components.
+This allows our model to increase data efﬁciency and gener-
+alize better to out-of-sample test tasks compared to RNN-
+based models. Concretely, our contributions are as follows:
+• We develop a novel neuro-symbolic program synthesis
+system, which writes programs from input-output ex-
+amples and natural language speciﬁcation by learning
+a suitable intermediate sketch representation between
+a neural network sketch generator and a symbolic syn-
+thesizer.
+• We introduce a novel training objective, which we used
+to train our system to ﬁnd suitable sketch representa-
+tions without explicit supervision.
+• We validate our system by demonstrating our results in
+two programming-by-example domains, list process-
+ing problems and string transformation problems, and
+achieve state-of-the-art performance on the AlgoLisp
+English-to-code test dataset.
+2. Problem Formulation
+Assume that we have a DSL which deﬁnes a space of pro-
+grams, G. In addition, we have a set of program speciﬁca-
+tions, or specs, which we wish to ‘solve’. We assume each
+spec Xi is satisﬁed by some true unknown program Fi.
+If our speciﬁcation contains a set of IO examples Xi =
+{(xij, yij)}j=1..n, then we can say that we have solved a
+task Xi if we ﬁnd the true program Fi, which must satisfy
+all of the examples:
+∀j : Fi(xij) = yij
+Our goal is to build a system which, given Xi, can quickly
+recover Fi. For our purposes, quickly is taken to mean
+that such a solution is found within some threshold time,
+Time(Xi →Fi) < t. Formally, then, we wish to maximize
+the probability that our system solves each problem within
+this threshold time:
+max log P
+h
+Time(Xi →Fi) < t
+i
+(1)
+Additionally, for some domains our spec X may contain
+additional informal information, such as natural language
+instruction. In this case, we can apply same formalism,
+maximizing the probability that the true program Fi is found
+given the spec Xi, within the threshold time.
+3. Our Approach: Learning to Infer Sketches
+3.1. System Overview:
+Our approach, inspired by work such as Murali et al. (2017),
+is to represent the relationship between program speciﬁca-
+tion and program using an intermediate representation called
+a program sketch. However in contrast to previous work,
+where the division of labor between generating sketches
+and ﬁlling them in is ﬁxed, our approach allows this divi-
+sion of labor to be learned, without additional supervision.
+We deﬁne a sketch simply as a valid program tree in the
+DSL, where any number of subtrees has been replaced by
+
+================================================================================
+PAGE 3
+================================================================================
+
+Learning to Infer Program Sketches
+a special token: <HOLE> . Intuitively, this token desig-
+nates locations in the program tree for which pattern-based
+recognition is difﬁcult, and more explicit search methods
+are necessary.
+Our system consists of two main components: 1) a sketch
+generator, and 2) a program synthesizer.
+The sketch generator is a distribution over program
+sketches given the spec: qφ(sketch|X). The generator is
+parametrized by a recurrent neural network, and is trained
+to assign high probability to sketches which are likely to
+quickly yield programs satisfying the spec when given to
+the synthesizer. Details about the learning scheme and ar-
+chitecture will be discussed below.
+The program synthesizer takes a sketch as a starting point,
+and performs an explicit symbolic search to “ﬁll in the holes”
+in order to ﬁnd a program which satisﬁes the spec.
+Given a set of test problems, in the form of a set of specs,
+the system searches for correct programs as follows: The
+sketch generator, conditioned on the program spec, outputs
+a distribution over sketches. A ﬁxed number of candidate
+sketches {si} are extracted from the generator. This set {si}
+is then given to the program synthesizer, which searches for
+full programs maximizing the likelihood of the spec. For
+each candidate sketch, the synthesizer uses symbolic enu-
+meration techniques to search for full candidate programs
+which are formed by ﬁlling in the holes in the sketch.
+Using our approach, our system is able to ﬂexibly learn the
+optimal amount of detail needed in the sketches, essentially
+learning how much to rely on each component of the system.
+Furthermore, due to our domain-general sketch grammar,
+we are easily able to implement our system in multiple
+different domains with very little overhead.
+3.2. Learning to Infer Sketches via Self-supervision
+By using sketches as an intermediate representation, we
+reframe our program synthesis problem (Eq. 1) as follows:
+learn a sketch generator qφ(s|X) which, given a spec Xi,
+produces a ‘good’ sketch s from which the synthesizer can
+quickly ﬁnd the solution Fi. We may thus wish to maximize
+the probability that our sketch generator produces a ‘good’
+sketch:
+max
+φ
+log Ps∼qφ(−|Xi)
+h
+Time(s →Fi) < t
+i
+(2)
+where Time(s →Fi) is the time taken for the synthesizer
+to discover the solution to Xi by ﬁlling the holes in sketch
+s, and t is the synthesizer’s evaluation budget.
+In order to learn a system which is most robust, we make one
+ﬁnal modiﬁcation to Equation (2): at train time we do not
+necessarily know what the timeout will be during evaluation,
+so we would like to train a system which is agnostic to the
+amount of time it would have. Ideally, if a program can be
+found entirely (or almost entirely) using familiar patterns,
+then the sketch generator should assign high probability to
+very complete sketches. However, if a program is unfamiliar
+or difﬁcult, the sketches it favors should be very general,
+so that the synthesizer must do most of the computation.
+To do this, we can train the generator to output sketches
+which would be suitable for a wide distribution of evaluation
+budgets. This can be achieved by allowing the budget t to
+be a random variable, sampled from some distribution Dt.
+Adding this uncertainty to Equation (2) yields:
+max
+φ
+log P
+t∼Dt
+s∼qφ(−|Xi)
+h
+Time(s →Fi) < t
+i
+(3)
+In practice, we can achieve this maximization by self-
+supervised training. That is, given a dataset of program-spec
+pairs, for each spec we optimize the generator to produce
+only the sketches from which we can quickly recover its
+underlying program. Thus, given training data as (F, X)
+pairs, our training objective may be written:
+obj =
+E
+t∼Dt
+(F,X)∼G
+log
+X
+s:Time(s→F )<t
+qφ(s|X)
+(4)
+During each step of training, t is sampled from Dt, and
+the network is trained to assign high probability to those
+sketches which can be synthesized into a full program within
+the budget t. Using this training scheme, the network learns
+to output a distribution of sketches, some of which are very
+speciﬁc and can be synthesized quickly, while others are
+more general but require more time to synthesize into full
+programs. This allows the system to perform well with
+various enumeration budgets and levels of problem difﬁ-
+culty: the system quickly solves “easy” problems with very
+“concrete” sketches, but also samples more general sketches,
+which can be used to solve difﬁcult problems for which the
+system’s learned inductive biases are less appropriate.
+4. Our Implementation
+In this section, we discuss our implementation of the
+above ideas which we use to solve the list processing and
+string editing tasks discussed above, in a system we call
+SKETCHADAPT.
+4.1. Seq-to-Seq Neural Sketch Generator
+For our sketch generator, we use a sequence-to-sequence
+recurrent neural network with attention, inspired by Devlin
+et al. (2017) and Bunel et al. (2018). Our model is inspired
+by the “Att-A” model in Devlin et al. (2017): the model
+encodes the spec via LSTM encoders, and then decodes a
+program token-by-token while attending to the spec. To
+facilitate the learning of the output grammar, our model
+
+================================================================================
+PAGE 4
+================================================================================
+
+Learning to Infer Program Sketches
+Count >0 (Map +1 input) 
+Count >0 (Map (HOLE))  
+[1, 3, -4, 3]-> 3 
+[-3, 0, 2, -1]-> 2 
+[7,-4,-5, 2]-> 2 
+.25 
+.03 
+.02 
+.06 
+.40 
+.05 
+head 
+tail 
++1 
+-1 
+input 
+sum 
+... 
+Figure 1. Schematic overview of our model. A program spec (in the form of examples) is fed into a sketch generator, which outputs a
+distribution over sketches. In our experiments, the neural sketch generator is parametrized by a seq-to-seq RNN with attention. The
+program sketch is given to a program synthesizer, which searches for full programs which satisfy the spec. Our enumerative synthesizer is
+guided by a learned recognizer, which is conditioned on the spec and the sketch and predicts the likelihood of using each program token to
+ﬁll in the sketch.
+also has an additional learned LSTM language model as
+in Bunel et al. (2018), which reweights the program token
+probabilities from the seq-to-seq model. This LSTM lan-
+guage model is simply trained to assign high probability to
+likely sequences of tokens via supervised learning.
+4.2. Synthesis via Enumeration
+Our symbolic sketch synthesizer is based on Ellis et al.
+(2018) and Balog et al. (2016) and has two components:
+a breadth-ﬁrst probabilistic enumerator, which enumerates
+candidate programs from most to least likely, and a neural
+recognizer, which uses the spec to guide this probabilistic
+enumeration.
+The enumerator, based on Ellis et al. (2018) uses a strongly
+typed DSL, and assumes that all programs are expressions
+in λ-calculus. Each primitive has an associated produc-
+tion probability. These production probabilities constitute
+the parameters, θ, for a probabilistic context free grammar,
+thus inducing a distribution over programs p(F|s, θ). Syn-
+thesis proceeds by enumerating candidate programs which
+satisfy a sketch in decreasing probability under this distribu-
+tion. Enumeration is done in parallel for all the candidate
+sketches, until a full program is found which satisﬁes the
+input-output examples in the spec, or until the enumeration
+budget is exceeded.
+The learned recognizer is inspired by Menon et al. (2013)
+and the “Deepcoder” system in Balog et al. (2016). For a
+given task, an RNN encodes each spec into a latent vector.
+The latent vectors are averaged, and the result is passed
+into a feed-forward MLP, which terminates in a softmax
+layer. The resulting vector is used as the set of production
+probabilities θ which the enumerator uses to guide search.
+SKETCHADAPT succeeds by exploiting the fundamental
+difference in search capabilities between its neural and sym-
+bolic components. Pure-synthesis approaches can enumer-
+ate and check candidate programs extremely quickly—we
+enumerate roughly 3 × 103 prog/sec, and the fastest enu-
+merator for list processing exceeds 106 prog/sec. However,
+generating expressions larger than a few nodes requires
+searching an exponentially large space, making enumera-
+tion impractical for large programs. Conversely, seq2seq
+networks (and tree RNNs) require fewer samples to ﬁnd a
+solution but take much more time per sample (many mil-
+liseconds per candidate in a beam search) so are restricted
+to exploring only hundreds of candidates. They therefore
+succeed when the solution is highly predictable (even if it
+is long), but fail if even a small portion of the program is
+too difﬁcult to infer. By ﬂexibly combining these two ap-
+proaches, our system searches the space of programs more
+effectively than either approach alone; SKETCHADAPT uses
+learned patterns to guide a beam search when possible, and
+fast enumeration for portions of the program which are dif-
+ﬁcult to recognize. This contrasts with Murali et al. (2017),
+where the division of labor is ﬁxed and cannot be learned.
+4.3. Training
+The training objective above (Eq. 4) requires that for each
+training program F, we know the set of sketches which can
+be synthesized into F in less than time t (where the synthesis
+time is given by Time(s →F).) A simple way to determine
+this set would be to simulate synthesis for each candidate
+sketch, to determine synthesis can succeed in less time than
+t. In practice, we do not run synthesis during training of the
+sketch generator to determine Time(s →F). One beneﬁt of
+the probabilistic enumeration is that it provides an estimate
+of the enumeration time of a sketch. It is easy to calculate
+the likelihood p(F|s, θ) of any full program F, given sketch
+s and production probabilities θ given by the recognizer
+θ = r(X). Because we enumerate programs in decreasing
+order of likelihood, we know that search time (expressed
+as number of evaluations) can be upper bounded using the
+likelihood: Time(s →F) ≤[p(F|s, θ)]−1. Thus, we can
+use the inverse likelihood to lower bound Equation (4) by:
+obj ≥
+E
+t∼Dt
+(F,X)∼G
+log
+X
+s:p−1(F |s,θ)<t
+qφ(s|X)
+(5)
+
+================================================================================
+PAGE 5
+================================================================================
+
+Learning to Infer Program Sketches
+While it is often tractable to evaluate this sum exactly, we
+may further reduce computational cost if we can identify
+a smaller set sketches which dominate the log sum. For-
+tunately we observe that the generator and synthesizer are
+likely to be highly correlated, as each program token must
+be explained by either one or the other. That is, sketches
+which maximize qφ(s|X) will typically minimize p(F|s, θ).
+Therefore, we might hope to ﬁnd a close bound on Equa-
+tion (5) by summing only the few sketches that minimize
+p(F|s, θ). In this work we have found it sufﬁcient to use
+only a single minimal sketch, yielding the objective obj∗:
+obj∗=
+E
+t∼Dt
+(F,X)∼G
+log qφ(s∗|X) ≤obj,
+where s∗=
+arg min
+s:p−1(F |s,θ)<t
+p(F|s, θ)
+(6)
+This allows us to perform a much simpler and more practical
+training procedure, maximizing a lower bound of our desired
+objective. For each full program sampled from the DSL, we
+sample a timeout t ∼Dt, and determine the sketch with
+maximum likelihood, for which p−1(F|s, θ) < t. We then
+train the neural network to maximize the probability of that
+sketch. Intuitively, we are sampling a random timeout, and
+training the network to output the easiest sketch which still
+solves the task within that timeout.
+For each full program F, we assume that the set of sketches
+which can be synthesized into F will have enumeration
+times distributed roughly exponentially. Therefore, in order
+for our training procedure to utilize a range of sketch sizes,
+we use an exponential distribution for the timeout: t ∼
+Exp(α), which works well in practice.
+Our training methodology is described in Algorithm 1, and
+the evaluation approach is described in Algorithm 2.
+5. Experiments
+We provide the results of evaluating SKETCHADAPT in three
+test domains. For all test domains, we compare against two
+alternate models, which can be regarded as lesioned versions
+of our model, as well as existing models in the literature:
+The “Synthesizer only” alternate model is equivalent to
+our program synthesizer module, using a learned recogni-
+tion model and enumerator. Instead of enumerating from
+holes in partially ﬁlled-in sketches, the “Synthesizer only”
+model enumerates all programs from scratch, starting from
+a single <HOLE> token. This model is comparable to
+the “Deepcoder” system in Balog et al. (2016), which was
+developed to solve the list transformation tasks we examine
+in subsection 5.1.
+The “Generator only” alternate model is a fully seq-to-seq
+RNN, equivalent in architecture to our sketch generator,
+trained simply to predict the entire program. This model
+Algorithm 1 SKETCHADAPT Training
+Require: Sketch Generator qφ(sketch|X); Recognizer
+rψ(X, sketch); Enumerator dist. p(F|θ, sketch), Base
+Parameters θbase
+Train Recognizer, rψ:
+for F, X in Dataset (or sampled from DSL) do
+Sample t ∼Dt
+sketches, probs ←list all possible sketches of F,
+with probs given by p(F|s, θbase)
+sketch ←sketch with largest prob s.t. prob < t.
+θ ←rψ(X, sketch)
+grad. step on ψ to maximize log p(F|θ, sketch)
+end for
+Train Sketch Generator, qφ:
+for F, X in Dataset (or sampled from DSL) do
+Sample t ∼Dt
+θ ←rψ(X)
+sketches, probs ←list all possible sketches of F,
+with probs given by p(F|s, θ)
+sketch ←sketch with largest prob s.t. prob < t.
+grad. step on φ to maximize log qφ(sketch|X)
+end for
+is comparable to the “RobustFill” model in Devlin et al.
+(2017), which was developed to solve the string transfor-
+mation tasks we examine in subsection 5.2. This model
+is also comparable to the sequence-to-sequence models in
+Polosukhin & Skidanov (2018).
+5.1. List Processing
+In our ﬁrst, small scale experiment, we examine problems
+that require an agent to synthesize programs which trans-
+form lists of integers. We use the list processing DSL from
+Balog et al. (2016), which consists of 34 unique primitives.
+The primitives consist of ﬁrst order list functions, such as
+Algorithm 2 SKETCHADAPT Evaluation
+Require: Sketch Generator qφ(sketch|X); Recognizer
+rψ(X, sketch); Enumerator dist. p(F|θ, sketch)
+function synthesizeProgram(X)
+sketches ←beam search qφ(·|X)
+for sketch in sketches {in parallel} do
+θsketch ←rψ(X, sketch)
+while timeout not exceeded do
+F ←next full prog. from enumerate(sketch, θsketch)
+if F satisﬁes X then
+return F
+end if
+end while
+end for
+
+================================================================================
+PAGE 6
+================================================================================
+
+Learning to Infer Program Sketches
+Table 1. Example list processing programs
+Input
+Output
+Program
+1, [-101, 63, 64, 79, 119, 91, -56, 47, -74, -33]
+39
+(MAXIMUM (MAP DIV3 (DROP input0 input1)))
+4, [-6, -96, -45, 17, 26, -38, 17, -18, -112, -48]
+8
+2, [-9, 5, -8, -9, 9, -3, 7, -5, -10, 1]
+[100, 16]
+(TAKE input0 (MAP SQR (MAP DEC input1)))
+3, [-5, -8, 0, 10, 2, -7, -3, -5, 6, 2]
+[36, 81, 1]
+101
+102
+103
+104
+105
+Number of candidates evaluated per problem
+0
+20
+40
+60
+80
+100
+% of problems solved
+List Processing: length 3 test programs
+SketchAdapt (ours)
+Synthesizer only (Deepcoder)
+Generator only (RobustFill)
+101
+102
+103
+104
+105
+Number of candidates evaluated per problem
+0
+10
+20
+30
+40
+50
+% of problems solved
+List Processing: length 4 test programs
+SketchAdapt (ours)
+Synthesizer only (Deepcoder)
+Generator only (RobustFill)
+Figure 2. Left: Results of model trained on list processing programs of length 3, using a beam size of 100, plotted as a function of the
+enumeration budget. Right: Generalization results: models trained on list processing programs of length 3, evaluated on programs of
+length 4. Although the synthesis-only Deepcoder model was developed for the list processing problems, our SKETCHADAPT model
+requires much less enumeration to achieve high accuracy for the within-sample length 3 programs, and performs comparably for the
+out-of-sample length 4 programs, far exceeding the “Generator only” RNN-based model.
+101
+102
+103
+104
+Number of candidates evaluated per problem
+0
+10
+20
+30
+40
+50
+60
+% of problems solved
+String Editing
+SketchAdapt, beam 100 (ours)
+SketchAdapt, beam 50 (ours)
+Generator only, beam 100 (RobustFill)
+Generator only, beam 50 (RobustFill)
+Synthesizer only (Deepcoder)
+Figure 3. Performance
+on
+string
+editing
+problems.
+Al-
+though RobustFill was developed for string editing problems,
+SKETCHADAPT achieves higher accuracy on these tasks.
+head, last and reverse, higher order list functions,
+such as map, filter and zipwith, and lambda func-
+tions such as min, max and negate. Our programs are
+semantically equivalent, but differ from those in Balog et al.
+(2016) in that we use no bound variables (apart from in-
+put variables), and instead synthesize a single s-expression.
+As in Balog et al. (2016), the spec for each task is a small
+number of input-output examples. See Table 1 for sample
+programs and examples.
+Our goal was to determine how well our system could per-
+form in two regimes: within-sample, where the test data is
+similar to the training data, and out-of-sample, where the test
+data distribution is different from the training distribution.
+We trained our model on programs of length 3, and tested its
+performance two datasets, one consisting of 100 programs
+of length 3, and the other with 100 length 4 programs. With
+these experiments, we could determine how well our sys-
+tem synthesizes easy and familiar programs (length 3), and
+difﬁcult programs which require generalization (length 4).
+During both training and evaluation, the models were con-
+ditioned on 5 example input-output pairs, which contain
+integers with magnitudes up to 128. In Figure 2, we plot the
+proportion of tasks solved as a function of the number of
+candidate programs enumerated per task.
+Although a “Generator only” RNN model is able to syn-
+thesize many length 3 programs, it performs very poorly
+on the out-of-sample length 4 programs. We also observe
+that, while the “Synthesizer only” model can take advantage
+of a large enumeration budget and solve a higher propor-
+
+================================================================================
+PAGE 7
+================================================================================
+
+Learning to Infer Program Sketches
+Table 2. Example string editing programs
+Input
+Output
+Program
+‘Madelaine’
+‘M-’
+(concat list (expr GetUpTo Char) (concat single (Constant dash)))
+‘Olague’
+‘O-’
+‘118-980-214’
+‘214’
+(concat single (expr GetToken Number -1))
+‘938-242-504’
+‘504’
+tion of out-of-sample tasks than the “Generator only” RNN,
+it does not take advantage of learned patterns to synthe-
+size the length 3 programs quickly, due to poor inductive
+biases. Only our model is able to perform well on both
+within-sample and out-of-sample tasks.
+5.2. String Transformations
+In our second test domain, we explored programs which
+perform string transformations, as in Gulwani (2011).
+These problems involve ﬁnding a program which maps
+an input string to an output string.
+Typically, these
+programs are used to manipulate the syntactic form of
+the underlying information, with minimal changes to the
+underlying semantics.
+Examples include converting a
+list of ‘FirstName LastName’ to ‘LastInitial,
+Firstname’. These problems have been studied by Gul-
+wani (2011); Polozov & Gulwani (2015); Devlin et al.
+(2017) and others. We show that our system is able to
+accurately recover these programs.
+As our test corpus, we used string editing problems from the
+SyGuS (Alur et al., 2016) program synthesis competition,
+and string editing tasks used in Ellis et al. (2018). We
+excluded tasks requiring multiple input strings or a pre-
+speciﬁed string constant, leaving 48 SyGuS programs and 79
+programs from Ellis et al. (2018). Because we had a limited
+corpus of problems, we trained our system on synthetic data
+only, sampling all training programs from the DSL.
+Because our system has no access to the test distribution,
+this domain allows us to see how well our method is able to
+solve real-world problems when trained only on a synthetic
+distribution.
+Furthermore, the string editing DSL is much larger than
+the list transformation DSL. This means that enumerative
+search is both slower and less effective than for the list trans-
+formation programs, where a fast enumerator could brute
+force the entire search space (Balog et al., 2016). Because of
+this, the “Synthesizer only” model is not able to consistently
+enumerate sufﬁciently complex programs from scratch.
+We trained our model using self-supervision, sampling train-
+ing programs randomly from the DSL and conditioning the
+models on 4 examples of input-output pairs, and evaluated
+on our test corpus. We plot our results in Figure 3.
+Overall, SKETCHADAPT outperforms the “Synthesizer
+2000
+4000
+6000
+8000
+79214
+(full dataset)
+Number of training programs used
+0
+20
+40
+60
+80
+100
+% of test programs solved
+Algolisp
+Our model
+Generator only (RobustFill)
+Synthesizer only (Deepcoder)
+Figure 4. AlgoLisp: varying training data size. We trained our
+model and baselines on various dataset sizes, and evaluated per-
+formance on a held-out test dataset. Our SKETCHADAPT system
+considerably outperforms baselines in the low-data regime.
+only” model, and matches or exceeds the performance of the
+“Generator only” RNN model, which is noteworthy given
+that it is equivalent to RobustFill, which was designed to
+synthesize string editing programs. We also note that the
+beam size used in evaluation of the “Generator only” RNN
+model has a large impact on performance. However, the per-
+formance of our SKETCHADAPT system is less dependent
+on beam size, suggesting that the system is able to effec-
+tively supplement a smaller beam size with enumeration.
+5.3. Algolisp: Description to Programs
+Our ﬁnal evaluation domain is the AlgoLisp DSL and
+dataset, introduced in Polosukhin & Skidanov (2018). The
+AlgoLisp dataset consists of programs which manipulate
+lists of integers and lists of strings. In addition to input-
+output examples, each speciﬁcation also contains a natural
+language description of the desired program. We use this
+dataset to examine how well our system can take advantage
+of highly unstructured speciﬁcation data such as natural
+language, in addition to input-output examples.
+The AlgoLisp problems are very difﬁcult to solve using
+only examples, due to the very large search space and pro-
+gram complexity (see Table 4: SKETCHADAPT, IO only).
+However, the natural language description makes it possible,
+with enough data, to learn a highly accurate semantic pars-
+ing scheme and solve many of the test tasks. In addition,
+because this domain uses real data, and not data gener-
+ated from self-supervision, we wish to determine how data-
+efﬁcient our algorithm is. Therefore, we train our model on
+
+================================================================================
+PAGE 8
+================================================================================
+
+Learning to Infer Program Sketches
+Table 3. Example problems from the AlgoLisp dataset
+Spec
+Program
+Consider an array of numbers,
+( filter a ( lambda1 ( == (
+ﬁnd elements in the given array not divisible by two
+% arg1 2 ) 1)))
+You are given an array of numbers,
+(reduce(reverse(digits(deref (sort a)
+your task is to compute median
+(/ (len a) 2)))) 0
+in the given array with its digits reversed
+(lambda2 (+(* arg1 10) arg2)))
+Table 4. Algolisp results on full dataset
+Model
+Full dataset
+Filtered1
+(Dev)
+Test
+(Dev)
+Test
+SKETCHADAPT (Ours)
+(88.8)
+90.0
+(95.0)
+95.8
+Synthesizer only
+(5.2)
+7.3
+(5.6)
+8.0
+Generator only
+(91.4)
+88.6
+(98.4)
+95.6
+SKETCHADAPT, IO only
+(4.9)
+8.3
+(5.6)
+8.8
+Seq2Tree+Search
+(86.1)
+85.8
+-
+-
+SAPS2
+(83.0)
+85.2
+(93.2)
+92.0
+Table 5. Algolisp generalization results: Trained on 8000 pro-
+grams, excluding ‘Odd’ concept:
+Model
+Even
+Odd
+SKETCHADAPT (Ours)
+34.4
+29.8
+Synthesizer only
+23.7
+0.0
+Generator only
+4.5
+1.1
+subsets of the data of various sizes to test generalization.
+Figure 4 and Table 4 depict our main results for this domain,
+testing all systems with a maximum timeout of 300 seconds
+per task.1 When using a beam size of 10 on the full dataset,
+SKETCHADAPT and the “Generator only” RNN baseline
+far exceed previously reported state of art performance and
+achieve near-perfect accuracy, whereas the “Synthesizers
+only” model is unable to achieve high performance. How-
+ever, when a smaller number of training programs is used,
+SKETCHADAPT signiﬁcantly outperforms the “Generator
+only” RNN baseline. These results indicates that the sym-
+bolic search allows SKETCHADAPT to perform stronger
+generalization than pure neural search methods.
+Strong generalization to unseen subexpressions: As a
+ﬁnal test of generalization, we trained SKETCHADAPT
+and our baseline models on a random sample of 8000
+training programs, excluding all those which contain
+the function ‘odd’ as expressed by the AlgoLisp subex-
+pression (lambda1(== (% arg1 2) 1)) (in python,
+lambda x:
+x%2==1). We then evaluate on all 635 test
+programs containing ‘odd’, as well as the 638 containing
+‘even’ (lambda x:
+x%2==0). As shown in Table 5, the
+“Generator only” RNN baseline exhibits only weak general-
+ization, solving novel tasks which require the ‘even’ subex-
+1As in Bednarek et al. (2018), we ﬁlter the test and dev datasets
+for only those tasks for which reference programs satisfy the given
+specs. The “ﬁltered” version is also used for Figure 4.
+2Introduced in Bednarek et al. (2018)
+pression but not those which require the previously unseen
+‘odd’ subexpression. By contrast, SKETCHADAPT exhibits
+strong generalization to both ‘even’ and ‘odd’ programs.
+6. Related Work
+Our work takes inspiration from the neural program syn-
+thesis work of Balog et al. (2016), Devlin et al. (2017) and
+Murali et al. (2017). Much recent work has focused on
+learning programs using deep learning, as in Kalyan et al.
+(2018), Bunel et al. (2018), Shin et al. (2018), or combining
+symbolic and learned components, such as Parisotto et al.
+(2016), Kalyan et al. (2018), Chen et al. (2017), Zohar &
+Wolf (2018), and Zhang et al. (2018). Sketches have also
+been explored for semantic parsing (Dong & Lapata, 2018)
+and differentiable programming (Boˇsnjak et al., 2017). We
+also take inspiration from the programming languages liter-
+ature, particularly Sketch (Solar-Lezama, 2008) and angelic
+nondeterminism (Bodik et al., 2010). Other work explor-
+ing symbolic synthesis methods includes λ2 (Feser et al.,
+2015) and Schkufza et al. (2016). Learning programs has
+also been studied from a Bayesian perspective, as in EC
+(Dechter et al., 2013), Bayesian Program Learning (Lake
+et al., 2015), and inference compilation (Le et al., 2016).
+7. Discussion
+We developed a novel neuro-symbolic scheme for synthe-
+sizing programs from examples and natural language. Our
+system, SKETCHADAPT, combines neural networks and
+symbolic synthesis by learning an intermediate ‘sketch’ rep-
+resentation, which dynamically adapts its speciﬁcity for
+each task. Empirical results show that SKETCHADAPT
+recognizes common motifs as effectively as pure RNN ap-
+proaches, while matching or exceeding the generalization
+of symbolic synthesis methods. We believe that difﬁcult
+program synthesis tasks cannot be solved without ﬂexible
+integration of pattern recognition and explicit reasoning,
+and this work provides an important step towards this goal.
+We also hypothesize that learned integration of different
+forms of computation is necessary not only for writing code,
+but also for other complex AI tasks, such as high-level plan-
+ning, rapid language learning, and sophisticated question
+answering. In future work, we plan to explore the ideas
+presented here for other difﬁcult AI domains.
+
+================================================================================
+PAGE 9
+================================================================================
+
+Learning to Infer Program Sketches
+Acknowledgements
+The authors would like to thank Kevin Ellis and Lucas
+Morales for very useful feedback, as well as assistance
+using the EC codebase. M. N. is supported by an NSF
+Graduate Fellowship and an MIT BCS Hilibrand Graduate
+Fellowship. L. H. is supported by the MIT-IBM Watson AI
+Lab.
+References
+Alur, R., Fisman, D., Singh, R., and Solar-Lezama, A.
+Sygus-comp 2016: Results and analysis. arXiv preprint
+arXiv:1611.07627, 2016.
+Balog, M., Gaunt, A. L., Brockschmidt, M., Nowozin, S.,
+and Tarlow, D. Deepcoder: Learning to write programs.
+arXiv preprint arXiv:1611.01989, 2016.
+Bednarek, J., Piaskowski, K., and Krawiec, K. Ain’t nobody
+got time for coding: Structure-aware program synthesis
+from natural language. arXiv preprint arXiv:1810.09717,
+2018.
+Bodik, R., Chandra, S., Galenson, J., Kimelman, D., Tung,
+N., Barman, S., and Rodarmor, C. Programming with
+angelic nondeterminism. In ACM Sigplan Notices, vol-
+ume 45, pp. 339–352. ACM, 2010.
+Boˇsnjak, M., Rockt¨aschel, T., Naradowsky, J., and Riedel,
+S. Programming with a differentiable forth interpreter.
+In Proceedings of the 34th International Conference on
+Machine Learning-Volume 70, pp. 547–556. JMLR. org,
+2017.
+Bunel, R., Hausknecht, M., Devlin, J., Singh, R., and
+Kohli, P.
+Leveraging grammar and reinforcement
+learning for neural program synthesis. arXiv preprint
+arXiv:1805.04276, 2018.
+Chen, X., Liu, C., and Song, D. Towards synthesizing
+complex programs from input-output examples. arXiv
+preprint arXiv:1706.01284, 2017.
+Dechter, E., Malmaud, J., Adams, R. P., and Tenenbaum,
+J. B. Bootstrap learning via modular concept discovery.
+In IJCAI, pp. 1302–1309, 2013.
+Devlin, J., Uesato, J., Bhupatiraju, S., Singh, R., Mohamed,
+A.-r., and Kohli, P. Robustﬁll: Neural program learning
+under noisy i/o. arXiv preprint arXiv:1703.07469, 2017.
+Dong, L. and Lapata, M. Coarse-to-ﬁne decoding for neu-
+ral semantic parsing. arXiv preprint arXiv:1805.04793,
+2018.
+Ellis, K., Morales, L., Sabl´e-Meyer, M., Solar-Lezama, A.,
+and Tenenbaum, J. Learning libraries of subroutines for
+neurally–guided bayesian program learning. NIPS, 2018.
+Feser, J. K., Chaudhuri, S., and Dillig, I. Synthesizing data
+structure transformations from input-output examples. In
+ACM SIGPLAN Notices, volume 50, pp. 229–239. ACM,
+2015.
+Gulwani, S. Automating string processing in spreadsheets
+using input-output examples. In ACM SIGPLAN Notices,
+volume 46, pp. 317–330. ACM, 2011.
+Kalyan, A., Mohta, A., Polozov, O., Batra, D., Jain, P., and
+Gulwani, S. Neural-guided deductive search for real-time
+program synthesis from examples. 2018.
+Kingma, D. and Ba, J. Adam: A method for stochastic
+optimization. arXiv preprint arXiv:1412.6980, 2014.
+Lake, B. M., Salakhutdinov, R., and Tenenbaum, J. B.
+Human-level concept learning through probabilistic pro-
+gram induction. Science, 350(6266):1332–1338, 2015.
+Lake, B. M., Ullman, T. D., Tenenbaum, J. B., and Gersh-
+man, S. J. Building machines that learn and think like
+people. Behavioral and Brain Sciences, 40, 2017.
+Le, T. A., Baydin, A. G., and Wood, F. Inference compi-
+lation and universal probabilistic programming. arXiv
+preprint arXiv:1610.09900, 2016.
+Menon, A., Tamuz, O., Gulwani, S., Lampson, B., and Kalai,
+A.
+A machine learning framework for programming
+by example. In International Conference on Machine
+Learning, pp. 187–195, 2013.
+Murali, V., Qi, L., Chaudhuri, S., and Jermaine, C. Neural
+sketch learning for conditional program generation. arXiv
+preprint arXiv:1703.05698, 2017.
+Parisotto, E., Mohamed, A.-r., Singh, R., Li, L., Zhou, D.,
+and Kohli, P. Neuro-symbolic program synthesis. arXiv
+preprint arXiv:1611.01855, 2016.
+Polosukhin, I. and Skidanov, A. Neural program search:
+Solving programming tasks from description and exam-
+ples. arXiv preprint arXiv:1802.04335, 2018.
+Polozov, O. and Gulwani, S. Flashmeta: a framework for
+inductive program synthesis. In ACM SIGPLAN Notices,
+volume 50, pp. 107–126. ACM, 2015.
+Schkufza, E., Sharma, R., and Aiken, A. Stochastic program
+optimization. Communications of the ACM, 59(2):114–
+122, 2016.
+Shin, R., Polosukhin, I., and Song, D. Improving neural
+program synthesis with inferred execution traces.
+In
+Advances in Neural Information Processing Systems, pp.
+8931–8940, 2018.
+
+================================================================================
+PAGE 10
+================================================================================
+
+Learning to Infer Program Sketches
+Solar-Lezama, A. Program synthesis by sketching. PhD
+thesis, University of California, Berkeley, 2008.
+Zhang, L., Rosenblatt, G., Fetaya, E., Liao, R., Byrd, W.,
+Might, M., Urtasun, R., and Zemel, R. Neural guided
+constraint logic programming for program synthesis. In
+Advances in Neural Information Processing Systems, pp.
+1744–1753, 2018.
+Zohar, A. and Wolf, L. Automatic program synthesis of long
+programs with a learned garbage collector. In Advances in
+Neural Information Processing Systems, pp. 2098–2107,
+2018.
+
+================================================================================
+PAGE 11
+================================================================================
+
+Learning to Infer Program Sketches
+Supplementary Material
+A. Architecture Details
+Generator:
+Our Generator neural network architecture is nearly iden-
+tical to the Attn-A RobustFill model (Devlin et al., 2017).
+This is a sequence-to-sequence model which attends over
+multiple input-output pairs. Our model differs from the Attn-
+A RobustFill model by adding a learned grammar mask. As
+in Bunel et al. (2018), we learn a separate LSTM language
+model over the program syntax. The output probabilities
+of this LSTM are used to mask the output probabilities of
+the Generator model, encouraging the model to put less
+probability mass on grammatically invalid sequences.
+For the Algolisp experiments, we did not condition the
+Generator on input-output examples, instead encoding the
+natural language descriptions for each program. In these ex-
+periments, the Generator is simply a sequence-to-sequence
+LSTM model with attention, coupled with a learned gram-
+mar mask, as above.
+For the Generator model, HOLE is simple an additional
+token added to the program DSL. During training, sketches
+are sampled via Equation 6 in the main text, and are con-
+verted to a list of tokens to be processed by the Generator,
+as is typical with RNN models.
+Recognizer:
+The recognizer model consists of an LSTM encoder fol-
+lowed by a feed-forward MLP. To encode a speciﬁcation,
+each input-output example is separately tokenized (a special
+EndOfInput token is used to separate input from output),
+and fed into the LSTM encoder. The resulting vectors for
+each input-output example are averaged. The result is fed
+into the feed-forward MLP, which terminates in a softmax
+layer, predicting a distribution over output production prob-
+abilities.
+This architecture differs slightly from the DeepCoder model
+(Balog et al., 2016), which encodes inputs and outputs via
+a feedforward deep network without recurrence. However,
+the models are similar in functionality; both models en-
+code input-output specs, average the hidden vectors for
+each example, and decode a distribution over production
+probabilities. Both models use the resulting distribution to
+guide a symbolic enumerative search over programs. Our
+enumeration scheme is equivalent to the depth ﬁrst search
+experiments in Balog et al. (2016).
+For the Algolisp experiments, we did not condition the
+Recognizer on input-output examples, instead encoding the
+natural language descriptions for each program. In these
+experiments, the LSTM encoder simply encodes the single
+natural language speciﬁcation and feeds it to the MLP. As
+in the other domains, the examples are still used by the
+synthesizer to determine if enumerated candidate programs
+satisfy the input-output speciﬁcation.
+B. Experimental details
+All code was written in Python, and neural network models
+were implemented in PyTorch and trained on NVIDIA Tesla-
+x GPUs. All networks were trained with the Adam optimizer
+(Kingma & Ba, 2014), with a learning rate of 0.001. Our
+sketch generator LSTMs used embedding sizes of 128 and
+hidden sizes of 512. Our recognizer networks used LSTMs
+with embedding sizes of 128, hidden sizes of 128, and MLPs
+had a single hidden layer of size 128. For all domains,
+we trained using a timeout parameter t sampled from t ∼
+Exp(α), where α = 0.25.
+B.1. List Processing
+Data: We use the test and training programs from Balog
+et al. (2016). The test programs are simply all of the length
+N programs, pruned for redundant or invalid behavior, for
+which there does not exist a smaller program with identical
+behavior. We converted these programs into a λ-calculus
+form to use with our synthesizer.
+As in Balog et al. (2016), input-output example pairs were
+constructed by randomly sampling an input example and
+running the program on it to determine the corresponding
+output example. We used simple heuristic constraint prop-
+agation code, provided to us by the authors of Balog et al.
+(2016), to ensure that sampled inputs did not cause errors or
+out-of-range values when the programs were run on them.
+Training: For the sketch generator, we used a batch size
+of 200. We pretrained all sketch generators on the full
+programs for 10 epochs, and then trained on our sketch
+objective for 10 additional epochs. We also note that, we
+trained the RNN baseline for twice as long, 20 epochs, and
+observed no difference in performance from the baseline
+trained for 10 epochs. The Deepcoder-style recognizer net-
+work was trained for 50 epochs.
+The sketch Generator models had approximately 7 million
+parameters, and the Recognizer model had about 230,000
+parameters.
+B.2. String Transformations
+Data: As our DSL, we use a modiﬁed version of the string
+transformation language in Devlin et al. (2017). Because
+our enumerator uses a strongly typed λ-calculus, additional
+tokens, such as concat list, concat1, expr n and
+delimiter to regex were added to the DSL to express
+lists and union types.
+
+================================================================================
+PAGE 12
+================================================================================
+
+Learning to Infer Program Sketches
+Table 6. Algolisp results using only input-output speciﬁcation
+Model
+Full dataset
+Filtered1
+(Dev)
+Test
+(Dev)
+Test
+SKETCHADAPT, IO only
+(4.9)
+8.3
+(5.6)
+8.8
+Generator, IO only
+(5.8)
+2.4
+(6.4)
+2.7
+Synthesizer, IO only
+(8.7)
+7.1
+(9.3)
+7.8
+Training: Our Generator and Recognizer networks were
+each trained on 250,000 programs randomly sampled from
+the DSL. The sketch Generator used a batch size of 50.
+B.3. AlgoLisp
+Data: We implemented SKETCHADAPT and our baselines
+for the AlgoLisp DSL in Polosukhin & Skidanov (2018).
+As in Bednarek et al. (2018), we ﬁlter out evaluation tasks
+for which the reference program does not satisfy the input-
+output examples.
+Training: For the AlgoLisp domain, we used a batch size
+of 32, and trained our Generator and Recognizer networks
+until loss values stopped decreasing on the ‘dev’ dataset, but
+for no fewer than 1250 training iterations.
+C. Additional Experimental Analysis
+Training and testing with noisy speciﬁcation: For the
+string editing domain—where real-world user input can
+often be noisy—we conducted an experiment to examine our
+system’s performance when speciﬁcations have errors. we
+injected random noise (insertion, deletion, or substitution)
+into the training and testing data. We assume that only one
+of the test examples is corrupted, and measure the number
+of specs for which we can satisfy at least three out of four
+test examples. We report accuracy of 53% for SketchAdapt,
+52% for “Generator only”, and 52% for “Synthesizer only”.
+These results indicate that our system is affected by noise,
+but can still often recover the desired program from noisy
+inputs.
+Algolisp results using only IO speciﬁcation: To deter-
+mine the utility of the natural language descriptions in the
+Algolisp experiments, we report an additional ablation, in
+which the description is not used. In these experiments, the
+Generator and Recognizer networks are conditioned on the
+input-output examples instead of the program descriptions.
+Table 6 reports our results for this “IO only” ablation. We
+observe that without the natural language descriptions, nei-
+ther SKETCHADAPT or the lesioned baselines are able to
+synthesize many of the test programs.
+Evaluation runtime for Algolisp dataset: We report solve
+time for the Algolisp test data in Table 7. We report 25th
+percentile, median, and 75th percentile solve times. We note
+that, despite using both neural beam search and enumerative
+search, SKETCHADAPT does not ﬁnd programs signiﬁcantly
+slower than the RNN “Generator only” baseline. We also
+note that the “Synthesizer only” solve times are signiﬁcantly
+faster because only a small proportion of the programs were
+solved.
+Breakdown of results: In order to gain further insight
+into how our system compares to baselines, for each test
+domain, we examine to what extent problems solved by
+SKETCHADAPT are not solved by baselines, and visa versa.
+Figures 8, 9 and 10 report the degree of overlap between
+problems solved by SKETCHADAPT and the strongest base-
+line.
+For all domains, a large proportion of problems are solved
+by SKETCHADAPT and not solved by the baseline, while
+a much smaller proportion of problems are solved by the
+baseline but not solved by SKETCHADAPT.
+We additionally provide samples of programs which were
+solved by SKETCHADAPT and not solved by the strongest
+baseline (Figures 5, 6, and 7).
+Table 8. Breakdown of results in the list processing domain (train
+on length 3 programs, test on length 4 programs). We examine
+the proportion of programs solved after evaluating fewer than 104
+candidates. We compare SKETCHADAPT to the “Synthesizer only”
+model, which is the best performing baseline in this domain.
+Synthesizer Only
+SKETCHADAPT
+solved
+failed
+sum
+solved
+19%
+24%
+43%
+failed
+2%
+55%
+57%
+sum
+21%
+79%
+Table 9. Breakdown of results in the text editing domain. We
+compare SKETCHADAPT to the “Generator only” model, which is
+the best performing baseline in this domain.
+Generator Only
+SKETCHADAPT
+solved
+failed
+sum
+solved
+55.2%
+7.8%
+63.0%
+failed
+2.0%
+35.0%
+37.0%
+sum
+57.2%
+42.8%
+1As in Bednarek et al. (2018), we ﬁlter the test and dev datasets
+for only those tasks for which reference programs satisfy the given
+specs.
+
+================================================================================
+PAGE 13
+================================================================================
+
+Learning to Infer Program Sketches
+Table 7. Solve times for Algolisp test programs, in seconds
+Number of training programs used
+2000
+4000
+6000
+8000
+Full dataset
+SKETCHADAPT
+25th percentile
+25.3
+30.5
+24.8
+23.0
+34.7
+median
+37.3
+46.8
+38.5
+36.6
+55.2
+75th percentile
+62.7
+71.0
+55.3
+56.1
+85.8
+Generator only
+25th percentile
+51.1
+31.8
+21.8
+26.4
+28.2
+median
+57.8
+41.2
+33.7
+39.2
+41.8
+75th percentile
+100.6
+60.8
+49.3
+59.2
+63.5
+Synthesizer only
+25th percentile
+0.4
+0.5
+0.6
+0.5
+0.4
+median
+0.8
+0.9
+1.0
+0.9
+0.9
+75th percentile
+1.3
+1.5
+2.2
+1.6
+3.6
+Table 10. Breakdown of results on Algolisp test data (trained on
+6000 programs). We compare SKETCHADAPT to the “Generator
+only” model, which is the best performing baseline in this domain.
+Generator Only
+SKETCHADAPT
+solved
+failed
+sum
+solved
+45.3%
+20.8%
+66.1%
+failed
+7.2%
+26.7%
+33.9%
+sum
+52.5%
+47.5%
+
+================================================================================
+PAGE 14
+================================================================================
+
+Learning to Infer Program Sketches
+Figure 5. Sketches and programs found by SKETCHADAPT in list processing domain
+Spec:
+[123, -105, 60, 122, 7, -54, 15, 2, 44, 7], [-50, 82, 88, -37, 111, 115, 108, -44, 96, 107] →[-50, -105, 8, -37, 7],
+[115, -75, -36, 98, -114, -91, 22, 28, -35, -7], [22, -123, -101, -17, 118, 86, 2, -106, 88, -75] →[22, -123, -101, -34, -114],
+.. .
+Sketch:
+(ZIPWITH MIN input1 (ZIPWITH MIN (FILTER <HOLE1> <HOLE2>) input0))
+where
+<HOLE0> →isEVEN
+<HOLE1> →(MAP INC input0)
+Spec:
+[4, -7, -6, 2, -5, -7, 4, -4, 1, -5], [-4, 1, 7, -3, -2, -7, 1, 5, -2, 7] →[0, 1, -26, -2],
+[3, -6, -6, 4, 2, -7, -4, 2, -4, -1], [-5, -6, 4, -7, 0, 7, -7, -5, 4, 3] →[-3, 52, -16, -20],
+.. .
+Sketch:
+(ZIPWITH + (FILTER <HOLE0> <HOLE1>) (ZIPWITH * input1 input0))
+where
+<HOLE0> →isPOS
+<HOLE1> →(MAP MUL4 input0)
+Spec:
+[-1, 5, -6, 1, -4, -7, -3, 6, 4, -1], [-6, -4, 3, 4, 3, -3, 0, 3, 5, -3] →[2, 50, 45, 17, 25, 58, 9, 72, 41, 2],
+[-4, 0, -4, 1, 2, -2, 7, 2, -2, -4], [-5, 6, -1, -7, -5, -6, -3, -4, 7, -5] →[32, 36, 17, 2, 8, 8, 98, 8, 53, 32],
+.. .
+Sketch:
+(ZIPWITH <HOLE0> (MAP SQR <HOLE1>) (MAP SQR input0))
+where
+<HOLE0> →+
+<HOLE1> →(ZIPWITH MAX input1 input0)
+Spec:
+[69, -49, 117, 7, -13, 84, -48, -125, 6, -68], [112, -44, 77, -58, -126, -45, 112, 23, -92, 42] →[-9, -21, -7, -15],
+[0, -76, -85, 75, 62, -64, 95, -77, -78, -114], [-111, 92, -121, 108, 5, -22, -126, -40, 9, -115] →[-21, -39, -57],
+.. .
+Sketch:
+(FILTER <HOLE0> (MAP DIV2 (ZIPWITH MIN input0 <HOLE1>)))
+where
+<HOLE0> →isODD
+<HOLE1> →(MAP DIV3 input1)
+
+================================================================================
+PAGE 15
+================================================================================
+
+Learning to Infer Program Sketches
+Figure 6. Sketches and programs found by SKETCHADAPT in text editing domain. Programs edited for readability.
+Spec:
+((’Lashanda’ →’Las’), (’Pennsylvania’ →’Pennsyl’), (’California’ →’Calif’), (’Urbana’ →’U’))
+Sketch:
+(apply fn <HOLE1> (SubStr <HOLE2> <HOLE3>))
+where
+<HOLE1> →GetTokenWord-1
+<HOLE2> →Position0
+<HOLE3> →Position-5
+Spec:
+((’Olague(California’
+→
+’California’),
+(’621(Seamons’
+→
+’Seamons’),
+(’Mackenzie(Dr(5(Park’
+→
+’Park’),
+(’+174(077(Storrs’ →’Storrs’))
+Sketch:
+(apply fn GetFirst PropCase3 (GetSpan right paren index-1 <HOLE> Alphanum <HOLE>
+End))
+where
+<HOLE1> →End
+<HOLE2> →Index-1
+Spec:
+((’Karrie’ →’Karri’), (’Jeanice’ →’Jeani’), (’Brescia’ →’Bresc’), (’Lango’ →’Lango’))
+Sketch:
+(concat list <HOLE> GetFirst Lower4)
+where
+<HOLE> →GetTokenAlphanum0
+
+================================================================================
+PAGE 16
+================================================================================
+
+Learning to Infer Program Sketches
+Figure 7. Sketches and programs found by SKETCHADAPT in AlgoLisp dataset
+Description:
+given numbers a and b , let c be the maximum of a and b , reverse digits in c , compute c
+Sketch:
+(reduce (reverse (digits (max a <HOLE>))) 0 (lambda2 (+ (* arg1 10) arg2)))
+where
+<HOLE> →b
+Description:
+you are given arrays of numbers a and c and a number b , your task is to compute number of values in a that are less than
+values on the same index in reverse of values in c bigger than b
+Sketch:
+(reduce (map (range 0 (min (len a) (len (reverse (<HOLE> c (partial1 b >))))))
+(lambda1 (if (< (deref a arg1) (deref (reverse (filter c (partial1 b >))) arg1))
+1 0))) 0 +)
+where
+<HOLE> →filter
+Description:
+consider arrays of numbers a and b and a number c , only keep values in the second half of a , compute sum of ﬁrst c values
+among values of a that are also present in b after sorting in ascending order
+Sketch:
+(reduce (slice (sort (filter (slice a (/ (len a) 2) (len a)) (lambda1 (reduce
+(map b (partial0 arg1 ==)) false || )))) 0 c) 0 +)
+where
+<HOLE> →reduce
+Description:
+consider a number a and an array of numbers b , your task is to ﬁnd the length of the longest subsequence of odd digits of a
+that is a preﬁx of b
+Sketch:
+(reduce (<HOLE> a) 0 (lambda2 (if (== arg2 (if (< arg1 (len b)) (deref b arg1)
+0)) (+ arg1 1) arg1)))
+where
+<HOLE> →digits

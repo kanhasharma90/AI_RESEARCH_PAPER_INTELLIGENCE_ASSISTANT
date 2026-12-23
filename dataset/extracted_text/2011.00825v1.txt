@@ -1,0 +1,1839 @@
+PAPER ID: 2011.00825v1
+NUMBER OF PAGES: 20
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Reinforcement Learning with Efﬁcient
+Active Feature Acquisition
+Haiyan Yin∗
+Nanyang Technological University
+Singapore
+Yingzhen Li
+Microsoft Research
+United Kingdom
+Sinno Jialin Pan
+Nanyang Technological University
+Singapore
+Cheng Zhang
+Microsoft Research
+United Kingdom
+Sebastian Tschiatschek∗
+University of Vienna
+Austria
+Abstract
+Solving real-life sequential decision making problems under partial observability
+involves an exploration-exploitation problem. To be successful, an agent needs
+to efﬁciently gather valuable information about the state of the world for making
+rewarding decisions. However, in real-life, acquiring valuable information is
+often highly costly, e.g., in the medical domain, information acquisition might
+correspond to performing a medical test on a patient. This poses a signiﬁcant
+challenge for the agent to perform optimally for the task while reducing the cost
+for information acquisition. In this paper, we propose a model-based reinforcement
+learning framework that learns an active feature acquisition policy to solve the
+exploration-exploitation problem during its execution. Key to the success is a novel
+sequential variational auto-encoder that learns high-quality representations from
+partially observed states, which are then used by the policy to maximize the task
+reward in a cost efﬁcient manner. We demonstrate the efﬁcacy of our proposed
+framework in a control domain as well as using a medical simulator. In both tasks,
+our proposed method outperforms conventional baselines and results in policies
+with greater cost efﬁciency.
+1
+Introduction
+Recently, machine learning models for automated sequential decision making have shown remarkable
+success across many application areas, such as visual recognition [2, 16], robotics control [3, 35],
+medical diagnosis [13, 23] and computer games [20, 26]. These models are typically trained on large
+amounts of data with a ﬁxed set of available features, and when these models are deployed, they are
+assumed to operate on data with the same features. However, in many real-world applications, the
+fundamental assumption that the same features are always readily available during deployment does
+not hold or it is desired that the model can also operate on different sets of features. For instance,
+consider a medical support system for monitoring and treating patients during their stay at hospital,
+which was trained on rich historical medical data. To provide the best possible treatment, the system
+might need to perform several measurements of the patient over time. However, some of these
+measurements could be costly or pose a health risk. That is, during deployment, the system should
+function with minimal and carefully selected features while during training more features might have
+been available. Hence, under such scenarios, we are interested in decision making models that take
+the measurement process, i.e., feature acquisition, into account and only acquire the information
+relevant for making a treatment decision.
+∗Work done in part while at Microsoft Research Cambridge.
+Preprint. Under review.
+arXiv:2011.00825v1  [cs.LG]  2 Nov 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+In this paper, we consider the challenging problem of learning effective sequential decision making
+policies when the cost of information acquisition cannot be neglected. To be successful, we need
+to learn policies which acquire the information required for making the task related decisions in
+the most cost efﬁcient way. For simplicity, we can think of the policies as being constituted of an
+acquisition policy, which selects the features to be observed and a task policy, which selects actions to
+change the state of the system towards some goal. As a consequence, these two policies are typically
+intimately connected, i.e., the acquisition policy must collect features such that the task policy can
+take good actions, and the task policy needs to enable the acquisition policy to collect informative
+features by transiting to appropriate states. As such, our work tackles a partially observable policy
+learning problem with the following two distinguishing properties compared to the most commonly
+studied problems.
+1. By incorporating active feature acquisition, the training of the task policy is based upon subsets
+of features only, i.e., there are missing features, where the missingness is controlled by the
+acquisition policy. Thus, the resulting POMDP is different from typically considered POMDPs
+in RL literature [1] where the partial observability stems from a ﬁxed and action-independent
+observation model. Also, the state-transitions in conventional POMDPs are often only determined
+by the choice of the task action, whereas in our setting the state-transition is affected by both the
+task action and the feature acquisition choice.
+2. The learning of the acquisition policy introduces an additional dimension to the exploration-
+exploitation problem: each execution of the acquisition and task policy needs to solve an
+exploration-exploitation problem, and thus we often need to learn sophisticated policies.
+Most reinforcement learning research has not taken active feature acquisition into consideration.
+In this work, we propose a uniﬁed approach that jointly learns a policy for optimizing the task
+reward while performing active feature acquisition. Although some of the prior works have exploited
+the use of reinforcement learning for sequential feature acquisition tasks [25, 33], they considered
+variable-wise information acquisition in a static setting only, corresponding to feature selection for
+non-time-dependent prediction tasks. However, our considered setting is truly time-dependent and
+the decision of feature acquisition needs to be made at each time step while the state of the system
+evolves simultaneously.
+Due to the challenge of the exploration-exploitation problem, it is a non-trivial task to jointly learn
+the policies. We approach this problem and present a framework which tackles the problem from
+a representation learning perspective. In particular, we make the following contributions: 1. We
+propose a general solution for learning reinforcement learning policies with active feature acquisition.
+Our proposed approach simultaneously learns reinforcement learning policies for reward optimization
+and active feature acquisition, approximately solving a challenging combinatorial problem. 2. We
+present a novel sequential representation learning approach to account for the encoding of the partially
+observed states based on sequential variational autoencoders (VAE). 3. We present experiment results
+on an image-based control task as well as a medical simulator ﬁtted from real-life data, where our
+method shows clear improvements over natural baselines.
+2
+Related Work
+Our work jointly considers active learning and reinforcement learning, to accomplish the policy
+training task while acquiring fewer observed features as possible. We thus review related methods for
+active feature acquisition and representation learning for POMDP, respectively.
+Active Feature Acquisition
+Our work draws motivation from the existing instance-wise active
+feature selection approaches. One category of the instance-wise feature selection methods consider
+feature acquisition as a one time effort to select a subset of features at each time. One typical example
+is the conventional linear model that poses sparsity inducing prior distribution to the model [28].
+There are also a number of approaches that adopt reinforcement learning to actively ﬁnd optimal
+feature subsets, with successful applications in the ﬁelds of active perception/sensor selection [24, 27],
+visual object localization/tracking [9, 32], medical diagnosis [31, 33] and many more. While the
+aforementioned works focus on selecting a feature subset at a time, there is an alternative category
+that models feature acquisition as a sequential Bayesian experiment design [5, 14, 15]. However,
+the sequential decision making speciﬁed in those works performs variable-wise feature acquisition
+in a sequential manner, so the problems are still non time-series tasks in nature. In this paper, our
+work tackles active feature acquisition for time-series tasks. Moreover, unlike most of the existing
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+reinforcement learning-based active feature acquisition works which learn a policy for active feature
+acquisition only, our work considers simultaneously learning a reinforcement learning policy and an
+active feature acquisition policy.
+Representation Learning in POMDP
+The task of simultaneously learning reinforcement learning
+policy and active feature acquisition policy would result in a policy training scenario with partial
+observability, for which learning meaningful representation would become an essential and non-
+trivial research challenge. Most conventional (deep) reinforcement learning approaches uniﬁes the
+process of representation learning with policy training and results in policies trained in an end-to-end
+fashion [12, 18, 19]. However, such models often engage trainable parameters with considerable size
+and result to be less sample efﬁcient. Another prominent line of research tackles the representation
+learning for POMDP in an off-line fashion, which results in multi-stage reinforcement learning.
+In [7, 8], pretrained VAE models are adopted as the representation module to build agents with
+strong domain adaptation performance. The key difference between their works and ours is in that
+they consider typical POMDP domains where the state presents partial view over the environment,
+whereas ours considers a unique setting of partial observability, i.e., feature-level information could
+be missing at each step. We thus adopt a sequential representation learning approach to infer a
+more informative state representation. Recently, there emerged a fruitful literature over sequential
+representation learning for POMDP [6, 29], where most of them formulate VAE training as an
+auxiliary task to optimize the representation model jointly with the policy training. In our work, we
+consider representation learning for partially observed sequences with a model-based attempt, where
+a novel sequential generative model is trained to learn model dynamics and generate high-quality
+feature representations. Our attempt of learning model dynamics to gather information over the
+unobserved features is also related to image inpainting works [17, 30, 36]. However, such methods
+mostly focus on inpainting static images, such as face images, whereas we consider imputing the
+features from time-series data. Another primary difference between our work and theirs is that we
+focus on simultaneously learning reinforcement learning and active feature acquisition policies, rather
+than considering image inpainting only.
+3
+Methodology
+3.1
+Problem Setting
+In this section, we formalize our problem setting. To this end, we deﬁne the active feature acquisition
+POMDP, a rich class of discrete-time stochastic control processes generalizing standard POMDPs:
+Deﬁnition 1 (AFA-POMDP). The active feature acquisition POMDP is a tuple M
+=
+⟨S, A, T , O, R, C, γ⟩, where S is the state space and A = Ac × Af is a joint action space of
+feature acquisition actions Af and control actions Ac. The transition kernel T : S ×Ac ×Af →PS
+maps any joint action a = (ac, af) in state s ∈S to a distribution PS over next states. In each
+state s, the agent observes the features xp which are a subset of the features x = (xp, xu) ∼O(s)
+selected by the agent taking feature acquisition action af, where O(s) is a distribution over possible
+feature observation for state s and xu are features not observed by the agent. When taking a joint
+action, the agent obtains rewards according to the reward function R: S × Ac →R and pays a cost
+of C : S × Af →R≥0 for feature acquisition. Rewards and costs are discounted by the discount
+factor γ ∈[0, 1).
+Simplifying assumptions
+For simplicity, we assume that x consists of a ﬁxed number of features
+Nf for all states, that Af = 2[Nf ] is the powerset of all the Nf features, and that xp(af) consists of
+all the features in x indicated by the subset af ∈Af. Note that the feature acquisition action for a
+speciﬁc application can take various different forms. For instance, in our experiments in Section 4,
+for the Sepsis task, we deﬁne feature acquisition as selecting a subset over possible measurement
+tests, whereas for the Bouncing Ball+ task, we divide an image into four observation regions and
+let the feature acquisition policy select a subset of observation regions (rather than raw pixels).
+Please also note that while in a general AFA-POMDP, the transition between two states depends
+on the joint action, we assume in the following that it depends only on the control action, i.e.,
+T (s, ac, af ′) = T (s, ac, af) for all af ′, af ∈Af. While not true for all possible applications, this
+assumption can be a reasonable approximation for instance for medical settings in which tests are
+non-invasive. For simplicity we furthermore assume that acquiring each feature has the same cost,
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+denoted as c, i.e., C(af, s) = c |af|, but our approach can be straightforwardly adapted to have
+different costs for different feature acquisitions.
+Objective
+We aim to learn a policy which trades off reward maximization and the cost for feature
+acquisition by jointly optimizing a task policy πc and a feature acquisition policy πf. That is, we aim
+to solve the optimization problem
+max
+πf ,πc
+E
+
+
+∞
+X
+t=0
+γt
+R(st, ac
+t) −
+|Af |
+X
+i
+c · I (af(i)
+t
+)
+
+
+,
+(1)
+where the expectation is over the randomness of the stochastic process and the policies, st is the
+state of the system at time r, af(i)
+t
+denotes the i-th feature acquisition action at time t, and I (·) is an
+indicator function whose value equals to 1 if that feature has been acquired.
+The above optimization problem is very challenging: an optimal solution needs to maintain beliefs
+bt over the state of the system at time t which is a function of partial observations obtained so far.
+Both the the feature acquisition policy πf(af
+t | bt) and the task policy πc(ac
+t | bt) depend on this
+belief. The information in the belief itself can be controlled by the feature acquisition policy through
+querying subsets from the features xt and hence the task policy and feature acquisition policy itself
+strongly depend on the effectiveness of the feature acquisition. Through enabling to query subsets of
+observations, the feature acquisition action space Af is exponential in the number of features.
+Remarks
+Clearly, any AFA-POMDP corresponds to a POMDP in which the reward is deﬁned
+appropriately from R and C and observations depend on the taken joint action. In principle this
+provides a natural way for approaching AFA-POMDPs: map them to the corresponding POMDP
+and (approximately) solve this POMDP using any suitable method. There is however an additional
+challenge because of the exponential size of the feature acquisition state space. In many practical
+applications this explosion, however, is not that severe. For instance in many medical applications,
+there are only a few costly or dangerous measurements while other information like demographics
+or a person’s temperature are available at essentially no cost. General scaling of RL to large action
+spaces is an interesting and active research topic orthogonal to our work. Studying hierarchical
+representations of the measurements for feature selection in the context of AFA-POMDPs, which can
+likely alleviate issues due to the large action space, are subject to future work.
+3.2
+Sequential Representation Learning with Partial Observations
+
+1
+
+2
+
+3
+w0
+w1
+w2
+ℎ1
+1
+2
+3
+ℎ2
+ℎ3
+
+1
+
+2
+
+3
+Decoder
+Inference
+Figure 1: The model architecture for our proposed
+partially observable sequential VAE. Shaded nodes
+represent the observed variables.
+We introduce a sequential representation learn-
+ing approach to facilitate the task of policy
+training with active feature acquisition.
+Let
+x1:T = (x1, ..., xT ) and a1:T = (a1, ..., aT )
+denote a sequence of observations and actions,
+respectively. Alternatively, we also denote these
+sequences as x≤T and a≤T . Overall, our task
+of interest is to train a sequential representation
+learning model to learn the distribution of the
+full sequential observations x1:T , i.e., for both
+the observed part xp
+1:T and the unobserved part
+xu
+1:T . Given only partial observations, we can
+perform inference only with the observed fea-
+tures xp
+1:T . Therefore, our proposed approach
+extends the conventional unsupervised represen-
+tation learning task to a supervised learning task, which learns to impute the unobserved features by
+synthesizing the acquired information from the history and learning the model dynamics.
+Our key assumption is that learning to impute the unobserved features leads to better representations
+which can be leveraged by the task policy and that, because of partial observability, sequential
+representation learning is better than non-sequential learning. To summarize, our proposed sequential
+representation model learns to encode xp
+1:T and a1:T into meaningful latent features, for predicting
+xp
+1:T and xu
+1:T . The architecture of our proposed sequential representation learning model is shown
+in Figure 1.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+Observation Decoder
+Let z1:T = (z1, ..., zT ) denote a sequence of latent states. We consider the
+following probabilistic model:
+pθ(xp
+1:T , xu
+1:T , z1:T ) =
+T
+Y
+t=1
+p(xp
+t , xu
+t |zt) p(zt),
+(2)
+For simplicity of the notations, we assume z0 = 0. We impose a simple prior distribution over z, i.e.,
+a standard Gaussian prior, instead of incorporating some learned prior distribution over the latent
+space of z, such as an autoregressive prior distribution like p(zt|zt−1, xp
+1:t, a0:t−1). The reason is
+that using a static prior distribution results in latent representation zt that is stronger regularized
+and more normalized than using a learned prior distribution which is stochastically changing over
+time. This is crucial for deriving stable policy training performance. At time t, the generation of
+data xp
+t and xu
+t depends on the corresponding latent variable zt. Given zt, the observed variables are
+conditionally independent of the unobserved ones. Therefore,
+p(xp
+t , xu
+t |zt) = p(xp
+t |zt) p(xu
+t |zt).
+(3)
+Belief Inference Model
+During policy training, we only assume access to partially observed data.
+This requires an inference model which takes in the past observation and action sequences to infer
+the latent states z. Speciﬁcally, we present a structured inference network qφ as shown in Figure 1,
+which has an autoregressive structure:
+qφ(z1:T |x1:T , a<T ) =
+T
+Y
+t=1
+qφ(zt|xp
+≤t, a<t),
+(4)
+where qφ(·) is a function that aggregates the ﬁltering posteriors of the history of observation and
+action sequences. Following the common practice in existing sequential VAE literature, we adopt a
+forward RNN model as the backbone for the ﬁltering function qφ(·) [6]. Speciﬁcally, at step t, the
+RNN processes the encoded partial observation xp
+t , action at−1 and its past hidden state ht−1 to
+update its hidden state ht. Then the latent distribution zt is inferred from ht. The belief state bt is
+deﬁned as the mean of the distribution zt. By accomplishing the supervised learning task, the belief
+state could provide abundant information for not only the observed sequential features, but also for
+the missing features, so that the policy trained over it could beneﬁt from it and progress faster towards
+getting better convergent performance.
+Learning
+We proposed to pre-train both the generative and inference models ofﬂine before learning
+the RL policies. In this case, we assume the access to the unobserved features, so that we can construct
+a supervised learning task to learn to impute unobserved features. Concretely, the pre-training task
+update the parameters θ, φ by maximizing the following variational lower-bound [10, 11, 34]:
+log p(xp
+1:T , xu
+1:T ) ≥Eqφ
+h X
+t
+log pθ(xp
+t |zt) + log pθ(xu
+t |zt) −KL
+ qφ(zt|xp
+≤t, a<t) || p(zt)
+i
+= ELBO(xp
+1:T , xu
+1:T ).
+(5)
+By incorporating the term log pθ(xu
+t |zt), the training of sequential VAE generalizes from an unsu-
+pervised task to a supervised task that learns the model dynamics from past observed transitions
+and imputes the missing features. Given the pre-trained representation learning model, the policy
+is trained under a multi-stage reinforcement learning setting, where the representation provided by
+sequential VAE is taken as the input to the policy. The pseudocode for our proposed algorithm is
+presented in Appendix A.
+4
+Experiments
+We examine the characteristics of our proposed model in the following two experimental domains: a
+bouncing ball+ control task with high-dimensional image pixels as input, adapted from [4]; a sepsis
+medical simulator ﬁtted from real-world data [22].
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+Baselines
+For comparison, we mainly consider variants of the strong VAE baseline beta-VAE [7],
+which works on non-time-dependent data instances. For representing the missing features, we adopt
+the zero-imputing method, proposed in [21] over the unobserved features. Thus, we denote the VAE
+baseline as NonSeq-ZI. We train the VAE with either the full loss over the entire features, or the partial
+loss which only applies to the observed features [15]. We also consider an end-to-end baseline which
+does not employ pre-trained representation learning model. We denoted our proposed sequential
+VAE model for POMDPs as Seq-PO-VAE. All the VAE-based approaches adopt an identical policy
+architecture. Detailed information on the model architecture is presented in appendix. We conduct all
+the experiments with 10 random seeds.
+Data Collection
+Pre-training the VAE models requires data generated by a non-random policy in
+order to incorporate abundant dynamics information. For both tasks, we collect a small scale dataset
+of 2000 trajectories, where half of the data is collected from a random policy and the the other half
+from a policy which better captures the state space that would be encountered by a learned model
+(e.g., by training a data collection policy end-to-end or using human generated trajectories). The
+simple mixture of dataset works very well on both tasks without the need of further ﬁne-tuning the
+VAEs. We also create a testing set that consists of 2000 trajectories to evaluate the models. Additional
+details on data collection are available in Appendix B.3 and C.3.
+4.1
+Bouncing Ball+
+Task Settings
+We adapted the original bouncing ball experiment presented in [4] by adding a
+navigation objective and control actions. Speciﬁcally, a ball moves in a 2D box and at each step, a
+binary image of size 32 × 32 showing the box and the ball is returned as the state. Initially, the ball
+appears at a random position in the upper left quadrant, and has a random velocity. The objective
+is to control the ball to reach a ﬁxed target location set at (5, 25). We incorporate ﬁve RL actions:
+a null action and four actions for changing the velocity of the ball in either the x (horizontal) or y
+(vertical) direction with a ﬁxed scale: {∆Vx : ±0.5, ∆Vy : ±0.5, null}. The feature acquisition
+action is deﬁned as selecting a subset from the four quadrants of image to observe. A reward of 1.0 is
+issued if the ball reaches its target location. Each episode runs up to 50 time steps.
+Table 1: Missing feature imputing loss evaluated on
+Bouncing Ball+ and Sepsis.
+VAE MODEL
+BOUNCING BALL+
+SEPSIS
+(NLL)
+(MSE)
+NONSEQ-ZI (PARTIAL)
+0.6504
+0.8441
+(± 0.1391)
+(±0.0586)
+NONSEQ-ZI (FULL)
+0.0722
+0.4839
+(± 0.0004)
+(± 0.0012)
+SEQ-PO-VAE (OURS)
+0.0324
+0.1832
+(± 0.0082)
+(±0.0158)
+Representation
+Learning
+Results
+We evaluate the missing feature imput-
+ing performance of each VAE model
+in terms of negative log likelihood
+(NLL) and present results in Table 1.
+We notice that our proposed model
+yields a signiﬁcantly better imputing
+result than all the other baselines.
+This demonstrates that our proposed
+sequential VAE model can efﬁciently
+capture the environment dynamics and
+learn meaningful information over the
+missing features. Such efﬁciency is vital in determining both the acquisition and task policy training
+10
+20
+30
+40
+50
+steps (1e4)
+10
+20
+30
+40
+50
+60
+70
+80
+Episodic Num. Features
+NonSeq-ZI (full)
+NonSeq-ZI (partial)
+End-to-End
+Ours
+10
+20
+30
+40
+50
+steps (1e4)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+rewards (w/o cost)
+NonSeq-ZI (full)
+NonSeq-ZI (partial)
+End-to-End
+Ours
+10
+20
+30
+40
+50
+steps (1e4)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+rewards (w/o cost)
+Random-90%
+Random-75%
+Random-50%
+Random-25%
+Ours
+Figure 2: Performance curves on the bouncing ball+ domain: a: episodic number of observations
+acquired by the πf; b: task rewards w/o cost. Our proposed method outperforms the non-sequential
+baselines in learning the task as well as acquiring less observations; c: Ablation study on bouncing
+ball+ to illustrate the effect of learning the feature acquisition policy.
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+Figure 3: Seq-PO-VAE reconstruction for the online trajectories upon convergence (better to view
+enlarged). Each block of three rows corresponds to the results for one trajectory. In each block, the
+three rows (top-down) correspond to: (1) the partially observable input selected by acquisition policy;
+(2) the ground-truth full observation; (3) reconstruction from Seq-PO-VAE. The green boxes remark
+the frames where ball is not observed but our model could impute its location. Key takeaways: (1) our
+learned acquisition policy captures model dynamics ; (2) Seq-PO-VAE effectively impute the missing
+features (i.e., ball can be reconstructed even when they are unobserved from consequent frames).
+performance in AFA-POMDP, since both policies are conditioned on the VAE latent features. We
+also demonstrate sample trajectories reconstructed by different VAE models in the Appendix B.4.
+The results show that our model learns to impute considerable amount of missing information given
+the partially observed sequence.
+Policy Training Results
+We evaluate the policy training performance in terms of episodic number
+of acquired observations and the task rewards (w/o cost). The results are presented in Figure 2 (a)
+and (b), respectively. First, we notice that the end-to-end method fails to learn task skills under the
+given feature acquisition cost. However, the VAE-based representation learning methods manage to
+learn the navigation skill under the same cost setting. This veriﬁes our assumption that representation
+learning plays a vital role in policy training under the AFA-POMDP scenario. Furthermore, we also
+notice that the joint policies trained by Seq-PO-VAE can develop the target navigation skill at a much
+faster pace than the non-sequential baselines. Our method also converges to a standard where much
+less feature acquisition is required to accomplish the task.
+We also show that our proposed method can learn meaningful feature acquisition policies. To this
+end, we visualize three sampled trajectories upon convergence of training in Figure 3. From the
+examples, we notice that our feature acquisition policy acquires meaningful features with a majority
+grasping the exact ball location. Thus, it demonstrates that the feature acquisition policy adapts to
+the dynamics of the problem and learns to acquire meaningful features. We also show the actively
+learned feature acquisition policy works better than random acquisition. From the results in Figure 2
+(c), our method converges to substantially better standard than random policies with considerably
+high selection probabilities.
+4.2
+Sepsis Medical Simulator
+Task Settings
+Our second evaluation domain adopts a medical simulator for treating sepsis among
+ICU patients, proposed in [22]. Overall, the task is to learn to apply three treatment actions to the
+patient, i.e, {antibiotic, ventilation, vasopressors}. The state space consists of 8 features: 3 of them
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+discharge
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+End-to-End
+ours
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+0.40
+0.45
+mortality
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+End-to-End
+ours
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.4
+0.3
+0.2
+0.1
+0.0
+0.1
+0.2
+0.3
+0.4
+reward (w/o cost)
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+End-to-End
+ours
+Figure 4: Performance curves in terms of discharge rate, mortality rate and reward (w/o cost) for
+the compared approaches on Sepsis. The curves are derived under cost value of 0.01. Overall, our
+method converges to treatment policy with substantially better reward compared to the baselines.
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+indicate the current treatment state for the patient; 4 of them are the measurement states over heart
+rate, sysBP rate, percoxyg state and glucose level; the rest is an index specifying the patent’s diabetes
+condition. The feature acquisition policy learns to actively select the measurement features. Each
+episode runs for up to 30 steps. The patient will be discharged if his/her measurement states all return
+to normal values. An episode terminates upon mortality or discharge, with a reward −1.0 or 1.0.
+Representation Learning Results
+We evaluate the missing feature imputing performance for each
+VAE model on the testing dataset. The loss is evaluated in terms of MSE and we present the results in
+Table 1. Overall, our model results in the lowest MSE loss. Again this result shows that our proposed
+sequential VAE model could learn reasonable imputation over missing features with the learned
+model dynamics on tasks with stochastic transitions.
+Policy Training Results
+We show the policy training results for Sepsis in Figure 4. Overall, our
+proposed method results in substantially better task reward compared to all baselines. Note that the
+performance of discharge rate for our method increases signiﬁcantly faster than baseline approaches,
+which shows that the model can quickly learn to apply appropriate treatment actions and thus be
+trained in a much more sample efﬁcient way. Moreover, our method also converges to substantially
+better values than the baselines. Upon convergence, it outperforms the best non-sequential VAE
+baseline with a gap of > 5% for discharge rate. For all the evaluation metrics, we notice that
+VAE-based representation learning models outperform the end-to-end baseline by signiﬁcant margins.
+This indicates that efﬁcient representation learning is crucial to determine the effect of agent’s policy
+training practice. The result also reveals that learning to impute missing features has the potential to
+contribute greatly to improve the policy training performance for AFA-POMDP.
+4.3
+Ablation Study
+In this section, we present an ablation study on the Sepsis medical domain.
+0
+10
+20
+30
+40
+50
+60
+70
+80
+Episodic No. Features
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+0.40
+0.45
+Reward (w/o cost)
+25%
+50%
+100%
+c=0
+c=0.01
+c=0.025
+c=0.05
+Random
+Figure 5: Active feature acquisition (un-
+der different cost values) vs. random
+feature acquisition.
+Efﬁcacy of Active Feature Acquisition
+We study the
+effect of actively learning sequential feature acquisition
+strategy with RL. To this end, we compare our method
+with a baseline that randomly acquires features. We evalu-
+ate our method under different cost values, and the results
+are shown in Figure 5. From the results, we notice that
+there is a clear cost-performance trade-off, i.e., a higher
+feature acquisition cost results in feature acquisition poli-
+cies that obtain fewer observations, with a sacriﬁce of task
+performance. Overall, our acquisition method results in
+signiﬁcantly better task performance than the random ac-
+quisition baselines. Noticeably, with the learned active
+feature acquisition strategy, we acquire only about half of
+the total number of features (refer to the x-value derived by
+Random-100%) to obtain comparable task performance.
+0.8
+0.6
+0.4
+0.2
+0.0
+0.2
+0.4
+Reward (w/o cost)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+1.4
+1.6
+Total No. Acquisition
+1e7
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+End-to-End
+Ours
+Figure 6: Total feature acquisition cost
+consumed by different approaches.
+Impact on Total Acquisition Cost
+For different repre-
+sentation learning methods, we also investigate the total
+number of features acquired at different stage of training.
+The results are shown in Figure 6. As expected, to obtain
+better task policies, the models need to take longer training
+steps and thus the total feature acquisition cost would in-
+creases accordingly. We notice that policies trained by our
+method result in the highest convergent task performance
+(max x-value). Given a certain performance level (same
+x-value), our method consumes substantially less total fea-
+ture acquisition cost (y-value) than the others. We also
+notice that the overall feature acquisition cost increases
+with a near exponential trend. Overall, conducting policy
+training for AFA-POMDP with our proposed representa-
+tion learning method could lead to subsequent reduce in total feature acquisition cost compared to the
+baseline methods.
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+5
+Conclusion
+In this paper, we present a novel AFA-POMDP framework where the task policy and the active feature
+acquisition policy are learned under a uniﬁed formalism. Our method incorporates a model-based
+representation learning attempt, where a sequential VAE model is trained to impute missing features
+via learning model dynamics and thus offer high quality representations to facilitate the joint policy
+training under partial observability. Our proposed model, by efﬁciently synthesizing the sequential
+information and imputing missing features, can signiﬁcantly outperform conventional representation
+learning baselines and leads to policy training with signiﬁcantly better sample efﬁciency and obtained
+solutions. Future work may investigate more cost-sensitive application domains to apply our proposed
+method. Another promising direction is to study hierarchical representations for the feature acquisition
+actions in AFA-POMDPs, which could likely alleviate issues caused by the large action space.
+Broader Impact
+When deploying machine learning models in real-world applications, the fundamental assumption
+that the features used during training are always readily available during the deployment phase does
+not necessarily hold. Our proposed approach could relax such assumptions and enable machine
+learning models to be used in a broader range of application domains.
+Our paper also opens an interesting new research direction for active learning, which extends the
+conventional instance-wise non-time-dependent active feature acquisition task to a more challenging
+time-dependent sequential decision making task. This task has important implications for real-life
+applications, such as healthcare and education. We demonstrate the great potential and practicality of
+deriving cost-sensitive decision making strategies with active learning.
+Considering that learning and applying the models is problem speciﬁc, it is unlikely that our method
+can equally beneﬁt all possible application scenarios. We also fully acknowledge the existence of
+risk in applying our model in sensitive and high risk domains, e.g., healthcare, and bias if the model
+itself or the used representations are trained on biased data. In high risk settings, human supervision
+of the proposed model might be desired and the model could mainly be used for decision support.
+However, there are still many practical scenarios that could satisfy our model assumption and are less
+sensitive. We believe our paper has the potential to trigger many follow-up works studying novel
+models, theoretical aspects, and the application in different domains. It also provides opportunities
+for future works to align the data acquisition and task policy training process with risk, fairness and
+privacy concerns.
+References
+[1] A. R. Cassandra. A survey of POMDP applications. In Working notes of AAAI 1998 fall
+symposium on planning with partially observable Markov decision processes, volume 1724,
+1998.
+[2] A. Das, S. Kottur, J. M. F. Moura, S. Lee, and D. Batra. Learning cooperative visual dialog
+agents with deep reinforcement learning. In Proceedings of the IEEE International Conference
+on Computer Vision, ICCV, Venice, Italy, pages 2970–2979, 2017.
+[3] C. Finn, S. Levine, and P. Abbeel. Guided cost learning: Deep inverse optimal control via policy
+optimization. In M. Balcan and K. Q. Weinberger, editors, Proceedings of the 33nd International
+Conference on Machine Learning, ICML, New York City, NY, USA, 2016, volume 48, pages
+49–58, 2016.
+[4] M. Fraccaro, S. Kamronn, U. Paquet, and O. Winther. A disentangled recognition and nonlinear
+dynamics model for unsupervised learning. In I. Guyon, U. von Luxburg, S. Bengio, H. M.
+Wallach, R. Fergus, S. V. N. Vishwanathan, and R. Garnett, editors, Advances in Neural
+Information Processing Systems, NIPS, Long Beach, CA, USA, pages 3601–3610, 2017.
+[5] W. Gong, S. Tschiatschek, S. Nowozin, R. E. Turner, J. M. Hernández-Lobato, and C. Zhang.
+Icebreaker: Element-wise efﬁcient information acquisition with a bayesian deep latent gaussian
+model. In Advances in Neural Information Processing Systems, NeurIPS, Vancouver, BC,
+Canada, pages 14791–14802, 2019.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+[6] K. Gregor, G. Papamakarios, F. Besse, L. Buesing, and T. Weber. Temporal difference variational
+auto-encoder. In 7th International Conference on Learning Representations, ICLR, New Orleans,
+LA, USA, 2019.
+[7] I. Higgins, L. Matthey, A. Pal, C. Burgess, X. Glorot, M. Botvinick, S. Mohamed, and A. Lerch-
+ner. beta-vae: Learning basic visual concepts with a constrained variational framework. In 5th
+International Conference on Learning Representations, ICLR, Toulon, France, 2017.
+[8] I. Higgins, A. Pal, A. A. Rusu, L. Matthey, C. Burgess, A. Pritzel, M. Botvinick, C. Blundell,
+and A. Lerchner. DARLA: improving zero-shot transfer in reinforcement learning. In D. Precup
+and Y. W. Teh, editors, Proceedings of the 34th International Conference on Machine Learning,
+ICML, Sydney, NSW, Australia, volume 70, pages 1480–1490, 2017.
+[9] Z. Jie, X. Liang, J. Feng, X. Jin, W. F. Lu, and S. Yan. Tree-structured reinforcement learning
+for sequential object localization. In D. D. Lee, M. Sugiyama, U. von Luxburg, I. Guyon, and
+R. Garnett, editors, Advances in Neural Information Processing Systems, NIPS, Barcelona,
+Spain, pages 127–135, 2016.
+[10] M. I. Jordan, Z. Ghahramani, T. S. Jaakkola, and L. K. Saul. An introduction to variational
+methods for graphical models. Machine Learning, 37(2):183–233, 1999.
+[11] D. P. Kingma and M. Welling. Auto-encoding variational bayes. In Y. Bengio and Y. LeCun,
+editors, 2nd International Conference on Learning Representations, ICLR, Banff, AB, Canada,
+2014.
+[12] T. P. Lillicrap, J. J. Hunt, A. Pritzel, N. Heess, T. Erez, Y. Tassa, D. Silver, and D. Wierstra.
+Continuous control with deep reinforcement learning. In Y. Bengio and Y. LeCun, editors, 4th
+International Conference on Learning Representations, ICLR, San Juan, Puerto Rico, 2016.
+[13] Y. Ling, S. A. Hasan, V. V. Datla, A. Qadir, K. Lee, J. Liu, and O. Farri. Learning to diagnose:
+Assimilating clinical narratives using deep reinforcement learning. In G. Kondrak and T. Watan-
+abe, editors, Proceedings of the Eighth International Joint Conference on Natural Language
+Processing, IJCNLP, Taipei, Taiwan, pages 895–905, 2017.
+[14] C. Ma, S. Tschiatschek, J. M. Hernández-Lobato, R. E. Turner, and C. Zhang. VAEM: a deep
+generative model for heterogeneous mixed type data. CoRR, abs/2006.11941, 2020.
+[15] C. Ma, S. Tschiatschek, K. Palla, J. M. Hernández-Lobato, S. Nowozin, and C. Zhang. EDDI:
+efﬁcient dynamic discovery of high-value information with partial VAE. In K. Chaudhuri
+and R. Salakhutdinov, editors, Proceedings of the 36th International Conference on Machine
+Learning, ICML, Long Beach, California, USA, volume 97, pages 4234–4243, 2019.
+[16] S. Mathe, A. Pirinen, and C. Sminchisescu. Reinforcement learning for visual object detection.
+In IEEE Conference on Computer Vision and Pattern Recognition, CVPR, Las Vegas, NV, USA,
+pages 2894–2902, 2016.
+[17] P. Mattei and J. Frellsen. MIWAE: deep generative modelling and imputation of incomplete
+data sets. In K. Chaudhuri and R. Salakhutdinov, editors, Proceedings of the 36th International
+Conference on Machine Learning, ICML, Long Beach, California, USA, volume 97, pages
+4413–4423, 2019.
+[18] V. Mnih, A. P. Badia, M. Mirza, A. Graves, T. P. Lillicrap, T. Harley, D. Silver, and
+K. Kavukcuoglu. Asynchronous methods for deep reinforcement learning. In M. Balcan
+and K. Q. Weinberger, editors, Proceedings of the 33nd International Conference on Machine
+Learning, ICML, New York City, NY, USA, volume 48, pages 1928–1937, 2016.
+[19] V. Mnih, K. Kavukcuoglu, D. Silver, A. Graves, I. Antonoglou, D. Wierstra, and M. Riedmiller.
+Playing atari with deep reinforcement learning. arXiv preprint arXiv:1312.5602, 2013.
+[20] V. Mnih, K. Kavukcuoglu, D. Silver, A. A. Rusu, J. Veness, M. G. Bellemare, A. Graves,
+M. A. Riedmiller, A. Fidjeland, G. Ostrovski, S. Petersen, C. Beattie, A. Sadik, I. Antonoglou,
+H. King, D. Kumaran, D. Wierstra, S. Legg, and D. Hassabis. Human-level control through
+deep reinforcement learning. Nature, 518(7540):529–533, 2015.
+[21] A. Nazabal, P. M. Olmos, Z. Ghahramani, and I. Valera. Handling incomplete heterogeneous
+data using vaes. arXiv preprint arXiv:1807.03653, 2018.
+[22] M. Oberst and D. A. Sontag. Counterfactual off-policy evaluation with gumbel-max structural
+causal models. In K. Chaudhuri and R. Salakhutdinov, editors, Proceedings of the 36th Inter-
+national Conference on Machine Learning, ICML, Long Beach, California, USA, volume 97,
+pages 4881–4890, 2019.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+[23] Y. Peng, K. Tang, H. Lin, and E. Y. Chang. REFUEL: exploring sparse features in deep
+reinforcement learning for fast disease diagnosis. In S. Bengio, H. M. Wallach, H. Larochelle,
+K. Grauman, N. Cesa-Bianchi, and R. Garnett, editors, Advances in Neural Information Pro-
+cessing Systems, NeurIPS, Montréal, Canada, pages 7333–7342, 2018.
+[24] Y. Satsangi, S. Lim, S. Whiteson, F. A. Oliehoek, and M. White. Maximizing information
+gain in partially observable environments via prediction rewards. In A. E. F. Seghrouchni,
+G. Sukthankar, B. An, and N. Yorke-Smith, editors, Proceedings of the 19th International
+Conference on Autonomous Agents and Multiagent Systems, AAMAS ’20, Auckland, New
+Zealand, pages 1215–1223, 2020.
+[25] H. Shim, S. J. Hwang, and E. Yang. Joint active feature acquisition and classiﬁcation with
+variable-size set encoding. In S. Bengio, H. M. Wallach, H. Larochelle, K. Grauman, N. Cesa-
+Bianchi, and R. Garnett, editors, Advances in Neural Information Processing Systems, NeurIPS,
+Montréal, Canada, pages 1375–1385, 2018.
+[26] D. Silver, A. Huang, C. J. Maddison, A. Guez, L. Sifre, G. Van Den Driessche, J. Schrittwieser,
+I. Antonoglou, V. Panneershelvam, M. Lanctot, et al. Mastering the game of go with deep neural
+networks and tree search. nature, 529(7587):484, 2016.
+[27] M. T. J. Spaan and P. U. Lima. A decision-theoretic approach to dynamic sensor selection in
+camera networks. In A. Gerevini, A. E. Howe, A. Cesta, and I. Refanidis, editors, Proceedings of
+the 19th International Conference on Automated Planning and Scheduling, ICAPS, Thessaloniki,
+Greece, 2009.
+[28] R. Tibshirani. Regression shrinkage and selection via the lasso. Journal of the Royal Statistical
+Society: Series B (Methodological), 58(1):267–288, 1996.
+[29] G. Vezzani, A. Gupta, L. Natale, and P. Abbeel. Learning latent state representation for speeding
+up exploration. arXiv preprint arXiv:1905.12621, 2019.
+[30] R. A. Yeh, C. Chen, T. Lim, A. G. Schwing, M. Hasegawa-Johnson, and M. N. Do. Semantic
+image inpainting with deep generative models. In 2017 IEEE Conference on Computer Vision
+and Pattern Recognition, CVPR, Honolulu, HI, USA, pages 6882–6890, 2017.
+[31] J. Yoon, J. Jordon, and M. van der Schaar. INVASE: instance-wise variable selection using
+neural networks. In 7th International Conference on Learning Representations, ICLR, New
+Orleans, LA, USA, 2019.
+[32] S. Yun, J. Choi, Y. Yoo, K. Yun, and J. Y. Choi. Action-driven visual object tracking with
+deep reinforcement learning. IEEE Transactions on Neural Networks and Learning Systems,
+29(6):2239–2252, 2018.
+[33] S. Zannone, J. M. Hernández-Lobato, C. Zhang, and K. Palla. Odin: Optimal discovery of
+high-value information using model-based deep reinforcement learning. In ICML Real-world
+Sequential Decision Making Workshop, 2019.
+[34] C. Zhang, J. Bütepage, H. Kjellström, and S. Mandt. Advances in variational inference. IEEE
+transactions on pattern analysis and machine intelligence, 41(8):2008–2026, 2018.
+[35] M. Zhang, S. Vikram, L. Smith, P. Abbeel, M. J. Johnson, and S. Levine. Solar: Deep structured
+latent representations for model-based reinforcement learning. In Proceedings of the 35th
+International Conference on Machine Learning, 2018.
+[36] Z. Zheng and L. Sun. Disentangling latent space for VAE by label relevant/irrelevant dimensions.
+In IEEE Conference on Computer Vision and Pattern Recognition, CVPR, Long Beach, CA,
+USA, pages 12192–12201, 2019.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+Appendix
+This supplementary material is organized as follows. First, we present the detailed algorithm
+for our proposed active feature acquisition POMDP (AFA-POMDP). Then we present additional
+experiment details on the BouncingBall+ task and the Sepsis task. For each task, we present the task
+speciﬁcations, implementation details and additional evaluation results. Lastly, we present a case
+study that investigates the efﬁciency of our proposed sequential representation model when trained
+with data under different levels of observability.
+A
+AFA-POMDP Algorithm
+Algorithm 1 AFA-POMDP Algorithm
+1: Input: learning rate α > 0, dataset D
+2: Initialize RL policy πf, πc, VAE parameters θ, φ.
+3: Train VAE on dataset D using Eq (5).
+4: while not converged do
+5:
+Reset the environment.
+6:
+Initialize null observation xp
+1 = , feature acquisition action af
+0 and control action ac
+0.
+7:
+for i = 1 to T do
+8:
+Compute representation with VAE: bt = qφ(xp
+≤t, a<t).
+9:
+Sample a feature acquisition action af
+t ∼πf(bt) and a control action ac
+t ∼πc(bt).
+10:
+Step the environment and receive partial features,
+reward and terminal signal:
+xp
+t+1, rt, term ∼env(af
+t , ac
+t)
+11:
+Compute cost ct = P
+i c · I(af(i)
+t
+).
+12:
+Save the transitions {bt, af
+t , ac
+t, rt, ct, term}.
+13:
+if term then
+14:
+break
+15:
+end if
+16:
+end for
+17:
+Update πf, πc using the saved transitions with an RL algorithm using learning rate α.
+18: end while
+B
+Bouncing Ball+
+B.1
+Task Speciﬁcations
+The task consists of a ball moving in a 2D box of size 32×32 pixels. The radius of the ball equals to 2
+pixels. At each step, a binary image is returned as an observation of the MDP state. At the beginning
+of every episode, the ball starts at a random position in the upper left quadrant (sampled uniformly).
+The initial velocity of the ball is randomly deﬁned as follows:⃗v = [Vx, Vy] = 4 · ˜⃗v/∥˜⃗v∥, where the
+x- and y-component of ˜⃗v are sampled uniformly from the interval [−0.5, 0.5]. There is a navigation
+target set at (5, 25) pixels, which is in the lower left quadrant. The navigation is considered to be
+successful if the ball reaches the speciﬁed target location within a threshold of 1 pixel along both
+x/y-axis.
+The action spaces is deﬁned as follows. There are ﬁve task actions Ac:
+• Increase velocity leftwards, i.e., change Vx by −0.5
+• Increase velocity rightwards, i.e., change Vx by +0.5
+• Increase velocity downwards, i.e., change Vy by +0.5
+• Increase velocity upwards, i.e., change Vy by −0.5
+• Keep velocities unchanged
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+The maximum velocity along the x/y-axis is 5.0. The velocity will stay unchanged if it exceeds this
+threshold. The feature acquisition action af ∈Af is speciﬁed as acquiring the observation of a subset
+of the quadrants (this also includes acquiring the observation of all 4 quadrants). Thus, the agent can
+acquire 0 −4 quadrants to observe. Each episode runs up to 50 steps. The episode terminates if the
+agent reaches the target location.
+B.2
+Implementation Details
+For all the baseline methods, Zero-Imputing [21] is adopted to ﬁll in missing features with a ﬁxed
+value of 0.5.
+End-to-End
+The end-to-end model ﬁrst processes the imputed image by 2 convolutional layers
+with ﬁlter sizes of 16 and 32, respectively. Each convolutional layer is followed by a ReLU activation
+function. Then the output is passed to a fully connected layer of size 1024. The weights for the fully
+connected layer are initialized by orthogonal weights initialization and the biases are initialized as
+zeros.
+NonSeq-ZI
+The non-sequential VAE models ﬁrst process the imputed image by 2 convolutional
+layers with ﬁlter sizes of 32 and 64, respectively. Each convolutional layer is followed by a ReLU
+activation function. Then the output passes through a fully connected layer of size 256, followed
+by two additional fully connected layers of size 32 to generate the mean and variance of a Gaussian
+distribution. To decode an image, the sampled code ﬁrst passes through a fully connected layer with
+size 256, followed by 3 deconvolutional layers with ﬁlters of 32, 32, and nc and strides of 2, 2 and
+1, respectively, where nc is the channel size that equals to 2 for the binary image. There are two
+variants for NonSeq-ZI: one employs the partial loss that is only computed for the observed features;
+the other employs the full loss that is computed for all the features, i.e., the ground-truth image with
+full observation is employed as the target to train the model to impute the missing features. The
+hyperparameters for training NonSeq-ZI are summarized in Table 2.
+Seq-PO-VAE (ours)
+At each step, the Seq-PO-VAE takes an imputed image and an action vector
+of size 9 as input. The imputed image is processed by 3 convolutional layers with ﬁlter size 32 and
+stride 2. Each convolutional layer employs ReLU as its activation function. Then the output passes
+through a fully connected layer of size 32 to generate a latent representation for the image fx. The
+action vector passes through a fully connected layer of size 32 to generate a latent representation
+for the action fa. Then the image and action features are concatenated and augmented to form a
+feature vector fc = [fx, fa, fx ∗fa], where [·] denotes concatenation of features. Then fc is fed to
+fully connected projection layers of size 64 and 32, respectively. The output is then fed to an LSTM
+module, with latent size of 32. The output ht of LSTM is passed to two independent fully connected
+layers of size 32 for each to generate the mean and variance for the Gaussian distribution ﬁltered from
+the sequential inputs. To decode an image, the model adopts deconvolutional layers that are identical
+to those for NonSeq-ZI. The hyperparameters for training Seq-PO-VAE are shown in Table 2.
+LSTM-A3C
+We adopt LSTM-A3C [18] to train the RL policy. The policy takes the features
+derived from the representation learning module as input. For the VAE-based methods, the input
+features are passed through a fully connected layer of size 1024. Then the features are fed to an
+LSTM with 1024 units. The output of the LSTM is fed to three independent fully connected layers to
+generate the estimations for value, task policy and feature acquisition policy. We adopt normalized
+column initialization for all the fully connected layers and the biases for the LSTM module are set to
+zero.
+Table 2: Hyperparameter settings for training VAE models on the Bouncing Ball+ dataset.
+Hyperparameters
+β (KL weight)
+KL reduction
+Loss reduction
+learning rate
+NonSeq-ZI (partial)
+1.0
+sum
+sum
+1e-4
+NonSeq-ZI (full)
+1.0
+sum
+sum
+1e-4
+Seq-PO-VAE (ours)
+1.0
+sum
+sum
+5e-4
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+B.3
+Data Collection
+To train the VAEs, we prepare a training set that consists of 2000 trajectories. Half of the trajectories
+are derived from a random policy and the other half is derived from a policy learned from an end-
+to-end method. To train the end-to-end method, we employ a cost of 0.01 over the ﬁrst 2m steps
+and then increase it to 0.02 for the following 0.5m steps. All the VAE models are evaluated on a
+test dataset that has identical size and data distribution as the training dataset. We present the best
+achieved task performance of the data collection policy (End-to-End) and our representation learning
+approach in Table 3. We notice that our proposed method, by employing an advanced representation
+model, leads to a signiﬁcantly better feature acquisition policy than End-to-End (smaller number of
+observations while achieving similar or better reward).
+Table 3: Task performance for the data collection policy and our proposed method on Bouncing
+Ball+.
+Model
+End-to-End
+Ours
+Average # of observations per episode
+17.94
+8.24
+Task reward
+1.0
+1.0
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+B.4
+Imputing Missing Features via Learning Model Dynamics
+We present an illustrative example to demonstrate the process of imputing missing features and the
+role of learning model dynamics. To this end, we collect trajectories under an End-to-End policy (the
+choice of the underlying RL policy is not that important since we just want to derive some trajectory
+samples for the VAE models to reconstruct) and use different VAE models to impute the observations.
+From the results presented in Figure 7, we observe that under the partially observable setting with
+missing features, the latent representation derived from our proposed method provides abundant
+information as compared to only using information from a single time step and thereby offers
+signiﬁcant beneﬁt for the policy model to learn to acquire meaningful features/gain task reward.
+Figure 7: Imputation results for different VAE models. We select 9 trajectories obtained from the
+trained End-to-End policy. Each block corresponds to the results for one trajectory (better to view
+enlarged). The ﬁve rows in one block are (top-down): (1) partial observations acquired by the agent;
+(2) ground-truth image with full observation; (3) Imputation by NonSeq-ZI (partial); (4) Imputation
+by NonSeq-ZI (full); (5) Imputation by Seq-PO-VAE (ours). Our model can often successfully predict
+the balls location even if it is not present in the acquired observation. Hence it successfully employs
+its learned knowledge of the dynamics. In contrast, the non-sequential model (obviously) fails to
+predict the balls location when the ball is not present in the observation.
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+B.5
+Investigation on Cost-Performance Trade-off
+We perform a case study on investigating the cost-performance trade-off for each representation
+learning method and present the results in Figure 8. Apparently, as we increase the cost, the
+exploration-exploitation task becomes more challenging and each compared method has its own
+upper limit of cost, above which the model would fail to learn an effective task policy while acquiring
+minimum observations. First, we notice that the End-to-End model takes a long time to progress in
+learning task skills (i.e., typically > 1.5m), while the VAE-based models can progress much faster.
+Among the VAE-based methods, we notice that our proposed method (Figure 8(d)) can accomplish
+the task by acquiring as little as 8 observations whereas the baselines NonSeq-ZI (Full) (Figure 8(b))
+and NonSeq-ZI (partial) (Figure 8(c)) achieve a standard of acquiring approximately 20 observations
+(refer to the lowest point among the solid lines in the ﬁgure). Thus, we conclude that our proposed
+approach can signiﬁcantly beneﬁt the cost-sensitive policy training and leads to a policy which
+acquires fewer observations while achieving equal or better task performance.
+0
+50
+100
+150
+200
+steps (1e4)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+rewards (w/o cost)
+End-to-End (c=0.02)
+End-to-End (c=0.025)
+End-to-End (c=0.03)
+0
+50
+100
+150
+200
+steps (1e4)
+0
+10
+20
+30
+40
+50
+60
+70
+80
+episodic num. observations
+End-to-End (c=0.02)
+End-to-End (c=0.025)
+End-to-End (c=0.03)
+(a) End-to-End
+0
+10
+20
+30
+40
+50
+60
+70
+steps (1e4)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+rewards (w/o cost)
+NonSeq-ZI-Full (c=0.025)
+NonSeq-ZI-Full (c=0.03)
+NonSeq-ZI-Full (c=0.035)
+NonSeq-ZI-Full (c=0.04)
+NonSeq-ZI-Full (c=0.045)
+0
+10
+20
+30
+40
+50
+60
+70
+steps (1e4)
+10
+0
+10
+20
+30
+40
+50
+60
+70
+80
+episodic num. observations
+NonSeq-ZI-Full (c=0.025)
+NonSeq-ZI-Full (c=0.03)
+NonSeq-ZI-Full (c=0.035)
+NonSeq-ZI-Full (c=0.04)
+NonSeq-ZI-Full (c=0.045)
+(b) NonSeq-ZI (full)
+0
+10
+20
+30
+40
+50
+60
+70
+steps (1e4)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+rewards (w/o cost)
+NonSeq-ZI-Partial (c=0.025)
+NonSeq-ZI-Partial (c=0.03)
+NonSeq-ZI-Partial (c=0.035)
+NonSeq-ZI-Partial (c=0.04)
+0
+10
+20
+30
+40
+50
+60
+70
+steps (1e4)
+0
+10
+20
+30
+40
+50
+60
+70
+80
+90
+episodic num. observations
+NonSeq-ZI-Partial (c=0.025)
+NonSeq-ZI-Partial (c=0.03)
+NonSeq-ZI-Partial (c=0.035)
+NonSeq-ZI-Partial (c=0.04)
+(c) NonSeq-ZI (partial)
+0
+10
+20
+30
+40
+50
+60
+70
+steps (1e4)
+0.2
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+rewards (w/o cost)
+Seq-PO-VAE (c=0.025)
+Seq-PO-VAE (c=0.03)
+Seq-PO-VAE (c=0.035)
+Seq-PO-VAE (c=0.04)
+Seq-PO-VAE (c=0.045)
+Seq-PO-VAE (c=0.05)
+0
+10
+20
+30
+40
+50
+60
+70
+steps (1e4)
+10
+0
+10
+20
+30
+40
+50
+60
+episodic num. observations
+Seq-PO-VAE (c=0.025)
+Seq-PO-VAE (c=0.03)
+Seq-PO-VAE (c=0.035)
+Seq-PO-VAE (c=0.04)
+Seq-PO-VAE (c=0.045)
+Seq-PO-VAE (c=0.05)
+(d) Seq-PO-VAE (ours)
+Figure 8: Cost-performance trade-off investigation. Each row corresponds to the performance in
+terms of task reward (left) and number of acquisitions (per episode) obtained for a speciﬁc method
+(right), for a speciﬁc method (see the legend). Each curve is derived from 10 independent runs. We
+use dotted lines to indicate those instances for which the task learning does not always succeed. Thus,
+the best achievable number of observations should be referred to as the lowest curve among the solid
+lines. Seq-PO-VAE consumes less than 10 observations to accomplish this task.
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+C
+Sepsis Medical Simulator
+C.1
+Task Speciﬁcations
+For this task we employ a Sepsis simulator proposed in previous work [22]. The task is to learn
+to apply three treatment actions for Sepsis patients in intensive care units, i.e., Ac = {antibiotic,
+ventilation, vasopressors}. At each time step, the agent selects a subset of the treatment actions
+to apply. The state space consists of 8 features: 3 of them specify the current treatment status;
+4 of them specify the measurement status in terms of heart rate, sysBP rate, percoxyg stage and
+glucose level; the remaining one is a categorical feature indicating the patent’s antibiotic status. The
+feature acquisition actively selects a subset among the measurement features for observation, i.e.,
+Af = {heart rate, sysBP rate, percoxyg state, glucose level}. The objective for learning an active
+feature acquisition strategy is to help the decision making system to reduce measurement cost during
+its execution.
+C.2
+Implementation Details
+For all the compared methods, we adopt Zero-Imputing [21] to ﬁll in missing features. In particular, a
+ﬁxed value of -10 which is outside the range of feature values is used to impute missing values.
+End-to-End
+The end-to-end model ﬁrst processes the imputed state by 3 fully connected layers
+of size 32, 64 and 32, respectively. Each fully connected layer is followed by a ReLU activation
+function.
+NonSeq-ZI
+The VAE model ﬁrst processes the imputed state by 2 fully connected layers with size
+32 and 64, with the ﬁrst fully connected layer being followed by ReLU activation functions. Then the
+output is fed into two independent fully connected layers of size 10 for each, to generate the mean
+and variance for the Gaussian distribution. To decode the state, the latent code is ﬁrst processed by a
+fully connected layer of size 64, then fed into three fully connected layers of size 64, 32, and 8. The
+intermediate fully connected layers employ ReLU activation functions. Also, we adopt two variants
+for NonSeq-ZI, trained under either full loss or partial loss. The details of the hyperparameter settings
+used for training are presented in Table 4.
+Seq-PO-VAE (ours)
+At each time step, the inputs for state and action are ﬁrst processed by their
+corresponding projection layers. The projection layers for the state consists of 3 fully connected
+layers of size 32, 16 and 10, where the intermediate fully connected layers are followed by a ReLU
+activation function. The projection layer for the action input is a fully connected layer of size 10.
+Then the projected state feature fx and action feature fa are combined in the following manner:
+fc = [fx, fa, fx ∗fa]. fc is passed to 2 fully connected layers of size 64 and 32 to form the input to the
+LSTM module. The output ht of the LSTM is fed to two independent fully connected layers of size
+10 to generate the mean and variance for the Gaussian distribution. The decoder for Seq-PO-VAE has
+the identical architecture as that for NonSeq-ZI. The details for training Seq-PO-VAE are presented in
+Table 4.
+LSTM-A3C
+The LSTM-A3C [18] takes encoded state features derived from the corresponding
+representation model as its input. The encoded features are fed into an LSTM with size 256. Then the
+ht for the LSTM is fed to three independent fully connected layers, to predict the state value, feature
+acquisition policy and task policy. Normalized column initialization is applied to all fully connected
+layers. The biases for the LSTM and fully connected layers are initialized as zero.
+Table 4: Hyperparameter settings for training VAE models on the Sepsis task.
+Hyperparameter
+β (KL weight)
+KL reduction
+Loss reduction
+learning rate
+NonSeq-ZI (partial)
+0.01
+sum
+sum
+1e-4
+NonSeq-ZI (full)
+0.01
+sum
+sum
+1e-4
+Seq-PO-VAE (ours)
+0.01
+sum
+sum
+1e-3
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+C.3
+Data Collection
+To train the VAEs, we prepare a training set that consists of 2000 trajectories. Half of the trajectories
+are derived from a random policy and the other half is derived from a policy learned End-to-End
+with cost 0.0. All the VAE models are evaluated on a test dataset that consists of identical size
+and data distribution as the the training dataset. We present the task treatment reward obtained by
+our data collection policy derived from the End-to-End method and that obtained by our proposed
+method in Table 5. Noticeably, by performing representation learning, our method could obtain much
+better treatment reward compared to the data collection policy. Therefore, it is essential to conduct
+representation learning to tackle the challenging AFA-POMDP problem.
+Table 5: Task performance for the data collection policy and our proposed method on Sepsis.
+Model
+End-to-End
+Ours
+Treatment Reward
+0.35
+0.45
+C.4
+More Comparison Result under Different Values for Cost
+We present the cost-performance trade-off on Sepsis domain when running our method under different
+cost values in {0, 0.025}. The results are shown in Figure 9(a) and Figure 9(b)). By increasing the
+value of cost, we obtain a feature acquisition policy that acquires substantially less features within
+each episode, with a sacriﬁce in task rewards.
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+discharge
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+Ours
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+mortality
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+Ours
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.3
+0.2
+0.1
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+reward (w/o cost)
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+Ours
+(a) Cost=0
+0
+200
+400
+600
+800
+steps (1e4)
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+0.40
+0.45
+discharge
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+Ours
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+0.40
+0.45
+mortality
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+Ours
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.4
+0.3
+0.2
+0.1
+0.0
+0.1
+0.2
+0.3
+reward (w/o cost)
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+Ours
+(b) Cost=0.025
+Figure 9: Comparison result between our proposed method and the non-sequential VAE baseline
+models under different values for cost.
+Furthermore, we present the episodic number of acquired features for our method in Figure 10) when
+trained under different cost values. The results show that by increasing the cost, the number of feature
+acquisition substantially reduces.
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+10
+15
+20
+25
+30
+35
+40
+45
+50
+episodic num. features
+Ours (cost=0)
+Ours (cost=0.01)
+Ours (cost=0.025)
+Figure 10: Average num. observations acquired in each episode under cost values in {0, 0.1, 0.025}.
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+C.5
+Illustrative Examples for Missing Feature Imputation in Sepsis
+We present two illustrative examples in Figure 11 to demonstrate how imputing missing features via
+learning model dynamics would help the decision making with partial observability in Sepsis domain.
+The policy training process with partial observability can only access very limited information, due
+to the employment of active feature acquisition. Under such circumstances, imputing the missing
+features would offer much more abundant information to the decision making process. From the
+results shown in Figure 11, our model demonstrates considerable accuracy in imputing the missing
+features, even though it is extremely challenging to perform the missing feature imputation task given
+the distribution shift from the data collection policy and the online policy. The imputed missing
+information can be greatly beneﬁcial for training the task policy and feature acquisition policy.
+0
+5
+10
+15
+20
+steps
+1.00
+1.01
+heart rate
+0
+5
+10
+15
+20
+steps
+0
+1
+2
+sysBP
+0
+5
+10
+15
+20
+steps
+0.0
+0.5
+1.0
+percoxyg
+0
+5
+10
+15
+20
+steps
+0
+1
+2
+3
+glucose
+truth
+imputed
+0
+5
+10
+15
+20
+25
+30
+steps
+1.0
+1.5
+2.0
+heart rate
+0
+5
+10
+15
+20
+25
+30
+steps
+1.0
+1.5
+2.0
+sysBP
+0
+5
+10
+15
+20
+25
+30
+steps
+0.0
+0.5
+1.0
+percoxyg
+0
+5
+10
+15
+20
+25
+30
+steps
+0
+1
+2
+glucose
+truth
+imputed
+Figure 11: Two example trajectories for illustrating how our method works on the Sepsis medical
+domain. The acquisition policy is trained with a cost of 0. Each block corresponds to one trajectory
+and the four rows correspond to the four measurement features being considered for active feature
+acquisition. Each dot indicates the employment of feature acquisition on the corresponding measure-
+ment feature at the presented time point. In each trajectory, we demonstrate the ground-truth signal
+over time as well as the imputed signal over time predicted by our proposed Seq-PO-VAE model.
+By imputing the missing features via learning model dynamics, our proposed method could offer
+much more informative representation for the policy training compared to the non-sequential VAE
+baselines by giving reasonable imputation over the unobserved features.
+D
+Case Study: Investigating the Data Observability for Representation
+Learning
+In our proposed method, we assumed that the model has access to the fully observed data at the
+representation learning stage, so that the VAE can be trained to impute the missing features with
+the supervision of the fully observed data (following Equation (5) in the paper). In this section, we
+present a case study to demonstrate that such assumption does not necessarily need to hold and that
+our method can work with partially observed training data as well. To this end, we create two adapted
+baselines from our proposed method, where the representation learning models (i.e., Seq-PO-VAE) for
+the baselines are trained under partial observation, i.e., only 50%/90% of the features are accessible
+when training the Seq-PO-VAE model where the features to observe are randomly selected. We
+denote such adapted baselines as Seq-PO-VAE (50%) and Seq-PO-VAE (90%), respectively.
+We present the missing feature imputing performance for the VAE models evaluated on the two task
+domains in Table 6. From the results, we notice that with reduced observability, the missing feature
+imputing performance for Seq-PO-VAE (50%/90%) degrades to fall below Seq-PO-VAE (full), which
+is as expected. However, the adapted baselines with partial observability can still beneﬁt from our
+proposed sequential modeling with dynamics learning a lot. As a result, Seq-PO-VAE (50%/90%) can
+outperform the non-sequential baselines NonSeq-ZI (partial/full) on both missing feature imputing
+tasks with substantial performance margins. Note that the model NonSeq-ZI (full) still employs
+full observation over the dataset during its training, but its missing feature imputing performance is
+substantially inferior as compared to Seq-PO-VAE (50%). Overall, the above results demonstrate that
+our proposed representation learning method can derive meaningful representation with considerable
+efﬁciency in imputing missing features even when the model is trained under partial observation.
+19
+
+================================================================================
+PAGE 20
+================================================================================
+
+Table 6: Missing feature imputing loss evaluated on Bouncing Ball+ and Sepsis domains.
+VAE model
+Bouncing Ball+
+Sepsis
+(NLL)
+(MSE)
+NonSeq-ZI (partial)
+0.6504
+0.8441
+(± 0.1391)
+(±0.0586)
+NonSeq-ZI (full)
+0.0722
+0.4839
+(± 0.0004)
+(± 0.0012)
+Seq-PO-VAE (50%)
+0.0375
+0.2892
+(± 0.0010)
+(± 0.0097 )
+Seq-PO-VAE (90%)
+0.0381
+0.2450
+(± 0.0015 )
+(± 0.0096 )
+Seq-PO-VAE (full)
+0.0324
+0.1832
+(± 0.0082)
+(±0.0158)
+Furthermore, we demonstrate the policy training performance for the Seq-PO-VAE (50%/90%)
+baselines evaluated on the Sepsis domain. The results are shown in Figure 12. As expected, the
+performance of Seq-PO-VAE trained with partial observation degrades from that trained with full
+observation. The reason is due to that the task of imputing the missing features via learning system
+dynamics could be extremely challenging when only partial features are presented during training.
+However, when the level of observability is high, the model can still lead to promising performance
+that outperforms the non-sequential VAE baselines. Overall, the results reveal that our proposed
+method works best with full observability, but it is promising to work with partial observability when
+the level of observability is relatively high. Adapting our proposed method to tackle challenging
+AFA-POMDP domains with restricted level of observability to data is subject to future work, and our
+approach will beneﬁt from any advances in representation learning from partially observed data.
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+0.40
+0.45
+0.50
+discharge rate
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+ours
+ours-50%
+ours-90%
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+0.40
+0.45
+mortality rate
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+ours
+ours-50%
+ours-90%
+0
+200
+400
+600
+800
+1000
+steps (1e4)
+0.4
+0.3
+0.2
+0.1
+0.0
+0.1
+0.2
+0.3
+0.4
+reward (w/o cost)
+NonSeq-ZI(full)
+NonSeq-ZI(partial)
+ours
+ours-50%
+ours-90%
+Figure 12: Performance curves in terms of discharge rate, mortality rate and reward (w/o cost) on
+Sepsis domain, evaluated with a cost value of 0.01.
+20

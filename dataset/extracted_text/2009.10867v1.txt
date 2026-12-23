@@ -1,0 +1,2471 @@
+PAPER ID: 2009.10867v1
+NUMBER OF PAGES: 12
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Online AUC Optimization for Sparse
+High-Dimensional Datasets
+Baojian Zhou∗, Yiming Ying†, Steven Skiena∗
+∗Department of Computer Science, Stony Brook University, Stony Brook, USA
+{baojian.zhou, skiena}@cs.stonybrook.edu
+†Department of Mathematics and Statistics, University at Albany, Albany, USA
+yying@albany.edu
+Abstract—The Area Under the ROC Curve (AUC) is a widely
+used performance measure for imbalanced classiﬁcation arising
+from many application domains where high-dimensional sparse
+data is abundant. In such cases, each d dimensional sample has
+only k non-zero features with k ≪d, and data arrives sequen-
+tially in a streaming form. Current online AUC optimization
+algorithms have high per-iteration cost O(d) and usually produce
+non-sparse solutions in general, and hence are not suitable for
+handling the data challenge mentioned above.
+In this paper, we aim to directly optimize the AUC score for
+high-dimensional sparse datasets under online learning setting
+and propose a new algorithm, FTRL-AUC. Our proposed algo-
+rithm can process data in an online fashion with a much cheaper
+per-iteration cost O(k), making it amenable for high-dimensional
+sparse streaming data analysis. Our new algorithmic design crit-
+ically depends on a novel reformulation of the U-statistics AUC
+objective function as the empirical saddle point reformulation,
+and the innovative introduction of the “lazy update” rule so
+that the per-iteration complexity is dramatically reduced from
+O(d) to O(k). Furthermore, FTRL-AUC can inherently capture
+sparsity more effectively by applying a generalized Follow-The-
+Regularized-Leader (FTRL) framework.
+Experiments on real-world datasets demonstrate that FTRL-
+AUC signiﬁcantly improves both run time and model sparsity
+while achieving competitive AUC scores compared with the state-
+of-the-art methods. Comparison with the online learning method
+for logistic loss demonstrates that FTRL-AUC achieves higher
+AUC scores especially when datasets are imbalanced.
+Index Terms—online learning, Follow-The-Regularized-Leader,
+sparsity, AUC optimization
+I. INTRODUCTION
+The Area Under the ROC Curve (AUC) score [1, 2, 3]
+is a widely used performance metric to measure the quality
+of classiﬁers, particularly in the problem of imbalanced
+classiﬁcation where the size of one class is much larger than
+the other class. In such problems as online spam ﬁltering [4],
+ad click prediction [5], and identifying malicious URLs [6], the
+datasets are not only imbalanced but also high-dimensional and
+sparse. Speciﬁcally, such datasets are of very high dimension d,
+but the number of nonzero features k in each training sample
+is far less than the total number of features d, i.e., k ≪d. We
+consider this type of online data, which arrives in a streaming
+fashion, requiring real-time training and predictions. Hence,
+it is of critical importance to develop efﬁcient online AUC
+optimization algorithms which can make prediction in a real
+time manner upon receiving new high dimensional sparse data.
+Online machine learning (online learning) [7, 8, 9] is a
+natural choice to deal with data in a real time manner as
+it can update the model sequentially. Most of the existing
+online learning algorithms [10, 11, 7, 8] focus on the error rate
+(accuracy) where the objective function is the sum of pointwise
+losses over individual examples. Thus, they are not suitable for
+the problem of AUC maximization because the AUC objective
+function is the sum of pairwise losses over pairs of examples in
+the form of U-statistics [12]. Recently, considerable work has
+been done to develop variants of stochastic (online) gradient
+descent algorithms for AUC maximization. Speciﬁcally, the
+work of [13, 14, 15, 16, 17, 18, 19] proposes a variant of
+stochastic gradient descent (SGD) algorithms and the particular
+work [17, 18, 19] uses stochastic (online) proximal gradient
+algorithms to handle the sparse ℓ1-regularization.
+However, such online AUC optimization algorithms do not
+explore the structure of high-dimensional sparse data, and the
+per-iteration cost of at least O(d) is expensive when d is very
+large. Moreover, the produced AUC maximization models [17,
+18, 19] updated by using ℓ1 regularization (constraints) do
+not produce sparse solutions. As such, the existing online
+algorithms cannot apply to high-dimensional sparse data where
+the response prediction time is critically important [20, 5].
+Inspired by a generalized Follow-The-Regularized-Leader
+(FTRL) framework [21, 22, 5], in this paper, we propose an
+online AUC optimization algorithm, namely FTRL-AUC, for
+high-dimensional sparse datasets. Our new algorithm FTRL-
+AUC has three novel improvements:
+• Our proposed algorithm FTRL-AUC can handle the stream-
+ing data in an online manner, i.e. updating the model
+parameter upon receiving each individual data point without
+the need of pairing it with previous ones. Motivated by
+[16, 19], we achieve this by reformulating the original
+objective function of AUC maximization as an empirical
+saddle point formulation.
+• The per-iteration cost of FTRL-AUC, making full use of
+inherent sparsity of datasets, is O(k), which is much less than
+O(d) of the existing methods. It is challenging to directly
+obtain O(k) complexity because the gradient of the original
+loss at each iteration is not sparse. To overcome this obstacle,
+our key idea is to introduce a new surrogate loss and a
+novel “lazy update” rule to update current positive score
+and negative score, and then apply the generalized FTRL
+arXiv:2009.10867v1  [cs.LG]  23 Sep 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+framework.
+• Finally, our experimental results demonstrate that FTRL-
+AUC signiﬁcantly improves both run time and model sparsity
+compared to the state-of-the-art methods. We also compare
+our algorithm with other online learning algorithms for
+logistic loss and demonstrate that it achieves higher AUC
+scores especially when datasets are imbalanced.
+The rest of the paper is organized as follows. We ﬁrst
+discuss the related work in Section II. The problem formu-
+lation of online AUC optimization is given in Section III.
+In Section IV, we present the new algorithm FTRL-AUC
+with time complexity and regret bound analysis. We evaluate
+our method in Section V. Section VI concludes the paper.
+For the reproducibility purpose, source code of FTRL-AUC
+including all baseline methods and datasets can be accessed
+at: https://github.com/baojianzhou/ftrl-auc.
+II. RELATED WORK
+Online AUC optimization.
+AUC optimization algorithms
+have been developed under batch learning setting [23, 24, 25]
+where the predictor is generated based on the entire training
+samples. The reason why designing online AUC maximization
+methods is challenging is twofold: 1) in contrast to accuracy-
+based classiﬁcation approaches where the loss is based on one
+individual example, the loss function of AUC optimization
+involves a pair of examples; 2) in practice, individual examples
+are arriving sequentially rather than pairs of examples.
+The ﬁrst work of online AUC optimization has been proposed
+in [15, 14, 13]. The key idea is to use the gradient of a local
+empirical error which compares the current training example
+with all previous ones. However, these methods need to save
+all (or part of) previous training samples and need to compare
+the current example with previous ones, which leads to high
+per-iteration O(td) at time t. The appealing work by Gao et.
+al [26] follows the same spirit but observes, in the case of the
+least square loss, that updates of such algorithms only rely on
+covariance matrix. This leads to a per-iteration cost O(d2).
+Similarly, Ding et. al [27] use the same formulation but with
+an adaptive learning rate with similar per-iteration cost.
+More recent studies [16, 18, 19] develop online AUC
+optimization with per-iteration cost O(d) with competitive
+convergence results. The key idea is to introduce a new
+equivalent saddle-point formulation of AUC optimization. In
+particular, it is shown that maximizing AUC score is equivalent
+to solving a min-max problem, and hence stochastic primal-dual
+gradient-based algorithms can be applied. The work [18, 19]
+develops fast algorithms for online AUC maximization with
+sparse regularization. However, all the methods do not take into
+account the inherent sparsity of data and the per-iteration cost
+is of O(d) which is still expensive if d is very large. Moreover,
+such sparse online AUC optimization algorithms are essentially
+variants of stochastic proximal gradient algorithms which, as
+shown in [11, 20], do not produce desired sparse solutions.
+Online learning algorithms with sparsity.
+A natural
+approach to obtain sparsity under batch learning setting is
+to add the ℓ1 regularization. However, this is not the case for
+online setting where only one training sample is available
+at each time. Indeed, this is shown in [20] that simply
+applying ℓ1 regularization fails to work since the gradient
+of each sample does not induce sparsity. Many important
+works [28, 20, 11, 10, 29] have been proposed to capture
+problem sparsity. For example, the regularized dual-averaging
+method proposed in [11] captures sparsity more effectively. The
+idea of online dual averaging is based on [30] as all gradients
+used are equally important.
+As demonstrated in these works [21, 22, 5], the regularized
+dual averaging can be regarded as a special case of the follow-
+the-regularized-leader. This type of algorithms is originally
+proposed in [31] which is based on the follow-the-leader [32].
+It has been shown that both Regularized Dual Averaging
+(RDA) [11] and Follow The Proximally Regularized Leader
+(FTPRL) [21] can capture the sparsity effectively. However, the
+FTRL and regularized dual averaging methods are developed
+for accuracy-based loss depending on individual examples,
+while the objective function of AUC maximization is of U-
+Statistics based on pairs of examples. It remains unclear that
+how we can incorporate the FTRL framework with the AUC
+setting to design efﬁcient online AUC optimization methods
+exploring inherent sparsity of high-dimensional sparse data.
+We aim to design online AUC maximization algorithms
+which not only achieve much cheaper O(k) per-iteration cost
+but also generate much sparser solutions than existing methods.
+By this, we mean the following two requirements. The ﬁrst
+one is that the gradient of loss of each training sample should
+be sparse. The other one is that the loss needs to be convex
+with respect to current model variable in order to guarantee a
+sublinear or logarithmic regret bound. We will illustrate our
+new developments in the subsections to achieve this goal.
+III. PROBLEM FORMULATION
+In this section, we give the deﬁnition of AUC score and
+then deﬁne our problem. To this end, let us introduce some
+notations.
+The training sample at time t is denoted as xt ∈Rd and
+the corresponding label is yt ∈{+1, −1}. The model of a
+speciﬁc algorithm at time t is denoted as wt ∈Rd. Deﬁne
+x+
+t := xt if yt = 1 and x−
+t := xt if yt = −1. The i-th entries
+of xt is denoted by xt,i. The indicator function is deﬁned as
+1[A] where it takes value 1 if A is true and 0 otherwise. We
+assume each training sample is k-sparse, i.e. ∥xt∥0= O(k)
+and k ≪d.1 Matrices are denoted by bold capitals such as Q.
+The average of all t positive and t negative data samples are
+denoted respectively by x+
+t =
+Pt
+i=1 x+
+i
+t
+and x−
+t =
+Pt
+j=1 x−
+j
+t
+.
+A. Deﬁnition of AUC Optimization
+Given a set of training samples D := {xi, yi}T
+i=1 where
+T = T+ + T−, T+ is the number of positive samples and T−
+1∥x∥0:= |{xi : xi̸ = 0}|, the number of non-zeros in x. k ≪d is not a
+hard condition. As long as k < d on average over all training samples, our
+proposed method can beneﬁt from it accordingly.
+
+================================================================================
+PAGE 3
+================================================================================
+
+0.2
+0.4
+0.6
+0.8
+w1
+0.2
+0.4
+0.6
+0.8
+w2
+Positive
+Negative
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+FPR
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+TPR
+AUC=0.88
+Fig. 1: A toy example of calculating AUC score
+is the number of negative samples in D, the AUC score [3] of
+a speciﬁc linear classiﬁer w is deﬁned as
+AUC(w) :=
+1
+T+T−
+T
+X
+i=1
+T
+X
+j=1
+1[w⊤xi≥w⊤xj]1[yi=1]1[yj=−1]. (1)
+Intuitively, AUC(w) deﬁned in (1) is equivalent to the
+probability of a positive sample ranked by w higher than
+negative samples. As illustrated on the left of Figure 1, the
+diagonal line is the linear classiﬁer w = [−1, 1]⊤, which scores
+all points in red region positive and all points in blue region
+negative. By using the true labels of these data samples and
+these corresponding scores, we can draw the Area Under the
+ROC curve accordingly (as shown on the right of Figure 1),
+where FPR and TPR are the false positive rate and true positive
+rate respectively.
+To simplify (1), denote positive samples as x+
+1 , x+
+2 , . . . , x+
+T+
+and negative samples as x−
+1 , x−
+2 , . . . , x−
+T−respectively. To
+maximize (1), it is equivalent to minimize 1 −AUC(w), and
+hence we have the following minimization problem
+min
+w∈Rd
+1
+T+T−
+T+
+X
+i=1
+T−
+X
+j=1
+1[w⊤x+
+i <w⊤x−
+j ].
+(2)
+The inherently combinatorial of indicator function 1[A] makes it
+difﬁcult to optimize (2) directly. Thus, we replace the indicator
+function by a convex loss such as least square [26] or hinge
+loss [15]. We choose the least square loss2 as our surrogate as
+the following
+min
+w∈Rd F(w) :=
+1
+T+T−
+T+
+X
+i=1
+T−
+X
+j=1
+ 1 −w⊤ x+
+i −x−
+j
+2 , (3)
+where the objective function F(w) is in the form of U-Statistics
+[9] depending on pairs of individual examples.
+B. Online AUC optimization
+The standard online learning algorithm is as follows: at
+each iteration t, the learner receives a question xt and
+then the learner makes a prediction and a corresponding
+loss could occur after the true label yt is available, i.e.
+ft(wt; {xt, yt}). For example, a least square loss can be written
+as ft(wt; {xt, yt}) :=
+ w⊤
+t xt −yt
+2. The goal of the online
+2It has been proved in [26, 33], least square is consistent with AUC but
+hinge loss not.
+learning is to design an algorithm which aims to minimize the
+regret as deﬁned in the following
+RegretT :=
+T
+X
+t=1
+ft(wt; {xt, yt}) −min
+w∈Rd
+T
+X
+t=1
+ft(w; {xt, yt}) (4)
+The main difﬁculty of applying online learning algorithms is
+that F(w) cannot be seamlessly decomposed into T separable
+loss functions. Some theoretical results show that when the
+loss is pairwise loss functions [13, 14], it is still possible to do
+online learning, but existing strategies need to save previous
+training samples, which could be memory costly and the per-
+iteration cost is very high.
+To design an efﬁcient online AUC optimization algorithm
+for high-dimensional sparse data with per iteration cost O(k),
+we reformulate the problem (3) as an empirical saddle point
+(min-max) formulation which is inspired by [34]. The proof
+in [34] uses the concepts of conditional expectations and we
+provide a much simpler and straightforward proof.
+Lemma 1 (Empirical Saddle Point Reformulation). Minimiza-
+tion problem (3) is equivalent to the following saddle point
+problem
+min
+w∈Rd,
+(a,b)∈R2
+max
+α∈R
+n
+T
+X
+t=1
+ft(w, a, b, α; {xt, yt})
+o
+,
+(5)
+where each ft is deﬁned as the following
+ft(w, a, b, α; {xt, yt}) = (1 −pT )
+
+w⊤xt −a
+2
+1[yt=1]
++ pT
+
+w⊤xt −b
+2
+1[yt=−1] −pT (1 −pT )α2
++ 2(1 + α)w⊤xt
+
+pT 1[yt=−1] −(1 −pT )1[yt=1]
+
+,
+(6)
+where pT = PT
+i=1 1[yi=1]/T estimates the distribution of
+positive training samples and a, b, α ∈R.
+Proof. The original minimization objective is the following
+F (w) =
+1
+T+T−
+T+
+X
+i=1
+T−
+X
+j=1
+
+1 −w⊤
+x+
+i −x−
+j
+2
+= 1 −
+2
+T+
+T+
+X
+i=1
+w⊤x+
+i +
+2
+T−
+T−
+X
+j=1
+w⊤x−
+j +
+1
+T+
+T+
+X
+i=1
+
+w⊤x+
+i
+2
++
+1
+T−
+T−
+X
+j=1
+
+w⊤x−
+j
+2 −
+2
+T+T−
+T+
+X
+i=1
+T−
+X
+j=1
+
+w⊤x+
+i
+ 
+w⊤x−
+j
+
+= 1 −
+2
+T+
+T+
+X
+i=1
+w⊤x+
+i +
+2
+T−
+T−
+X
+j=1
+w⊤x−
+j
++
+
+
+
+
+
+1
+T+
+T+
+X
+i=1
+
+w⊤x+
+i
+2 −
+
+1
+T+
+T+
+X
+i=1
+w⊤x+
+i
+
+
+2
+
+
+
+
+|
+{z
+}
+A
++
+
+
+
+
+
+1
+T−
+T−
+X
+j=1
+
+w⊤x−
+j
+2 −
+
+1
+T−
+T−
+X
+j=1
+w⊤x−
+j
+
+
+2
+
+
+
+
+|
+{z
+}
+B
++
+
+1
+T+
+T+
+X
+i=1
+w⊤x+
+i −
+1
+T−
+T−
+X
+j=1
+w⊤x−
+j
+
+
+2
+|
+{z
+}
+C
+.
+For items A, B, and C, we can reformulate them as
+
+================================================================================
+PAGE 4
+================================================================================
+
+A = min
+a∈R
+1
+T+
+T+
+X
+i=1
+
+w⊤x+
+i −a
+2 , B = min
+b∈R
+1
+T−
+T−
+X
+j=1
+
+w⊤x−
+j −b
+2 ,
+C = max
+α∈R
+
+
+2α
+
+1
+T−
+T−
+X
+j=1
+w⊤x−
+j −
+1
+T+
+T+
+X
+i=1
+w⊤x+
+i
+
+−α2
+
+
+.
+Hence, we can rewrite F(w) as the following
+F (w) = 1 −
+2
+T+
+T+
+X
+i=1
+w⊤x+
+i +
+2
+T−
+T−
+X
+j=1
+w⊤x−
+j
++
+min
+(a,b)∈R2
+
+
+
+1
+T+
+T+
+X
+i=1
+
+w⊤x+
+i −a
+2 +
+1
+T−
+T−
+X
+j=1
+
+w⊤x−
+j −b
+2
+
+
+
++ max
+α∈R
+
+
+2α
+
+1
+T−
+T−
+X
+j=1
+w⊤x−
+j −
+1
+T+
+T+
+X
+i=1
+w⊤x+
+i
+
+−α2
+
+
+.
+Finally, the minimization of F(w) can be expressed as the sum
+of separable loss functions depending on each single training
+sample pair as the following
+min
+w F(w) =
+min
+w∈Rd,
+(a,b)∈R2
+max
+α∈R
+(
+1 −2
+T+
+T+
+X
+i=1
+w⊤x+
+i + 2
+T−
+T−
+X
+j=1
+w⊤x−
+j
++ 1
+T+
+T+
+X
+i=1
+
+w⊤x+
+i −a
+2
++ 1
+T−
+T−
+X
+j=1
+
+w⊤x−
+j −b
+2
++ 2α
+
+1
+T−
+T−
+X
+j=1
+w⊤x−
+j −1
+T+
+T+
+X
+i=1
+w⊤x+
+i
+
+−α2
+)
+=
+min
+w∈Rd,
+(a,b)∈R2
+max
+α∈R
+T
+X
+t=1
+(
+1
+T −2
+T+ w⊤xt1[yt=1] + 2
+T−w⊤xt1[yt=−1]
++ 1
+T+
+
+w⊤xt −a
+2
+1[yt=1] + 1
+T−
+
+w⊤xt −b
+2
+1[yt=−1]
++ 2α
+ 1
+T−w⊤xt1[yt=−1] −1
+T+ w⊤xt1[yt=1]
+
+−α2
+T
+)
+Normalize the right hand side above by T+T−
+T
+and notice that
+pT = T+/T and 1 −pT = T−/T, we ﬁnally arrive at the
+following equivalent optimization problem
+min
+w∈Rd,
+(a,b)∈R2
+max
+α∈R
+T
+X
+t=1
+n
+ft(w, a, b, α; xt, yt)
+o
+.
+Lemma 1 decomposes the original AUC objective function
+into the sum of separable loss by introducing three auxiliary
+variables (a, b, α). However, the algorithm in [16] needs to
+update w, a, and b by using gradient descent and to update α
+by using gradient ascent. More importantly, the wt at iteration
+t needs to project back to a ℓ2-norm ball, which requires per-
+iteration cost O(d). A recent work [19] shows that, it is not
+necessary to update a, b, and α and optimization problem (5)
+can be further reformulated as
+min
+w∈Rd
+n
+T
+X
+t=1
+ft(w, a(w), b(w), α(w); {xt, yt})
+o
+,
+(7)
+where
+a(w)
+=
+w⊤x+
+T+,
+b(w)
+=
+w⊤x−
+T−,
+and
+α(w)
+=
+b(w) −a(w).
+From
+now
+on,
+we
+denote
+ft(w, a(w), b(w), α(w); {xt, yt}) as ft(w). The gradient of
+each ft(w) above is
+∇ft(w) = 2(1 −pT )
+
+w⊤xt −w⊤x+
+T+
+ 
+xt −x+
+T+
+
+1[y=1]
++ 2pT (w⊤xt −w⊤x−
+T−)(xt −x−
+T−)1[y=−1]
+−2pT (1 −pT )
+
+w⊤x−
+T−−w⊤x+
+T+
+ 
+x−
+T−−x+
+T+
+
++ 2(1 + w⊤x−
+T−−w⊤x+
+T+)(pT 1[yt=−1] −(1 −pT )1[yt=1])xt
++ 2w⊤xt(pT 1[yt=−1] −(1 −pT )1[yt=1])(x−
+T−−x+
+T+).
+However, there are two disadvantages to apply (7) to the
+online learning setting: 1) the estimators pT , x+
+T+ and x−
+T−need
+to be known, which is unrealistic in the online learning setting;
+2) ft(w) is not convex as proved in [17] and the gradient of
+ft(w) with respect to w is not sparse in general. The gradient
+is non-sparse because it needs to calculate both w⊤x+
+T+ and
+w⊤x−
+T−. These vectors are not sparse and need O(d) cost in
+general. In the subsequent section, we will introduce several
+novel techniques to resolve these issues.
+IV. PROPOSED ALGORITHM: FTRL-AUC
+A. Problem reformulation
+The difﬁcultly of getting a sparse gradient motivates us to
+ﬁnd an alternative way. Here is the main idea to overcome
+this obstacle. At each iteration t, instead of using ft(wt),
+we design a new convex loss bft(wt) by replacing the term
+a(wt) = wT
+t x+
+T+ by at(wt−1) = wT
+t−1x+
+t+, b(wt) = wT
+t x−
+T−
+by bt(wt−1) = wT
+t−1x−
+t−, and pT by pt, where x+
+t+ x−
+t−, and
+pt are the current available estimators at time t. The precise
+form of this new function bft(wt) is described in the following
+theorem.
+Theorem 1. Deﬁne the loss of sample {xt, yt} as the following
+bft(wt; {xt, yt}) := (1 −pt)
+
+w⊤
+t xt −at(wt−1)
+2
+1[yt=1]
++ pt
+
+w⊤
+t xt −bt(wt−1)
+2
+1[yt=−1] −pt(1 −pt)(αt(wt−1))2
++ 2(1 + αt(wt−1))w⊤
+t xt
+
+pt1[yt=−1] −(1 −pt)1[yt=1]
+
+, (8)
+where pt =
+Pt
+i=1 1[yi=1]
+t
+, αt(wt−1) = bt(wt−1) −at(wt−1)
+at(wt−1) = w⊤
+t−1
+Pt
+i=1 xi1[yi=1]
+t
+, and
+bt(wt−1) = w⊤
+t−1
+Pt
+i=1 xi1[yi=−1]
+t
+.
+We denote the above deﬁnition as bft(wt) and it is convex with
+respect to wt. If ∥xt∥0= O(k), then gradient of bft with respect
+to wt is also a k sparse vector, i.e., ∥∇bft(wt)∥0= O(k).
+Proof. Clearly, the convexity of bft(wt) can be checked by the
+Hessian matrix of bft(wt) with respect to wt, i.e,
+H b
+ft(wt) :=
+ 2(1 −pt)1[yt=1] + 2pt1[yt=−1]
+
+xtx⊤
+t .
+Notice that the Hessian matrix H b
+ft(wt) is a rank-one matrix
+with a nonnegative coefﬁcient, and hence it is a positive semi-
+
+================================================================================
+PAGE 5
+================================================================================
+
+deﬁnite matrix. Therefore, bft is convex. The gradient of bft(wt)
+with respect to wt can be calculated as the following
+∇bft(wt) =
+(
+2(1 −pt)
+ w⊤
+t xt −bt(wt−1) −1
+
+xt
+yt = 1
+2pt
+ w⊤
+t xt −at(wt−1) + 1
+
+xt
+yt = −1
+(9)
+Notice that ∇bft(wt) is a scaling of xt, hence, if ∥xt∥0= O(k),
+then ∇bf(wt) is also k sparse.
+Although the gradient of bft(wt) is sparse, it still needs
+to have O(d) cost by observing that (9) needs to calculate
+at(wt−1) and bt(wt−1). In Section IV-B, we show that it is
+possible to obtain a sparse gradient of bft(wt) by using a “lazy
+update” trick in O(k) time.
+B. Pursuing O(k) per-iteration cost
+Theorem 1 demonstrates that it is possible to calculate the
+gradient in O(k) per-iteration. However, the major difﬁculty
+is that we need to estimate the expectation of empirical score
+for positive and negative sample with respect to w up to t as
+the following
+at(w) = w⊤
+Pt
+i=1 xi1[yi=1]
+t
+, bt(w) = w⊤
+Pt
+i=1 xi1[yi=−1]
+t
+.
+Given any wt−1, we can rewrite the above equations at(wt−1)
+and bt(wt−1) as the following
+at(wt−1) = w⊤
+t−1
+Pt+
+i=1 x+
+i
+t+
+,
+bt(wt−1) = w⊤
+t−1
+Pt−
+j=1 x−
+j
+t−
+,
+where t = t+ + t−. Take at(wt−1) as an example. We need
+to obtain the estimation of at(wt−1) where we denote it as
+bat(wt−1). We reformulate the above equation and rewrite it
+as the following
+bat(wt−1) := w⊤
+t−1
+Pt+−1
+i=1
+xi + x+
+t+
+t+
+= t+ −1
+t+
+w⊤
+t−1
+1
+t+ −1
+t+−1
+X
+i=1
+x+
+i +
+w⊤
+t−1x+
+t+
+t+
+≈t+ −1
+t+
+w⊤
+t−2
+1
+t+ −1
+t+−1
+X
+i=1
+x+
+i +
+w⊤
+t−1x+
+t+
+t+
+(Lazy update)
+= t+ −1
+t+
+bat−1(wt−2) +
+w⊤
+t−1x+
+t+
+t+
+.
+Similarly, bbt(wt−1) can be done in the same way above. We
+propose to update at(wt−1), bt(wt−1) by their estimations
+bat(wt−1) and bbt(wt−1) as the following
+bat(wt−1) = t+ −1
+t+
+bat−1(wt−2) +
+w⊤
+t−1x+
+t+
+t+
+,
+bbt(wt−1) = t−−1
+t−
+bbt−1(wt−2) +
+w⊤
+t−1x−
+t−
+t−
+.
+Clearly, per-iteration costs of bat(wt−1) and bbt(wt−1) are O(k).
+One may argue, algorithms without lazy update, as usually
+expected and taken-for-granted, will outperform those with
+lazy update. However, in our proposed algorithm, things are
+just the opposite. As a preliminary study, we apply both the
+0
+100002000030000
+Samples Seen
+0.7
+0.8
+0.9
+AUC
+(a) imdb
+0
+15000 30000 45000
+Samples Seen
+0.8
+0.85
+0.9
+0.95
+(b) real-sim
+With lazy update
+Without lazy update
+0
+800 1600 2400
+Samples Seen
+0.7
+0.8
+0.9
+(c) farm-ads
+Fig. 2: Comparison between with and without lazy update
+gradient with and without lazy update step to our algorithm
+and test the two methods on three collected real-world datasets,
+imdb, real-sim, and farm-ads. As shown in Figure 2, the results
+by using the lazy update rule are surprisingly better and more
+stable than those without using it. It means that algorithm with
+lazy update rule could converge faster than the one without
+lazy update rule, especially at the early stage of the online
+learning processing. This could be due to the fact that, although
+wt does not well converge to the true model w∗at the early
+stage, the estimator bat(wt−1) and bbt(wt−1) which take the
+average of all previous models, i.e., Pt
+i=1 wi/t, will lead to a
+more stable behavior.
+C. Sparsity-pursuing model
+In this sub-section, we assume the gradient ∇bfi(wi) is the
+gradient by replacing at(wt−1) and bt(wt−1) with bat(wt−1)
+and bbt(wt−1) respectively. To make our model sparse, we apply
+the generalized Follow-The-Regularized-Leader framework
+proposed in a series of works [21, 22, 35]. For each time
+t, we propose to update the model wt as
+wt+1 = arg min
+w
+D
+t
+X
+i=1
+∇bfi(wi), w
+E
++ tλ∥w∥1
++ 1
+2
+t
+X
+i=1
+Q1/2
+t
+(w −wi)
+
+2
+2 ,
+(10)
+where Qt := diag(qt,1, qt,2, . . . , qt,d) is a positive deﬁnite ma-
+trix to control the adaptivity of regularizers and corresponding
+learning rate. This regularization term makes the updated model
+more stable [7]. We adopt the learning rate strategy suggested
+in [22] where ηt,i =
+1
+Pt
+j=1 qj,i . To pursue sparsity, we add
+ℓ1-norm with parameter λ. The above minimization problem
+has the following closed-form solution
+wt+1 = −ηtsign(zt)[|zt|−λ]+,
+where all operations are element-wise. More speciﬁcally, the i-
+th coordinate, zt can be calculated recursively as the following
+zt,i = zt−1,i + ∇bft,i(wt,i) +
+ 1
+ηt,i
+−
+1
+ηt−1,i
+
+wt,i,
+where
+the
+per-coordinate
+learning
+rate
+is
+ηt,i
+=
+γ
+1+
+qPt
+j=1 ∇b
+fj,i(wj,i)2 . Again, according to the previous
+analysis in Section IV-A and
+IV-B, the gradient is k
+sparse and can be updated by using O(k) time per-iteration.
+
+================================================================================
+PAGE 6
+================================================================================
+
+Interestingly, by using the above learning rate schedule, we
+do not need to update wt+1,i of the i-th coordinate whenever
+xt,i = 0. Notice that ∇bft,i(wt,i) = 0 if xt,i = 0 because the
+gradient is the scaling vector of xt. Furthermore, we do not
+need to update zt,i either if i-th entry of xt is 0 by noticing
+the following equation
+1
+ηt,i −
+1
+ηt−1,i =
+qPt
+j=1 ∇bfj,i(wj,i)2 −
+qPt−1
+j=1 ∇bfj,i(wj,i)2
+γ
+=
+qPt−1
+j=1 ∇bfj,i(wj,i)2 + ∇bft,i(wt,i)2
+γ
+−
+qPt−1
+j=1 ∇bfj,i(wj,i)2
+γ
+= 0,
+where the last equation due to ∇bft,i(wt,i) = 0. It means that
+zt is also k-sparse, which could update wt+1 in O(k).
+Algorithm 1 Follow-The-Regularized-Leader AUC (FTRL-AUC)
+1: Input: γ, λ
+2: t+ = 0, t−= 0, p0 = 0, w0 = 0, ba0(w−1) = 0,bb0(w−1) = 0
+3: z = 0, v = 0, w0 = 0
+4: for t = 0, 1, 2, . . . do
+5:
+receive {xt, yt}
+6:
+predict the score w⊤
+t xt
+7:
+if yt = 1 then
+8:
+gt = 2(1 −pt)(w⊤
+t xt −bbt(wt−1) −1) · xt
+9:
+pt+1 =
+t
+t+1pt +
+1
+t+1
+10:
+t+ = t+ + 1
+11:
+bat+1(wt) = t+−1
+t+ bat(wt−1) + w⊤
+t xt
+t+
+12:
+else
+13:
+gt = 2pt(w⊤xt −bat(wt−1) + 1)xt
+14:
+pt+1 =
+t
+t+1pt
+15:
+t−= t−+ 1
+16:
+bbt+1(wt) = t−−1
+t−bbt(wt−1) + w⊤
+t xt
+t−
+17:
+end if
+18:
+for i = {j : xt,j̸ = 0, j ∈{1, 2, . . . , d}} do
+19:
+wt+1,i = −
+γ
+1+√vi sign(zi) [|zi|−λ]+
+20:
+zi = zi + gt,i −1
+γ (
+q
+vi + g2
+t,i −√vi)wt,i
+21:
+vi = vi + g2
+t,i
+22:
+end for
+23: end for
+To summarize, the proposed algorithm FTRL-AUC is
+presented in Algorithm 1. It has two input parameters, the initial
+learning rate γ and sparse regularization (ℓ1-norm) parameter
+λ. At the beginning, it initializes p0 = 0, w0 = 0, ba0(w−1) =
+0,bb0(w−1) = 0. At each time t, executes the following two
+main steps to update wt :
+• At each time t, it receives a sample xt in Line 5. The
+gradient of bft(wt) is gt := ∇bft(wt) as shown in (9) which
+is calculated in Line 8 if yt is positive; otherwise in Line
+13. We use the lazy update steps to update bat(wt−1) and
+bbt(wt−1) in Line 11 and 16 respectively. The proportion
+of positive samples pt is updated in Line 9 and Line 14.
+Overall, it costs O(2k) from Line 5 to Line 17.
+• After taking the gradient of current training sample xt. The
+wt will be updated accordingly in Line 19. All previous
+gradients are accumulated in vector z in Line 20. From Line
+18 to Line 22, it only needs O(k).
+D. Complexity and Regret Discussion
+Time and space complexity.
+The time complexity of the
+per-iteration as claimed is O(k). It needs O(k) operations to
+calculate the gradient from Line 7 to Line 18 and to update
+model wt. Other parameters such as v, z and gt also need
+O(k) operations. Hence, the total is O(k). Furthermore, FTRL-
+AUC is also space efﬁcient. During the learning process, it
+only keeps track of four vectors, wt, z, v, and gt. Hence, the
+memory requirement is O(d).
+Regret discussion.
+We close this section with a brief
+discussion on the possibility of deriving regret bounds of our
+algorithm. The regret for the standard Follow-The-Regularized-
+Leader approach can be found in [35, Theorem 2]. However,
+the results there do not directly apply to our case due to
+two main reasons: 1) the boundedness of wt and bft(wt)
+are not obvious the update (10) is unconstrained; and 2)
+bat(wt−1) and bbt(wt−1) are two estimators in which there
+is a gap between the approximated and true ones. Yet, we
+may still be able to establish the sub-linear regret bounds
+for our algorithms using the following ideas. Firstly, the
+uniform boundedness of ∥w∥2 and ∥∇bft(w)∥can be proved
+by carefully analyzing the equation (10) as the regularization
+term ∥w∥1 will enforce the boundeness of the parameter w.
+Secondly, one can use concentration inequalities to show that
+the approximate estimators bat(wt−1) and bbt(wt−1) differ from
+their true estimators at(wt−1) and bt(wt−1) by a very small
+term O( 1
+√
+t) as long as the iteration number t is very large.
+We leave the detailed regret analysis as an interesting future
+work.
+V. EXPERIMENTS
+To verify FTRL-AUC in experiments, we aim to answer
+the following three questions:
+• Q1: Compared with the state-of-the-art online AUC opti-
+mization methods, can FTRL-AUC signiﬁcantly shorten the
+run time?
+• Q2: Can FTRL-AUC capture sparsity more effectively
+without signiﬁcant loss of performance on AUC score?
+• Q3: Does FTRL-AUC have any advantages over the
+online learning method for logistic loss when the dataset is
+imbalanced?
+A. Datasets and baseline methods
+Datasets.
+We consider the high-dimensional sparse
+datasets with the task of binary classiﬁcation. All datasets
+are summarized in Table I. More speciﬁcally, n is the total
+number of samples, n+ and n−is the total number of positive
+and negative samples respectively. Datasets of real-sim, rcv1b,
+news20b, and avazu can be downloaded from [36]. The
+dataset of farm-ads [37] can be downloaded from [38]. There
+are two sentiment classiﬁcation datasets, reviews [39] and
+
+================================================================================
+PAGE 7
+================================================================================
+
+imdb [40]. We also consider a click-through rate prediction
+dataset avazu [41] which has 1 million features and about 14
+millions of training samples.
+TABLE I: High-dimensional sparse datasets
+datasets
+n
+n+
+n−
+d
+O(k)1
+real-sim
+72,309
+22,238
+50,071
+20,958
+52
+rcv1b
+697,641
+365,951
+331,690
+46,674
+74
+farm-ads
+4,143
+2,210
+1,933
+54,876
+198
+imdb
+50,000
+25,000
+25,000
+89,527
+136
+reviews
+8,000
+4,000
+4,000
+473,856
+190
+news20b
+19,996
+9,999
+9,997
+1,355,191
+455
+avazu
+14,596,137
+1,734,407
+12,861,730
+1,000,000
+15
+1 O(k) of each dataset is calculated by
+Pn
+i=1∥xi∥0/n
+
+. O(k) tells
+the number of nonzero entries on xi on average.
+Baseline methods.
+We consider two types of method. The
+ﬁrst type is for online AUC optimization. It has six methods,
+including SOLAM, a stochastic online AUC Maximization
+method proposed in [16], SPAM, a stochastic proximal AUC
+maximization algorithm put forward in [19] (SPAM-ℓ1, SPAM-
+ℓ2, and SPAM-ℓ1/ℓ2 based on the different regularization
+strategy), FSAUC, a fast stochastic algorithm for true AUC
+maximization designed in [18], and SPAUC proposed in [17].3
+The second type is the online learning methods that minimize
+the logistic loss. We mainly consider the sparse-pursuing
+ones, including RDA-ℓ1 [11], ADAGRAD [10], and FTRL-
+PRO [5] which is an essentially Follow-The-Regularized-Leader
+approach proposed in [21].
+Experimental setup.
+All methods are implemented in C
+language with a Python2.7 wrapper. We split all datasets in the
+following way: 4/6 samples are for training and the rest two
+1/6 samples for validation and testing respectively. We repeat
+this procedure 10 times and report the results over these 10
+trials. Parameter tuning and other detailed experimental setup
+can be found in the appendix. All methods stop after seeing
+all training samples. That is, all methods pass training samples
+once. AUC scores of all convergence curves in our experiments
+are calculated by using testing datasets.
+B. Run time performance
+To answer Q1, as we have claimed, one of the main
+improvements of our method over baselines is the time
+complexity. We test all methods on the six high-dimensional
+datasets and the run time has been shown in the top section
+of Table II. Clearly, the run time of FTRL-AUC signiﬁcantly
+outperforms all the other methods by a large margin. For
+example, in news20b dataset, it is about 887 times faster than
+the existing fastest baseline, i.e., SPAM-ℓ1 and about 1981
+times faster than the slowest, i.e., FSAUC. The run time of
+FSAUC is worse than the others. This is because it needs to
+projection wt on ℓ1-ball and it is time consuming. However, our
+method only needs to have O(k) multiplication per-iteration,
+thus time-efﬁcient. For example, in rcv1b dataset, FTRL-AUC
+3There are other online AUC optimization methods such as OAM [15],
+OPAUC [26] and AdaOAM [27]. However, these algorithms either need to
+have O(d × d) memory or O(T × d) run time, which makes them hard to
+be applied to high-dimensional sparse datasets.
+only uses 1.609 seconds in average to process about 465,094
+training samples with dimension d = 46, 674.
+C. Model sparsity and AUC performance
+Q2 is afﬁrmatively addressed in the following two parts.
+Model sparsity.
+As discussed, the second improvement is
+that our algorithm can capture sparsity more effectively. To
+answer the ﬁrst part of Q2, we measure the sparsity of ﬁnal
+model wt by using the sparse ratio which is deﬁned as the
+following
+Sparse Ratio := ∥wt∥0
+d
+.
+Without sacriﬁcing the AUC score, the sparser the model,
+the better. The middle section of Table II shows clearly that
+the sparse ratio of the models obtained by FTRL-AUC is
+much sparser compared with other methods. For example, in
+imdb dataset, FTRL-AUC needs only about 2,865 features on
+average to get AUC score 0.94614, while SPAUC, the method
+getting the best AUC score 0.94983 needs to have up to 77,539
+features on average. Clearly, this makes the ℓ1-regularization
+less meaningful for SPAUC. The sparse ratio of SOLAM is
+always 1.0 because at the beginning, it needs w0 on the ball
+{w : ∥w∥≤R}. The excellent sparsity pursuing ability of
+our method can also been seen via the model selection phase
+which will be discussed in the later part of this section.
+AUC score.
+We compare the AUC score of wt on testing
+data of all methods. The bottom section of Table II presents
+the AUC scores. The up-to-now best performance of AUC
+score is SPAUC [17] in most cases, a recently developed AUC
+optimization method. One of the key properties of SPAUC is
+that each objective function is convex compared with SPAM-
+based methods. Another advantage of SPAUC is based on
+a stochastic proximal update step developed in [28]. From
+the empirical evaluation point of view, a possible reason
+that SPAUC achieves the best performance on AUC score
+is because it converges faster than these baselines: the learning
+rate of SPAUC is O(1/t) while others are O(1/
+√
+t).
+By contrast, our method is consistently the runner-up among
+all online methods. It means that our method is competitive
+with respect to AUC score. For example, in real-sim, rcv1b,
+and imdb, the AUC scores of our method are only, 0.169%,
+0.065%, and 0.388% less than these of SPAUC respectively.
+In new20b dataset, our method is 2.167% less than SPAUC.
+Again, this is because our method uses O(1/
+√
+t) learning rate
+which is slower than O(1/t) updates of SPAUC. Furthermore,
+by pursuing sparse solution, our method threshold out some
+less frequent but important nonzero features. However, SPAUC
+hardly obtain sparse solution by using an ℓ1 regularization and
+has much slower run time. This indicates that our method could
+be a good alternative if real-world application needs sparse
+solution due to memory or run time consideration.
+The convergence with respect to the run time is illustrated
+in Figure 3. This ﬁgure clearly demonstrates that our method
+converges extremely fast over time. The convergence with
+respect to the number of training samples can be found in the
+appendix.
+
+================================================================================
+PAGE 8
+================================================================================
+
+TABLE II: The performance of AUC optimization methods with respect to run time (seconds), sparse ratio, and AUC score
+Datasets1
+FTRL-AUC
+SPAM-ℓ1
+SPAM-ℓ2
+SPAM-ℓ1/ℓ2
+SOLAM
+SPAUC
+FSAUC2
+Run Time3 (seconds)
+farm-ads
+0.015±0.007
+1.597±0.014
+0.746±0.221
+1.586±0.053
+1.614±0.430
+1.875±0.137
+2.346±0.335
+real-sim
+0.106±0.029
+10.513±0.284
+3.562±0.855
+11.521±0.696
+9.741±3.307
+14.200±0.543
+17.623±2.704
+rcv1b
+1.609±0.155
+230.769±7.121
+103.251±25.46
+234.379±0.491
+178.989±31.705
+334.820±28.554
+424.636±73.22
+news20b
+0.324±0.059
+287.676±18.94
+355.556±30.83
+397.424±1.688
+404.911±151.445
+347.866±8.039
+642.008±105.9
+reviews
+0.025±0.015
+28.334±6.604
+26.529±10.369
+35.035±0.607
+15.054±5.854
+22.944±5.437
+21.740±7.169
+imdb
+0.355±0.046
+30.717±0.984
+11.603±1.271
+58.007±4.895
+26.014±6.423
+39.728±0.905
+53.630±4.183
+Sparse Ratio (∥wt∥0/d)
+farmads
+.0130±.0059
+.2903±.0541
+.8099±.0203
+.3072±.0101
+1.0000±.0000
+.1933±.0137
+.8095±.0202
+real-sim
+.3236±.0275
+1.0000±.0000
+1.0000±.0000
+.9666±.0301
+1.0000±.0000
+.9792±.0571
+1.0000±.0000
+rcv1b
+.2987±.0273
+.8398±.1175
+.9571±.0010
+.9054±.0629
+1.0000±.0000
+.7683±.0193
+.9571±.0010
+news20b
+.0016±.0004
+.9224±.0037
+.9224±.0037
+.9224±.0037
+1.0000±.0000
+.9220±.0039
+.9208±.0039
+reviews
+.0006±.0002
+.6622±.1976
+.7310±.0051
+.6618±.1977
+1.0000±.0000
+.5155±.2409
+.7292±.0064
+imdb
+.0320±.0081
+.8661±.0009
+.8661±.0009
+.6083±.3940
+1.0000±.0000
+.8661±.0009
+.8661±.0009
+AUC score
+farm-ads
+.94290±.006694
+.92486±.00631
+.92914±.01086
+.92609±.00599
+.94210±.00899
+.95402±.00511
+.95212±.00691
+real-sim
+.99226±.00081
+.98541±.00115
+.98741±.00111
+.97911±.00532
+.99141±.00079
+.99394±.00058
+.99331±.00059
+rcv1b
+.99488±.00017
+.99258±.00074
+.99365±.00031
+.99257±.00081
+.99358±.00016
+.99553±.00013
+.99544±.0001
+news20b
+.97434±.00193
+.94420±.02221
+.96008±.00796
+.94906±.02245
+.95411±.00228
+.99240±.00104
+.98260±.00247
+reviews
+.91320±.00840
+.88822±.01426
+.89825±.01426
+.89407±.01304
+.90799±.01220
+.93343±.00915
+.91826±.00592
+imdb
+.94614±.00275
+.86767±.01199
+.86911±.01198
+.80066±.10940
+.89735±.00541
+.94983±.00223
+.92644±.00520
+1 All reported values are averaged on 10 trials of outcomes by randomly shufﬂing all training samples.
+2 One should notice that FSAUC is not a true online learning algorithm. It needs to have the total number of input samples as a prior. We treat it as an
+ofﬂine algorithm as a reference and do not attend to compare it with other online methods.
+3 The run time of a speciﬁc method is the total running time of passing whole training samples once.
+4 Underline of the AUC score means that it is the runner-up among all online methods (excluding the ofﬂine method FSAUC).
+5
+10
+15
+0.90
+0.94
+0.98
+AUC
+(a) real-sim
+0.6
+1.2
+1.8
+0.7
+0.8
+0.9
+(b) farm-ads
+200
+400
+600
+0.96
+0.98
+1.0
+(c) rcv1b
+15
+30
+45
+Run time (seconds)
+0.7
+0.8
+0.9
+AUC
+(d) imdb
+25
+50
+75
+Run time (seconds)
+0.7
+0.8
+0.9
+(e) reviews
+200
+400
+600
+Run time (seconds)
+0.85
+0.9
+0.95
+(f) news20b
+FTRL-AUC
+SPAM-ℓ1
+SPAM-ℓ2
+SPAM-ℓ1/ℓ2
+SOLAM
+SPAUC
+FSAUC
+Fig. 3: Convergence Rate with respect to run time
+Sparsity
+tuning.
+To
+have
+a
+fair
+comparison,
+we
+choose
+λ,
+the
+ℓ1
+regularization
+parameter,
+from
+a
+large
+range
+set
+{10−8, 10−7,
+10−6, 10−5, 10−4,
+10−3, 0.005, 0.01, 0.05, 0.1, 0.3, 0.5, 0.7, 1.0, 3.0, 5.0}
+for
+FTRL-AUC, SPAM-ℓ1, SPAM-ℓ1/ℓ2, and SPAUC. We want
+to see if there is any AUC gain to pursue sparsity. Surprisingly,
+all baselines of online AUC optimization fail to gain AUC
+score when pursuing the sparsity. The experimental results
+are illustrated in Figure 4. Clearly, FTRL-AUC boosts the
+AUC score when it tries the λ from lowest 10−8 to high.
+However, for the other three methods, the AUC scores decrease
+dramatically when λ increases. One possible explanations is
+that the ability of FTRL tries to use all previous gradient
+10−4
+10−3
+10−2
+10−1
+Sparse Ratio
+(a) real-sim
+(b) farm-ads
+(c) rcv1b
+0.6
+0.7
+0.8
+0.9
+AUC
+10−4
+10−3
+10−2
+10−1
+Sparse Ratio
+(d) imdb
+FTRL-AUC
+SPAM-ℓ1
+SPAM-ℓ1/ℓ2
+SPAUC
+0.6
+0.7
+0.8
+0.9
+AUC
+(e) reviews
+0.6
+0.7
+0.8
+0.9
+AUC
+(f) news20b
+Fig. 4: Sparse Ratio as a function of the AUC score
+information PT
+t=1 ∇bft(wt) while all the other methods only
+use current gradient information. To approximate the true
+gradient, the accumulated gradients are clearly more stable
+and effective than the single gradient.
+D. Performance on imbalanced datasets
+As we have mentioned, our method could better optimize the
+AUC score when the dataset is imbalanced. To answer Q3, we
+compare FTRL-AUC with the online learning algorithms for
+logistic loss including RDA-ℓ1, ADAGRAD, and FTRL-PRO.
+To make these six high-dimensional sparse datasets imbalanced,
+we use the following strategy: In our ﬁrst experiment, we keep
+all negative training samples (T−in total) and only keep the
+ﬁrst 0.1∗T−positive samples so that the imbalance ratio is low
+
+================================================================================
+PAGE 9
+================================================================================
+
+100002000030000
+0.82
+0.88
+0.94
+AUC
+(a) real-sim
+400
+800
+1200
+0.65
+0.75
+0.85
+(b) farm-ads
+40000 120000 200000
+0.82
+0.88
+0.94
+(c) rcv1b
+5000 1000015000
+Samples Seen
+0.65
+0.75
+0.85
+AUC
+(d) imdb
+800
+1600 2400
+Samples Seen
+0.7
+0.8
+0.9
+(e) reviews
+2200
+4400
+6600
+Samples Seen
+0.81
+0.87
+0.93
+(f) news20b
+FTRL-AUC
+AdaGrad
+RDA-ℓ1
+FTRL-Pro
+Fig. 5: AUC as function of the number of samples seen
+TABLE III: Comparison of AUC score with logistic loss
+methods
+Datasets
+FTRL-AUC
+AdaGrad
+RDA-ℓ1
+FTRL-Pro
+AUC Score (T+/T−= 0.1)
+farm-ads
+.8870±.0169
+.7686±.0487
+.8897±.0335
+.8641±.0203
+real-sim
+.9926±.0007
+.9417±.0046
+.9809±.0018
+.9907±.0012
+rcv1b
+.9935±.0004
+.9240±.0023
+.9491±.0018
+.9947±.0003
+news20b
+.9752±.0054
+.9599±.0061
+.9967±.0010
+.9660±.0062
+reviews
+.9187±.0130
+.7278±.0341
+.8891±.0161
+.8742±.0088
+imdb
+.9256±.0055
+.7939±.0164
+.8399±.0178
+.9163±.0050
+AUC Score (T+/T−= 0.05)
+farm-ads
+.8723±.0343
+.6697±.1260
+.8784±.0331
+.8076±.0515
+real-sim
+.9939±.0007
+.9413±.0066
+.9789±.0031
+.9899±.0014
+rcv1b
+.9925±.0003
+.8997±.0039
+.9439±.0019
+.9938±.0006
+news20b
+.9638±.0120
+.9490±.0173
+.9969±.0017
+.9541±.0140
+reviews
+.8781±.0291
+.6584±.0505
+.8746±.0236
+.8260±.0297
+imdb
+.9133±.0152
+.8159±.0262
+.8412±.0175
+.9021±.0163
+T+/T−= 0.1. Similarly, in our second experiment, we only
+keep the ﬁrst 0.05∗T−positive samples. The rest experimental
+setup remains unchanged.
+The AUC scores of these two experiments are reported in
+Table III. Compared with FTRL-PRO4, our method have much
+higher AUC score on farm-ads, reviews. The best performance
+of FTRL-PRO on rcv1b is 0.9947 while RDA-ℓ1 obtains
+the best performance on farm-ads and news20b. For rcv1b
+dataset, our method is only 0.12% less than the best one, still
+competitive. From Figure 5 (T+/T = 0.1), we can see that the
+convergence curve of FTRL-AUC than that of FTRL-PRO,
+indicating that advantage of our method. One may notice that
+RDA-ℓ1 is much better than ours on news20b dataset. This
+may be because RDA-ℓ1 but it performs much worse than
+ours on imdb, reviews, and rcv1b datasets. Figure 6 presents
+the parameter tuning of λ of these four methods.
+Avazu: Clickthrough rate prediction.
+The task of online
+click-through rate prediction is to predict whether a user
+will click an advertisement or not. We compare our method
+with FTRL-PRO on avazu of the Kaggle dataset where
+the original dataset is released at https://www.kaggle.com/c/
+4The only difference between our method and FTRL-PRO is that FTRL-
+PRO uses logistic loss but our method uses AUC loss deﬁned in (3).
+10−4
+10−3
+10−2
+10−1
+Sparse Ratio
+(a) real-sim
+(b) farm-ads
+(c) rcv1b
+FTRL-AUC
+AdaGrad
+RDA-ℓ1
+FTRL-Pro
+0.6
+0.7
+0.8
+0.9
+AUC
+10−4
+10−3
+10−2
+10−1
+Sparse Ratio
+(d) imdb
+0.6
+0.7
+0.8
+0.9
+AUC
+(e) reviews
+0.6
+0.7
+0.8
+0.9
+AUC
+(f) news20b
+Fig. 6: Sparse Ratio as a function of AUC score
+103
+104
+105
+106
+Samples seen
+0.5
+0.6
+0.7
+0.8
+AUC
+FTRL-Pro
+FTRL-AUC
+Fig. 7: The convergence curve with respect to the number of
+training samples seen on Avazu dataset
+avazu-ctr-prediction, which has about 14 million samples. In
+the feature engineering step, we use the data preprocessing step,
+a ﬁeld-aware factorization machines proposed in [41]. Each
+training sample has 1 million features after the factorization
+processing. Again, we split them as training, validation,
+and testing samples by 4:1:1. Both methods have the same
+parameter space. We randomly shufﬂe the dataset 10 times and
+run both methods and report the convergence curve in Figure 7.
+When the two algorithms receive enough training samples,
+the AUC scores do not have much difference. However, at
+the early stage of the learning process, FTRL-AUC achieves
+signiﬁcantly higher AUC scores than FTRL-PRO.
+VI. CONCLUSION AND FUTURE WORK
+To conclude, in this paper, we propose a faster online AUC
+optimization algorithm based on a generalized follow-the-
+regularized-leader framework. By using a new “lazy update”
+formula, we reduce the per-iteration time cost from O(d) to
+O(k). Our experimental results demonstrate that FTRL-AUC
+can signiﬁcantly reduce the run time as well as obtain sparse
+models more effectively. This makes our method attractive to
+very high-dimensional sparse datasets. For the future work, an
+interesting research question is that what is the error between
+the proposed loss and the true loss and how to control it.
+
+================================================================================
+PAGE 10
+================================================================================
+
+Furthermore, we can try to improve the AUC score performance
+without loss of the run time and model sparsity advantages.
+One potential direction is to explore how to incorporate the
+second order information. Also, it remains interesting to see if
+our work can be generalized to multi-classiﬁcation tasks.
+VII. ACKNOWLEDGEMENT
+The authors would like to thank anonymous reviewers for
+their helpful comments on the paper. The work of Yiming Ying
+is supported by NSF grants IIS-1816227 and IIS-2008532. This
+work was partially supported by NSF grants IIS-1926751, IIS-
+1927227, IIS-1546113, and the New York Empire Innovation
+Program.
+REFERENCES
+[1] Andrew P Bradley. The use of the area under the ROC
+curve in the evaluation of machine learning algorithms.
+Pattern Recognition, pages 1145–1159, 1997.
+[2] Tom Fawcett. An introduction to ROC analysis. Pattern
+Recognition Letters, pages 861–874, 2006.
+[3] James A Hanley and Barbara J McNeil. The meaning and
+use of the area under a receiver operating characteristic
+(ROC) curve. Radiology, 143(1):29–36, 1982.
+[4] David Sculley and Gabriel M Wachman. Relaxed online
+svms for spam ﬁltering. In SIGIR, page 415422, 2007.
+[5] H. Brendan McMahan, Gary Holt, and et al. Ad click
+prediction: A view from the trenches. In KDD, pages
+1222–1230, 2013.
+[6] Justin Ma, Lawrence K. Saul, and et al.
+Identifying
+suspicious urls: An application of large-scale online
+learning. In ICML, page 681688, 2009.
+[7] Shai Shalev-Shwartz. Online learning and online convex
+optimization.
+Foundations and Trends® in Machine
+Learning, 4(2):107–194, 2012.
+[8] Elad Hazan. Introduction to online convex optimization.
+Foundations and Trends® in Optimization, 2(3-4):157–
+325, 2016.
+[9] Nicolo Cesa-Bianchi and G´abor Lugosi.
+Prediction,
+learning, and games. Cambridge university press, 2006.
+[10] John Duchi, Elad Hazan, and Yoram Singer. Adaptive
+subgradient methods for online learning and stochastic
+optimization. JMLR, page 21212159, 2011.
+[11] Lin Xiao.
+Dual averaging methods for regularized
+stochastic learning and online optimization. JMLR, pages
+2543–2596, 2010.
+[12] St´ephan Cl´emenc¸on, G´abor Lugosi, Nicolas Vayatis, et al.
+Ranking and empirical minimization of u-statistics. The
+Annals of Statistics, 36(2):844–874, 2008.
+[13] Yuyang Wang, Roni Khardon, and et al. Generalization
+bounds for online learning algorithms with pairwise loss
+functions. In ALT, pages 13.1–13.22. PMLR, 2012.
+[14] Purushottam Kar, Bharath K. Sriperumbudur, and et al.
+On the generalization ability of online learning algorithms
+for pairwise loss functions. In ICML, page 441449, 2013.
+[15] Peilin Zhao, Steven C. H. Hoi, and et al. Online auc
+maximization. In ICML, page 233240, 2011.
+[16] Yiming Ying, Longyin Wen, and Siwei Lyu. Stochastic
+online auc maximization. In NIPS, page 451459, 2016.
+[17] Yunwen Lei and Yiming Ying. Stochastic proximal AUC
+maximization. CoRR, abs/1906.06053, 2019.
+[18] Mingrui Liu, Xiaoxuan Zhang, and et al. Fast stochastic
+AUC maximization with o(1/n)-convergence rate. In
+ICML, pages 3189–3197, 2018.
+[19] Michael Natole, Jr., Yiming Ying, and Siwei Lyu. Stochas-
+tic proximal algorithms for AUC maximization. In ICML,
+pages 3710–3719, 2018.
+[20] John Langford and et al.
+Sparse online learning via
+truncated gradient. JMLR, page 777801, 2009.
+[21] H Brendan McMahan and Matthew Streeter. Adaptive
+bound optimization for online convex optimization. In
+COLT, pages 00–15, 2010.
+[22] Brendan McMahan. Follow-the-regularized-leader and
+mirror descent: Equivalence theorems and l1 regulariza-
+tion. In AISTATS, pages 525–533, 2011.
+[23] Thorsten Joachims. A support vector method for multi-
+variate performance measures. In ICML, page 377384,
+2005.
+[24] Alan Herschtal and Bhavani Raskutti. Optimising area
+under the ROC curve using gradient descent. In ICML,
+page 49, 2004.
+[25] Xinhua Zhang and et al. Smoothing multivariate perfor-
+mance measures. JMLR, 13:3623–3680, 2012.
+[26] Wei Gao, Rong Jin, and et al. One-pass AUC optimization.
+In ICML, pages 906–914, 2013.
+[27] Yi Ding, Peilin Zhao, and et al. An adaptive gradient
+method for online auc maximization.
+In AAAI, page
+25682574, 2015.
+[28] John Duchi and Yoram Singer. Efﬁcient online and batch
+learning using forward backward splitting. JMLR, pages
+2899–2934, 2009.
+[29] Haiqin Yang, Zenglin Xu, and et al. Online learning for
+group lasso. In ICML, page 11911198, 2010.
+[30] Yurii Nesterov. Primal-dual subgradient methods for con-
+vex problems. Mathematical programming, 120(1):221–
+259, 2009.
+[31] Shai Shalev-Shwartz and Yoram Singer. A primal-dual
+perspective of online learning algorithms.
+Machine
+Learning, 69(2):115–142, Dec 2007.
+[32] James Hannan. Approximation to bayes risk in repeated
+play. Contributions to the Theory of Games, 3:97–139,
+1957.
+[33] Wei Gao and Zhi-Hua Zhou. On the consistency of auc
+pairwise optimization. In IJCAI, page 939945, 2015.
+[34] Yiming Ying and Ding-Xuan Zhou.
+Online pairwise
+learning algorithms. Neural Comput., page 743777, 2016.
+[35] H. Brendan McMahan.
+A survey of algorithms and
+analysis for adaptive online learning.
+JMLR, page
+31173166, 2017.
+[36] Chih-Chung Chang and Chih-Jen Lin.
+LIBSVM: A
+library for support vector machines. ACM Transactions
+on Intelligent Systems and Technology, 2011.
+[37] Chris Mesterharm and Michael J. Pazzani. Active learning
+
+================================================================================
+PAGE 11
+================================================================================
+
+using on-line algorithms. In KDD, page 850858, 2011.
+[38] C.L. Blake D.J. Newman and C.J. Merz. UCI repository
+of machine learning databases, 1998.
+[39] John Blitzer, Mark Dredze, and Fernando Pereira. Bi-
+ographies, Bollywood, boom-boxes and blenders: Domain
+adaptation for sentiment classiﬁcation. In ACL, 2007.
+[40] Andrew L. Maas, Raymond E. Daly, and et al. Learning
+word vectors for sentiment analysis. In ACL, page 142150,
+2011.
+[41] Yuchin Juan, Yong Zhuang, and et al.
+Field-aware
+factorization machines for ctr prediction. In RecSys, page
+4350, 2016.
+[42] Zhang Xianyi, Wang Qian, and Zhang Yunquan. Model-
+driven level 3 blas performance optimization on loongson
+3a processor. In 18th international conference on parallel
+and distributed systems, pages 684–691, Singapore, 2012.
+IEEE.
+[43] John Duchi, Shai Shalev-Shwartz, Yoram Singer, and
+Tushar Chandra. Efﬁcient projections onto the l1-ball
+for learning in high dimensions. In ICML, page 272279,
+2008.
+[44] Laurent Condat. Fast projection onto the simplex and
+the l1 ball. Mathematical Programming, pages 575–585,
+2016.
+APPENDIX
+A. Reproducibility and detailed experimental Setup
+Implementation Details.
+To reproduce results including
+results of baselines, we present implementation details as
+follows:
+• All methods are implemented in C11, a C standard revision,
+language with Python2.7 as a wrapper. The experiments are
+executed in a cluster with 5 nodes. Each node has 28 CPUs
+and 250Gb memory. For each method, we only use 1 CPU
+at a time.
+• The random seeds for all trials are np.random.seed(17), which
+makes results of AUC scores and sparse ratios reproducible.
+• Critical operations of all baseline methods are scale product c·
+x and the inner product ⟨x, y⟩= x⊤y, which are calculated
+by cblas dscal() and cblas ddot() respectively. These two
+functions are provided by OpenBLAS [42] 5, an optimized
+BLAS library.
+• For SPAM-ℓ1, SPAM-ℓ2, and SPAM-ℓ1/ℓ2, since they need
+to estimate bpT , a(wt), b(wt), and α(wt), in our experiments,
+we estimate them by using pt, at(wt), bt(wt), and αt(wt)
+deﬁned in (8).
+• For FSAUC, there exists a projection step onto a ℓ1-norm
+ball. The projection used in the original implementation is
+the method proposed in [43]. However, there exists a much
+faster version of ℓ1-ball projection [44] as claimed has O(d)
+run time in practice 6.
+5https://github.com/xianyi/OpenBLAS with version 0.3.1 (Accessed in
+February 2020)
+6The C version code can be download from https://lcondat.github.io/
+download/condat l1ballproj.c(AccessedinFebruary2020).
+10000 24000 38000
+0.90
+0.94
+0.98
+AUC
+(a) real-sim
+FTRL-AUC
+SPAM-ℓ1
+SPAM-ℓ2
+SPAM-ℓ1/ℓ2
+SOLAM
+SPAUC
+FSAUC
+800
+1600 2400
+0.7
+0.8
+0.9
+(b) farm-ads
+100000250000400000
+0.96
+0.98
+1.0
+(c) rcv1b
+8000 1800027000
+Samples Seen
+0.7
+0.8
+0.9
+AUC
+(d) imdb
+1500 3000 4500
+Samples Seen
+0.7
+0.8
+0.9
+(e) reviews
+4000
+8000 12000
+Samples Seen
+0.85
+0.9
+0.95
+(f) news20b
+Fig. 8: Convergence rate with respect to the number of training
+samples seen
+Parameter Tuning.
+We list parameter tuning of all methods
+including the baseline methods as follows:
+• FTRL-AUC, it has two parameters. The ℓ1-regularization
+parameter λ which is from a sufﬁcient large range
+{10−8, 10−7,..., 10−3, 0.005, 0.01, 0.05, 0.1, 0.3, 0.5,
+0.7, 1.0, 3.0, 5.0}, and the initial learning rate γ is from
+{10−5, 5 · 10−5, 0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05,
+0.1, 0.5, 1.0, 5.0}.
+• SPAM-ℓ1 has two parameters. The initial learning rate
+ξ is from {10−3, 10−2, 10−1, 100, 101, 102, 103}. The ℓ1-
+regularization parameter is the same as FTRL-AUC’s.
+• SPAM-ℓ2 has two parameters. The initial learning rate
+ξ is from {10−3, 10−2, 10−1, 100, 101, 102, 103}. The ℓ2-
+regularization parameter is the same as λ.
+• SPAM-ℓ1/ℓ2 has 3 main parameters. To avoid large cross-
+validation time, the parameter ξ and λ2 is used by the
+parameter tuned from SPAM-ℓ2. We only tune the ℓ1
+parameter λ1 which is the same λ.
+• FSAUC has 2 parameters. The ℓ1-norm ball which is from
+{10−1, 100, . . . , 105}. The corresponding initial learning
+rate is from {2−10, 2−9, 2−8, . . . , 28, 29, 210} as suggested
+in [18].
+• SOLAM has two parameters. The ℓ2-norm ball diameter
+which is from {10−1, 100, . . . , 105} and the initial learning
+rate ξ ∈{1.0, 10.0, 19.0, 28.0, . . . , 100.0} as suggested
+in [16].
+• SPAUC has two parameters. The initial learning rate param-
+eter is from {10−7.0, 10−6.5, 10−6.0, . . . , 10−2.5}. Since we
+use the ℓ1-regularization and it is the same λ.
+• FTRL-PRO has the same parameter tuning strategy as FTRL-
+AUC.
+• RDA-ℓ1 has three parameters. It has an initial learning rate
+from the range {10.0, 50.0, 100.0, 500.0, 1000.0, 5000.0}.
+The sparsity-enhancing parameter is from {0.0, 0.005},
+where 0.0 corresponding to non-enhancing sparsity. The
+λ is the same as FTRL-AUC’s.
+• ADAGRAD
+has
+three
+parameters.
+The
+ϵ
+is
+ﬁxed
+to
+10−8
+to
+avoid
+the
+divided
+by
+zero
+error.
+The
+learning
+rate
+parameter
+is
+from
+
+================================================================================
+PAGE 12
+================================================================================
+
+{0.001, 0.01, 0.1, 1.0, 10.0, 50.0, 100.0, 500.0, 1000.0, 5000.0}
+while λ is the same as others.
+B. More Results
+We ﬁrst provide the experimental details for Figure 2. We
+ﬁx the initial learning rate γ = 1.0 and the sparsity parameter
+λ = 0.5. The convergence curves illustrate in Figure 2 and 9
+are the AUC scores averaged on 10 trials.
+0
+4000 8000 12000
+Samples Seen
+0.8
+0.85
+0.9
+0.95
+AUC
+(a) news20b
+103
+105
+Samples Seen
+0.75
+0.85
+0.95
+(b) rcv1b
+With lazy update
+Without lazy update
+0
+1500 3000 4500
+Samples Seen
+0.7
+0.8
+0.9
+(c) reviews
+Fig. 9: Comparison of with and without “lazy update”
+The convergence curve with respect to the number training
+samples seen are illustrated in Figure 8. In general, the
+performance of FTRL-AUC on the convergence is better than
+SPAM-based. Figure 10 illustrates the convergence curve as a
+function the number of training samples seen for the datasets
+of imbalance ratio T+/T = 0.05. Figure 11 illustrate the
+sparse ratio and corresponding AUC scores as a function of the
+parameter λ for the datasets of imbalance ratio T+/T = 0.05.
+10000 20000 30000
+0.82
+0.88
+0.94
+AUC
+(a) real-sim
+FTRL-AUC
+AdaGrad
+RDA-ℓ1
+FTRL-Pro
+400
+800
+1200
+0.65
+0.75
+0.85
+(b) farm-ads
+40000 120000 200000
+0.82
+0.88
+0.94
+(c) rcv1b
+5000 10000 15000
+Samples Seen
+0.65
+0.75
+0.85
+AUC
+(d) imdb
+800
+1600 2400
+Samples Seen
+0.7
+0.8
+0.9
+(e) reviews
+2200
+4400
+6600
+Samples Seen
+0.81
+0.87
+0.93
+(f) news20b
+Fig. 10: Convergence curve with respect to the number of
+training samples seen
+10−4
+10−3
+10−2
+10−1
+Sparse Ratio
+(a) real-sim
+(b) farm-ads
+(c) rcv1b
+FTRL-AUC
+AdaGrad
+RDA-ℓ1
+FTRL-Pro
+0.6
+0.7
+0.8
+0.9
+AUC
+10−4
+10−3
+10−2
+10−1
+Sparse Ratio
+(d) imdb
+0.6
+0.7
+0.8
+0.9
+AUC
+(e) reviews
+0.6
+0.7
+0.8
+0.9
+AUC
+(f) news20b
+Fig. 11: Sparse Ratio as a function of the AUC score.

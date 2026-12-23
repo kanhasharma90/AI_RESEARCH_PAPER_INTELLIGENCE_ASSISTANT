@@ -1,0 +1,308 @@
+PAPER ID: 1808.07220v2
+NUMBER OF PAGES: 7
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Approximating Poker Probabilities with Deep Learning
+Brandon Da Silva
+Abstract
+Many poker systems, whether created with heuristics or machine learning, rely on the proba-
+bility of winning as a key input. However, calculating the precise probability using combinatorics
+is an intractable problem, so instead we approximate it. Monte Carlo simulation is an eﬀective
+technique that can be used to approximate the probability that a player will win and/or tie
+a hand. However, without the use of a memory-intensive lookup table or a supercomputer, it
+becomes infeasible to run millions of times when training an agent with self-play. To combat
+the space-time tradeoﬀ, we use deep learning to approximate the probabilities obtained from
+the Monte Carlo simulation with high accuracy. The learned model proves to be a lightweight
+alternative to Monte Carlo simulation, which ultimately allows us to use the probabilities as
+inputs during self-play eﬃciently. The source code and optimized neural network can be found
+at https://github.com/brandinho/Poker-Probability-Approximation.
+1
+Introduction
+Poker has been an important area of research for Artiﬁcial Intelligence (AI) because of the com-
+plexity of the game environment. Partial observability means that agents must learn how to reason
+in the face of deception, while also learning how to deal with the non-deterministic nature of the
+environment. The speciﬁc variant of poker that has been used as the primary benchmark for im-
+perfect information games is heads-up no-limit Texas Hold’em (HUNL). The standard version of
+HUNL used in the AI community has 10161 diﬀerent decision points [1], making the state space
+comparable to Go, which has 10170 [2].
+Generally speaking, poker agents can broadly be bucketed into one of two categories:
+1. Playing an approximate Nash Equilibrium strategy
+2. Using opponent modelling to exploit behavioural biases
+Irrespective of which bucket your agent falls into, we believe the following two probabilities (“the
+probabilities”) are important inputs to use when designing poker agents1: 1. Probability of win-
+ning the hand 2. Probability of a tie. We can approximate these probabilities with Monte Carlo
+simulation [3]. If the number of simulations, N, is large enough it will provide us with a tight
+approximation of the true probability. However, depending on the implementation, this can be
+quite computationally expensive to run during training. Under our current implementation it takes
+0.46563 seconds, on average, to run a simulation where N = 1000.2 This makes training an agent
+over millions of hands infeasible. Alternatively, we can use a lookup table to evaluate hands quickly,
+1When approximating these probabilities we remain agnostic to our opponent’s policy i.e. our opponent holds a
+random hand that is played out to the river. This reduces the size of the state space down to 5.56 × 1013 [1]
+2We implemented a na¨ıve hand evaluator in python. Caching is not used because of improbable repeat rollouts
+1
+arXiv:1808.07220v2  [cs.AI]  23 Aug 2018
+
+================================================================================
+PAGE 2
+================================================================================
+
+which would signiﬁcantly speedup the simulation. A popular implementation is the TwoPlusTwo
+evaluator, however it has 32.5 million entries with a total size of ∼123 MB[4]. We are presented with
+a clear tradeoﬀbetween time and memory. As a result, a neural network is used to approximate the
+approximated probabilities generated from the Monte Carlo simulation. Although approximating
+an approximation might raise some concerns, we are comfortable with this method due to the sta-
+bility of the underlying Monte Carlo approximations. The neural network is able to approximate
+the probabilities with high accuracy and ultimately able to reduce the average inference time down
+to 0.00078 seconds,3 which is a speed-up of ∼600x when compared to the na¨ıve implementation.
+Additionally, we now only need to store the weight matrices which take up 8.4 KB of memory,
+which is a reduction of ∼14,600x when compared to the large lookup table.
+2
+Related Work
+Although the majority of poker papers are written about agents that learn an optimal policy with
+reinforcement learning (RL), there are a few poker papers that are speciﬁcally written about prob-
+ability estimation.
+One paper outlined various methods for hand odds evaluators and ranking
+algorithms that can be used to estimate the probability of winning [5]. However, no evidence was
+provided to suggest these algorithms are good estimators.
+Average Rank Strength (ARS) is a technique that was proposed to quickly compute poker ab-
+stractions, which are represented as the probability of having the best hand if the game reaches
+a showdown [6]. ARS makes use of three pre-computed 10 MB lookup tables to quickly compute
+these abstractions. While this method is fast and accurate, it still requires ∼3,500x more memory
+than our neural network implementation.
+Another paper used a Support Vector Machine (SVM) classiﬁer to determine whether or not you
+will win the hand.
+They then used the conﬁdence score from the classiﬁer as an estimate of
+the probability of winning [7]. Even though they showed that their classiﬁer achieved precision of
+> 60%, they did not show that the conﬁdence score obtained from the SVM is a good approximation
+of the probability of winning a hand. Additionally, they take opponent actions as inputs into their
+model, while we don’t.
+We remain agnostic to our opponent’s policy because we believe it is
+important to model probabilities and opponents separately.
+3
+Method
+3.1
+Monte Carlo Simulation
+Monte Carlo simulation is an eﬀective solution when faced with intractable problems. It can be
+used to approximate the probability of having the winning hand by running a simulation over N
+random scenarios, while holding your hole cards (two cards in your hand) and the current board
+cards constant. If N is suﬃciently large, then we will see the probability converge, which is an
+indication that the simulation provides a good approximation. We want a value for N such that it
+approximates the probability well, yet at the same time it cannot be too large that it is infeasible
+3This includes the time it takes to calculate all the features in the input vector
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+to run millions of times.
+We found that N = 1000 is able to approximate the true probability within ±2%,4 which we believe
+is suﬃcient to use as an input for poker agents. We ran the simulation 25 times for each of the
+examples shown in Figure 1, and we see the approximations are both stable and tight. We use
+N = 100, 000 to simulate the true probability because we found that after running it ten times, all
+approximations fell within 0.4% of each other.
+(a) Probability of Winning as N →1000
+(b) Ranges obtained from Monte Carlo simulations
+Figure 1: Monte Carlo simulation shows tight and stable probability estimates at N=1000
+Even though we believe N = 1000 provides a good approximation, it takes 0.46563 seconds to run,
+which is too slow to use during training. Assuming our agent only plays 1 million hands, and it
+runs the simulation once per hand, this adds over 129 hours to training. Considering we need more
+than 1 million hands to train our agent, and the fact that we need to run the simulation once
+per betting round, rather than once per hand, it becomes evident that we need a better approach.
+We can trade oﬀmemory eﬃciency for time eﬃciency by using a large lookup table to evaluate
+hands, making Monte Carlo simulation a feasible approach. However, we will now be unable to
+implement our agent in memory-constrained environments, such as mobile applications. To get
+both time eﬃciency and memory eﬃciency, we use a neural network as a function approximation
+for the probabilities.
+3.2
+Dataset
+To train the neural network we built a dataset of 250, 000 instances, in which the labels are the
+approximated probabilities from the Monte Carlo simulation. Inputs include a mixture of binary
+and continuous representations of hand/board states, as well as the calculated probabilities of
+achieving certain hands (Figures 2 & 3). Binary variables were used to represent whether or not
+certain hands have been obtained with our hole cards or the board cards. Additionally, continuous
+variables were used to represent the rank of our hole cards, the number of suited cards, and the
+number of cards needed to complete a straight. A function was created using combinatorics to
+calculate the probabilities of getting each major hand given our hole cards and the cards on the
+4Tightness of approximations are consistent across betting rounds despite the varying number of possible rollouts
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+board. Typically, Royal Flush is called out separately from Straight Flush, but we grouped them
+as one hand for our inputs. Lastly, we do not calculate the probability of achieving a High Card
+since all possible hands have a rank that is ≥High Card.
+Poker Hands
+Description
+Straight Flush
+Five cards in a sequence, all the same suit
+Four of a Kind
+All four cards of the same rank
+Full House
+Three of a kind with a pair
+Flush
+Any ﬁve cards of the same suit, but not in a sequence
+Straight
+Five cards in a sequence, but not of the same suit
+Three of a Kind
+Three cards of the same rank
+Two Pair
+Two diﬀerent pairs
+Pair
+Two cards of the same rank
+High Card
+When you have not made any of the hands above, the highest card plays
+Figure 2: Possible Poker Hands
+Figure 3: Dataset Structure
+3.3
+Deep Learning
+Using the dataset described above, we train a fully-connected neural network to approximate the
+probabilities [8]. The architecture for the network is p-24-12-k, where p = 29 is the dimensionality
+of the input vector, and k = 2 is the number of probabilities that we are predicting. The activation
+function used in the hidden layers is an Exponential Linear Unit (ELU) [9], and the activation
+function used in the output layer is a sigmoid. The network uses Adam optimization to minimize
+Mean Squared Error (MSE) [10]. Training was done over 10, 000 epochs with batch sizes of 250,
+and a train and test split of 90/10. Data was shuﬄed between each epoch to improve generalization.
+Although our model generalizes well, based on Figure 4 we believe that generalization can improve
+further as we increase the number of instances in our dataset. However, improved generalization is
+not the priority going forward. As we will see in the next section, expanding the input vector will
+likely have a higher impact on model performance.
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+Figure 4: Generalization improves as we increase the number of instances in our dataset
+4
+Experimental Results
+The results on both the training and testing set can be seen in Figure 5. The top portion of the
+table shows the percentage of total predictions that fall within a certain deviation to the labels in
+which they are trying to predict. The bottom row of the table shows the Mean Absolute Error
+(MAE).
+Deviation
+Training Set
+Testing Set
+Probability of Win
+Probability of Tie
+Probability of Win
+Probability of Tie
+Within 0.5%
+14.75%
+37.06%
+14.60%
+36.79%
+Within 1.0%
+28.25%
+59.88%
+27.98%
+59.90%
+Within 2.0%
+49.82%
+81.00%
+49.44%
+81.21%
+Within 3.0%
+63.93%
+89.65%
+63.58%
+89.59%
+Within 4.0%
+72.95%
+93.93%
+72.29%
+93.69%
+Within 5.0%
+79.14%
+96.07%
+78.57%
+95.88%
+Within 10.0%
+93.62%
+98.68%
+93.06%
+98.62%
+Within 20.0%
+99.34%
+99.60%
+99.18%
+99.54%
+MAE
+3.33%
+1.42%
+3.44%
+1.46%
+Figure 5: The model is able to generalize well to the Testing Set
+We see that the model is able to predict the probability of a tie more accurately than the probability
+of a win. However, the model is still able to predict the probability of a win within a 5% deviation
+for over 3
+4 of the instances. The small deviation between the training and testing set show that the
+model generalizes well.
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+We also experimented with a neural network that had a softmax output layer with k = 3 neurons
+[P(win)
+P(tie)
+P(lose)]. We found the results to be almost identical to the current architecture
+we recommend, with the errors on the probability of losing mirroring the errors on the probability
+of winning. As a result, we decided to keep our current architecture where k = 2. We assume an
+agent is able to impute the probability of losing given the probability of winning and the probability
+of a tie.
+We also looked at the worst prediction in both the training and testing set. Interestingly, both
+instances had strong hands on the board that usually would end in a tie. As a result, our model
+predicted a low probability of a win and a high probability of a tie. The example in the training
+set had a straight on the board (5, 6, 7, 8, 9), while we had (3, 10) in our hand. Thus, we had the
+higher straight. Similarly, the example in the testing set had a Jack-high ﬂush on the board. We
+had a King of the same suit in our hand, giving us the higher ﬂush. These scenarios are unable to
+be accurately represented given the current input vector. We do not have a binary variable that
+indicates whether or not the hand formed with our hole cards is better than the board alone. We
+believe expanding the input vector to incorporate this variable will solve this particular problem.
+5
+Conclusion
+The approach introduced in this paper is a promising start to eﬃciently approximating poker
+probabilities. We explored the use of deep learning for poker probability approximation. Neural
+networks were used as a means to reduce the memory requirement and execution time during infer-
+ence, allowing RL agents to eﬃciently approximate the probabilities during self-play. Experimental
+results show that the model generalizes well, while also being able to approximate the majority of
+instances within 3% of the labels. However, we believe that the results can further be improved by
+expanding our input vector and using a larger dataset.
+References
+[1] Michael Johanson. “Measuring the Size of Large No-Limit Poker Games”. Department of Com-
+puting Science, University of Alberta, 2013. arXiv: 1302.7008
+[2] Louis Victor Allis “Searching for Solutions in Games and Artiﬁcial Intelligence”. PhD thesis.
+University of Limburg, 1994.
+[3] Nicholas Metropolis and S. Ulam. “The Monte Carlo Method”. In: Journal of the American
+Statistical Association 44.247 (1949), pp. 335-341.
+[4] “The Great Poker Hand Evaluator Roundup”. 2008.
+URL: https://web.archive.org/web/20111103160502/http://www.codingthewheel.com/
+archives/poker-hand-evaluator-roundup#2p2
+[5] Lu´ıs Filipe Te´oﬁlo. “Estimating the Probability of Winning for Texas Hold’em Poker Agents”.
+In: Proceedings of the 6th Doctoral Symposium on Informatics Engineering (2011), pp. 129-140.
+[6] Lu´ıs Filipe Te´oﬁlo, Lu´ıs Paulo Reis, and Henrique Lopes Cardoso. “Speeding-Up Poker Game
+Abstraction Computation: Average Rank Strength”. In: AAAI Workshop (2013).
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+[7] Wenkai Li and Lin Shang. “Estimating Winning Probability for Texas Hold’em Poker”. In:
+International Journal of Machine Learning and Computing 3.1 (2013).
+[8] David Rumelhart, Geoﬀrey Hinton, and Ronald Williams. “Learning Representations by Back-
+Propagating Errors”. In: Nature (1986).
+[9] Djork-Arn´e Clevert, Thomas Unterthiner, and Sepp Hochreiter. “Fast and Accurate Deep Net-
+work Learning by Exponential Linear Units (ELUs)”. In: International Conference for Learning
+Representations (2016).
+[10] Diederik Kingma and Jimmy Ba. “Adam: A Method for Stochastic Optimization”. In: Inter-
+national Conference for Learning Representations (2015).
+7

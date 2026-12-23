@@ -1,0 +1,1301 @@
+PAPER ID: 1903.03216v6
+NUMBER OF PAGES: 10
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Learning Hierarchical Teaching Policies for Cooperative Agents
+Dong-Ki Kim
+MIT-LIDS
+MIT-IBM Watson AI Lab
+dkkim93@mit.edu
+Miao Liu
+IBM Research
+MIT-IBM Watson AI Lab
+miao.liu1@ibm.com
+Shayegan Omidshafiei
+MIT-LIDS
+MIT-IBM Watson AI Lab
+shayegan@mit.edu
+Sebastian Lopez-Cot
+MIT-LIDS
+MIT-IBM Watson AI Lab
+slcot@mit.edu
+Matthew Riemer
+IBM Research
+MIT-IBM Watson AI Lab
+mdriemer@us.ibm.com
+Golnaz Habibi
+MIT-LIDS
+MIT-IBM Watson AI Lab
+golnaz@mit.edu
+Gerald Tesauro
+IBM Research
+MIT-IBM Watson AI Lab
+gtesauro@us.ibm.com
+Sami Mourad
+IBM Research
+MIT-IBM Watson AI Lab
+sami.mourad@ibm.com
+Murray Campbell
+IBM Research
+MIT-IBM Watson AI Lab
+mcam@us.ibm.com
+Jonathan P. How
+MIT-LIDS
+MIT-IBM Watson AI Lab
+jhow@mit.edu
+ABSTRACT
+Collective learning can be greatly enhanced when agents effectively
+exchange knowledge with their peers. In particular, recent work
+studying agents that learn to teach other teammates has demon-
+strated that action advising accelerates team-wide learning. How-
+ever, the prior work has simplified the learning of advising policies
+by using simple function approximations and only considered ad-
+vising with primitive (low-level) actions, limiting the scalability of
+learning and teaching to complex domains. This paper introduces a
+novel learning-to-teach framework, called hierarchical multiagent
+teaching (HMAT), that improves scalability to complex environ-
+ments by using the deep representation for student policies and
+by advising with more expressive extended action sequences over
+multiple levels of temporal abstraction. Our empirical evaluations
+demonstrate that HMAT improves team-wide learning progress in
+large, complex domains where previous approaches fail. HMAT also
+learns teaching policies that can effectively transfer knowledge to
+different teammates with knowledge of different tasks, even when
+the teammates have heterogeneous action spaces.
+KEYWORDS
+Learning agent-to-agent interactions, Deep reinforcement learning
+ACM Reference Format:
+Dong-Ki Kim, Miao Liu, Shayegan Omidshafiei, Sebastian Lopez-Cot, Matthew
+Riemer, Golnaz Habibi, Gerald Tesauro, Sami Mourad, Murray Campbell,
+and Jonathan P. How. 2020. Learning Hierarchical Teaching Policies for
+Cooperative Agents. In Proc. of the 19th International Conference on Au-
+tonomous Agents and Multiagent Systems (AAMAS 2020), Auckland, New
+Zealand, May 9–13, 2020, IFAAMAS, 10 pages.
+1
+INTRODUCTION
+The history of human social groups provides evidence that the
+collective intelligence of multiagent populations may be greatly
+boosted if agents share their learned behaviors with others [30].
+Proc. of the 19th International Conference on Autonomous Agents and Multiagent Systems
+(AAMAS 2020), B. An, N. Yorke-Smith, A. El Fallah Seghrouchni, G. Sukthankar (eds.), May
+9–13, 2020, Auckland, New Zealand. © 2020 International Foundation for Autonomous
+Agents and Multiagent Systems (www.ifaamas.org). All rights reserved.
+With this motivation in mind, we explore a new methodology for
+allowing agents to effectively share their knowledge and learn from
+other peers while maximizing their collective team reward. Recently
+proposed frameworks allow for various types of knowledge transfer
+between agents [5, 34]. In this paper, we focus on transfer based
+on action advising [1, 4, 6, 36, 41], where an experienced “teacher”
+agent helps a less experienced “student” agent by suggesting which
+action to take next. Action advising allows a student to learn ef-
+fectively from a teacher by directly executing suggested actions
+without incurring much computation overhead.
+Recent works on action advising include the Learning to Coordi-
+nate and Teach Reinforcement (LeCTR) framework [27], in which
+agents learn when and what actions to advise. While LeCTR learns
+peer-to-peer teaching policies that accelerate team-wide learning
+progress, it faces limitations in scaling to more complicated tasks
+with high-dimension state-action spaces, long time horizons, and
+delayed rewards. The key difficulty is teacher credit assignment:
+learning teacher policies requires estimates of the impact of each
+piece of advice on the student agent’s learning progress, but these
+estimates are difficult to obtain [27]. For example, if a student pol-
+icy is represented by deep neural networks (DNN), the student
+requires mini-batches of experiences to stabilize its learning [13],
+and these experiences can be randomly selected from a replay mem-
+ory [21, 25]. Hence, the student’s learning progress is affected by
+a batch of advice suggested at varying times, and identifying the
+extent to which each piece of advice contributes to the student’s
+learning is challenging (see Section 3.2 for details). As a result, many
+prior techniques use a simple function approximation, such as tile
+coding, to simplify the learning of advising policies [27], but this
+approach does not scale well.
+Contribution. This paper proposes a new learning-to-teach frame-
+work, called hierarchical multiagent teaching (HMAT). The main
+contribution of this work is an algorithm that enables learning and
+teaching in problems with larger domains and higher complexity
+than possible with previous advising approaches. Specifically, our
+approach: 1) handles large state-action spaces by using deep repre-
+sentation for student policies, 2) provides a method based on the
+extended advice sequences and the use of temporary policies that
+arXiv:1903.03216v6  [cs.LG]  18 May 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+correctly estimates the teacher credit assignment and improves the
+teacher’s learning process, and 3) addresses long-horizons and de-
+layed rewards by advising temporally extended sequences of primi-
+tive actions (i.e., sub-goal) via hierarchical reinforcement learning
+(HRL) [26]. We note that the learning of high-level teaching policies
+in HMAT contrasts with prior work on action advising where teach-
+ers advise primitive (low-level) actions to students [1, 4, 6, 27, 36, 41].
+Empirical evaluations also demonstrate that agents in HMAT can
+learn high-level teaching policies that are transferable to differ-
+ent types of students and/or tasks, even when teammates have
+heterogeneous action spaces.
+2
+PRELIMINARIES
+We consider a cooperative multiagent reinforcement learning (MA-
+RL) setting in which n agents jointly interact in an environment,
+then receive feedback via local observations and a shared team
+reward. This setting can be formalized as a partially observable
+Markov game, defined as a tuple {I, S, A, T, O, R,γ } [22]; I =
+{1, . . .,n} is the set of agents, S is the set of states, A = ×i ∈IAi
+is the set of joint actions, T is the transition probability function,
+O = ×i ∈IOi is the set of joint observations, R = ×i ∈IRi is the
+set of joint reward functions, and γ ∈[0, 1) is the discount factor.
+The cooperative setting is a specialized case of the Markov games
+with a shared team reward function (i.e., R1 = . . . = Rn). At each
+timestep t, each agent i executes an action according to its policy
+ai
+t ∼πi(oi
+t ;θi) parameterized by θi, where oi
+t ∈Oi is the agent
+i’s observation at timestep t. A joint action at ={a1
+t, . . .,an
+t } yields
+a transition from a current state st ∈S to next state st+1 ∈S
+with probability T(st+1|st,at ). Then, a joint observation ot+1 =
+{o1
+t+1, . . .,on
+t+1} is obtained and the team receives a shared rewardrt .
+Each agent’s objective is to maximize the expected cumulative team
+reward E[Í
+t γ trt ]. Note that for simplicity the policy parameter
+will often be omitted (i.e., πi(oi
+t ;θi)≡πi(oi
+t )).
+2.1
+Learning to Teach in Cooperative MARL
+In this section, we review key concepts and notations in the learning-
+to-teach framework (LeCTR) [27].
+Task-level learning problem. LeCTR considers a cooperative
+MARL setting with two agents i and j in a shared environment. At
+each learning iteration, agents interact in the environment, collect
+experiences, and update their policies, πi and π j, with learning algo-
+rithms, Li and Lj. The resulting policies aim to coordinate and op-
+timize final task performance. The problem of learning task-related
+policies is referred to as the task-level learning problem Ptask.
+Advice-level learning problem. Throughout the task-level learn-
+ing, agents may develop unique skills from their experiences. As
+such, it is potentially beneficial for agents to advise one another
+using their specialized knowledge to improve the final performance
+and accelerate the team-wide learning. The problem of learning
+teacher policies that decide when and what to advise is referred
+to as the advice-level learning problem ePadvice, where e
+(·) denotes
+teacher property.
+Episode and session. Learning task-level and advice-level poli-
+cies are both RL problems that are interleaved within the learning-
+to-teach framework, but there are important differences between
+Ptask and ePadvice. One difference lies in the definition of learning
+Figure 1: Illustration of task-level learning progress for each
+session. After completing a pre-determined episode count,
+task-level policies are re-initialized (teaching session reset).
+With each new teaching session, teacher policies are better
+at advising students, leading to faster learning progress for
+task-level policies (i.e., larger area under the learning curve).
+episodes because rewards about the success of advice are naturally
+delayed relative to typical task-level rewards. For Ptask, an episode
+terminates either when agents arrive at a terminal state or t ex-
+ceeds the maximum horizon T, but, for ePadvice, an episode ends
+when task-level policies have converged, forming one “episode” for
+learning teacher policies. To distinguish these two concepts, we
+refer to an episode as one episode for Ptask and a session as one
+episode for ePadvice (see Figure 1).
+Learning complexity. Another major difference between Ptask
+and ePadvice is in their learning objectives. Ptask aims to maximize
+cumulative reward per episode, whereas ePadvice aims to maximize
+cumulative teacher reward per session, corresponding to accelerat-
+ing the team-wide learning progress (i.e., a maximum area under
+the learning curve in a session). Consequently, the learning com-
+plexity involved in ePadvice is significantly higher than in Ptask due
+to the much longer time horizons associated with advice-level poli-
+cies than task-level policies. For example, task-level policies need
+to only consider actions during one episode (i.e., the horizon of T
+timesteps), but if the task-level policies converge after 500 episodes,
+then teachers need to learn how to advise during one session (i.e.,
+the horizon of 500×T timesteps). In addition, teachers must consider
+heterogeneous knowledge (compactly represented by task-level ob-
+servations, actions, and Q-values; see Section 4.1) between agents
+to advise, which inherently results in a higher dimension of the
+input size than for task-level policies and induces harder learning.
+2.2
+Hierarchical Reinforcement Learning
+HRL is a structured framework with multi-level reasoning and
+extended temporal abstraction [2, 8, 9, 17, 28, 29, 33, 38]. HRL effi-
+ciently decomposes a complex problem into simpler sub-problems,
+which offers a benefit over non-HRL in solving difficult tasks with
+long horizons and delayed reward assignments. The closest HRL
+framework that we use in this paper is that of Nachum et al. [26]
+with a two-layer hierarchical structure: the higher-level manager
+policy πM and the lower-level worker policy πW. The manager
+policy obtains an observation ot and plans a high-level sub-goal
+дt ∼πM(ot ) for the worker policy. The worker policy attempts
+to reach this sub-goal from the current state by executing a prim-
+itive action at ∼πW(ot,дt ) in the environment. Following this
+framework, an updated sub-goal is generated by the manager ev-
+ery H timesteps and a sequence of primitive actions are executed
+
+================================================================================
+PAGE 3
+================================================================================
+
+GOOD
+BAD
+Figure 2: Agents teach each other according to an advising
+protocol (e.g., knowledgeable agent i evaluates the action
+that agent j intends to take and advises if needed).
+by the worker. The manager learns to accomplish a task by opti-
+mizing the cumulative environment reward and stores an experi-
+ence {ot,дt, Ít+H−1
+t
+rt,ot+H } every H timesteps. By contrast, the
+worker learns to reach the sub-goal by maximizing the cumulative
+intrinsic reward rintrinsic
+t
+and stores an experience {ot,at,rintrinsic
+t
+,ot+1} at each timestep. Without loss of generality, we also denote
+the next observation with the prime symbol o′.
+3
+HMAT OVERVIEW
+HMAT improves the scalability of the learning and teaching in
+problems with larger domains and higher complexity by employing
+deep student policies and learning of high-level teacher policies that
+decide what high-level actions to advise fellow agents and when
+advice should be given. We begin by introducing our deep hierarchi-
+cal task-level policy structure in Section 3.1. We then demonstrate
+why identifying which portions of the advice led to successful stu-
+dent learning is difficult to accomplish with deep task-level policies
+in Section 3.2. Finally, we explain how our algorithm addresses the
+teacher credit assignment issue in Section 3.3 and Section 4.
+3.1
+Deep Hierarchical Task-Level Policy
+We extend task-level policies with DNN and hierarchical represen-
+tations. Specifically, we replace πi and π j with deep hierarchical
+policies consisting of manager policies, πi
+M and π j
+M, and worker
+policies, πi
+W and π j
+W (see Figure 2). Note that the manager and
+worker policies are trained with different objectives. Managers
+learn to accomplish a task together (i.e., solving Ptask) by optimiz-
+ing cumulative reward, while workers are trained to reach sub-goals
+suggested by their managers. In this paper, we focus on transfer-
+ring knowledge at the manager-level instead of the worker-level,
+since manager policies represent abstract knowledge, which is more
+relevant to fellow agents. Therefore, hereafter when we discuss task-
+level polices, we are implicitly only discussing the manager policies.
+The manager subscript M is often omitted when discussing these
+task-level policies to simplify notation (i.e., πi ≡πi
+M).
+3.2
+Teacher Credit Assignment Issue
+Learning advising policies requires estimates of the impact of the
+advice on the student agents’ learning progress [27], but these
+estimates are difficult to obtain especially with deep student poli-
+cies. For example, consider an example, in which a teacher agent
+(a)
+(b)
+Figure 3: (a) A student j with a deep task-level policy, which
+uses a mini-batch of experiences for stable training. The
+mini-batch includes experiences affected by both current ad-
+vice (red) and previous advice (gray). (b) A student j with a
+tile-coding task-level policy. LeCTR assumes an online up-
+date that uses only the current experience.
+i advises a student j with advice eдi
+t . Following the advice, j ob-
+tains an experience of {oj
+t, eдi
+t, Ít+H−1
+t
+rt,oj
+t+H }. The agent i then
+requires feedback, reflecting the extent to which its advice eдi
+t con-
+tributed to j’s learning progress, to be able to improve its teaching
+strategy. Note that, in general, a mini-batch of experiences is used
+to stably update the student’s deep task-level policy from π j to
+π j′ [13, 21, 25], and this mini-batch consists of many experiences
+including the ones affected by both current advice eдi
+t and previous
+advice {eдi
+0, . . ., eдi
+t−H } (see Figure 3a). Consequently, j’s learning
+progress at timestep t is jointly affected by a batch of advice sug-
+gested at various times, and identifying the amount of current
+advice eдi
+t contributes to j’s learning is challenging.
+LeCTR simplifies the teacher credit assignment problem by as-
+suming tile-coding task-level policies with online updates [27]. As
+such, the impact of eдi
+t on j’s learning progress at timestep t can
+be easily observed as the update is directly correlated by the ex-
+perience affected by current advice only (see Figure 3b). However,
+the assumption breaks with deep students due to the offline ex-
+periences, leading to incorrect credit assignment and learning of
+poor teachers (see Section 5.3), which is the core challenge that our
+contribution addresses.
+3.3
+HMAT Algorithm
+HMAT iterates over the following three phases to learn how to coor-
+dinate with deep hierarchical task-level policies (i.e., solving Ptask)
+and how to provide advice using the teacher policies (i.e., solving
+ePadvice). These phases are designed to address the teacher credit
+assignment issue with deep task-level policies (see Section 3.2). The
+issue is addressed by adapting ideas developed for learning an ex-
+ploration policy for a single agent [40], which includes an extended
+view of actions and the use of a temporary policy for measuring
+a reward for the exploration policy. We adapt and extend these
+ideas from learning-to-explore in a single-agent setting into our
+learning-to-teach in a multiagent setting. The pseudocode of HMAT
+is presented in Algorithm 1.
+Phase I: Advising. Agents advise each other using their teacher
+policies according to the advising protocol (see Section 4.1) during
+
+================================================================================
+PAGE 4
+================================================================================
+
+Table 1: Summary of considered teacher reward functions. ˆR denotes the sum of rewards in the self-practice experiences.
+Teacher Reward Function Name
+Description
+Teacher Reward
+Value Estimation Gain (VEG) [27]
+Student’s Q-value above a threshold τ
+1(Qstudent > τ)
+Difference Rollout (DR) [40]
+Difference in rollout reward before/after advising
+ˆR −ˆRbefore
+Current Rollout (CR)
+Rollout reward after advising phase
+ˆR
+one episode. This process generates a batch of task-level experi-
+ences influenced by the teaching policy’s behavior. Specifically, we
+extend the concept of teacher policies by providing advice in the
+form of a sequence of multiple sub-goals eд0:T ={eдi
+0:T , eдj
+0:T }, where
+eдi
+0:T ={eдi
+0, eдi
+H , eдi
+2H , . . ., eдi
+T } denotes multiple advice by agenti in one
+episode, instead of just providing one piece of advice eдt ={eдi
+t, eдj
+t },
+before updating task-level policies. One teacher action in this ex-
+tended view corresponds to providing multiple pieces of advice dur-
+ing one episode, which contrasts with previous teaching approaches
+that the task-level policies were updated based on a single piece of
+advice [1, 4, 6, 27, 36]. This extension is important: by following ad-
+vice eд0:T in an episode, a batch of task-level experiences for agents i
+and j, Eadvice
+0:T
+=
+
+{oi
+0:T , eдi
+0:T ,r0:T ,oi′
+0:T }, {oj
+0:T , eдj
+0:T ,r0:T ,oj′
+0:T }
+	, are
+generated to allow the stable mini-batch updates of deep policies.
+Phase II: Advice evaluation. Learning teacher policies requires
+reward feedback from the advice suggested in Phase I. Phase II
+evaluates and estimates the impact of the advice on improving team-
+wide learning progress, yielding the teacher policies’ rewards. We
+use temporary task-level policies to estimate the teacher reward for
+eд0:T , where the temporary policies denote the copy of their current
+task-level policies (i.e., πtemp ←π) and π ={πi, π j }. To determine
+the teacher reward for eд0:T , πtemp are updated for a small number
+of iterations using Eadvice
+0:T
+(i.e., π ′
+temp ←L(πtemp, Eadvice
+0:T
+)), where
+L = {Li, Lj }. Then, the updated temporary policies generate a
+batch of self-practice experiences Eself-prac.
+0:T
+by rolling out a total of
+T timesteps without involving teacher policies. These self-practice
+experiences based on π ′
+temp reflect how agents on their own would
+perform after the advising phase and can be used to estimate the
+impact of eд0:T on team-wide learning. The teacher reward function
+eR (see Section 4.1) uses the self-practice experiences to compute
+the teacher reward for eд0:T (i.e., er = eR(Eself-prac.
+0:T
+)). The key point
+is that π ′
+temp, which are used to compute er, are updated based on
+Eadvice
+0:T
+only, so experiences from the past iterations do not affect
+the teacher reward estimation for eд0:T . Consequently, the use of
+temporary policies addresses the teacher credit assignment issue.
+Phase III: Policy update. Task-level policies are updated to solve
+Ptask by using Li and Lj, and advice-level policies are updated to
+solve ePadvice by using teacher learning algorithms eLi and eLj. In
+particular, task-level policies, πi and π j, are updated for the next
+iteration by randomly sampling experiences from task-level ex-
+perience memories, Di and Dj. As in Xu et al. [40], both Eadvice
+0:T
+and Eself-prac.
+0:T
+are added to the task-level memories. Similarly, after
+adding the teacher experience, which is collected from the advis-
+ing (Phase I) and advice evaluation phases (Phase II), to teacher
+experience memories, e
+Di and e
+Dj, teacher policies are updated by
+randomly selecting samples from their replay memories.
+4
+HMAT DETAILS
+We explain important details of the teacher policy (focusing on
+teacher i for clarity).
+4.1
+Advice-Level Policy Details
+Teacher observation and action. Teacher-level observations
+eot = {eoi
+t,eoj
+t } compactly provide information about the nature of
+the heterogeneous knowledge between the two agents. Specifically,
+for agent i’s teacher policy, its observation eoi
+t consists of:
+eoi
+t =
+
+ot,дi
+t,дij
+t ,Qi(ot,дi
+t,дj
+t ),Qi(ot,дi
+t,дij
+t )
+|                                            {z                                            }
+Teacher Knowledge
+,
+дj
+t,Qj(ot,дi
+t,дj
+t ),Qj(ot,дi
+t,дij
+t )
+|                                  {z                                  }
+Student Knowledge
+,
+Rphase I,Rphase II,tremain
+|                         {z                         }
+Misc.
+	
+,
+where ot ={oi
+t,oj
+t }, дi
+t ∼πi(oi
+t ), дj
+t ∼π j(oj
+t ), дij
+t ∼πi(oj
+t ), Qi and Qj
+are the centralized critics for agents i and j, respectively, Rphase I
+and Rphase II are average rewards in the last few iterations in Phase I
+and II, respectively, and tremain is the remaining time in the session.
+Giveneoi
+t , teacheri decides when and what to advise, with one action
+for deciding whether or not it should provide advice and another
+action for selecting the sub-goal to give as advice. If no advice is
+provided, student j executes its originally intended sub-goal.
+Teacher reward function. Teacher policies aim to maximize their
+cumulative teacher rewards in a session that should result in faster
+task-level learning progress. Recall in Phase II that the batch of self-
+practice experiences reflect how agents by themselves perform after
+one advising phase. Then, the question is what is an appropriate
+teacher reward function eR that can map self-practice experiences
+into better task-level learning performance. Intuitively, maximizing
+the teacher rewards er returned by an appropriate teacher reward
+function means that teachers should advise so that the task-level
+learning performance is maximized after one advising phase. In this
+work, we consider a new reward function, called current rollout
+(CR), which returns the sum of rewards in the self-practice experi-
+ences Eself-prac.
+0:T
+. We also evaluate different choices of teacher reward
+functions, including the ones in Omidshafiei et al. [27] and Xu et al.
+[40], as described in Table 1.
+Teacher experience. One teacher experience corresponds to eEi
+0:T =
+{eoi
+0:T , eдi
+0:T ,er,eo′i
+0:T }; whereeoi
+0:T = {eoi
+0,eoi
+H ,eoi
+2H , . . .,eoi
+T } is the teacher
+
+================================================================================
+PAGE 5
+================================================================================
+
+Algorithm 1 HMAT Pseudocode
+Require: Maximum number of episodes in session S
+Require: Teacher update frequency fteacher
+1: Initialize advice-level policies eπ and memories eD
+2: for teaching session do
+3:
+Re-initialize task-level policy parameters π
+4:
+Re-initialize task-level memories D
+5:
+Re-initialize train episode count: e = 0
+6:
+while e ≤S do
+7:
+Eadvice
+0:T
+, {eo0:T , eд0:T } ←Teacher’s advice
+8:
+Update episode count: e ←e + 1
+9:
+Copy temporary task-level policies: πtemp ←π
+10:
+Update to π ′
+temp using Eqn (1)–(2) with Eadvice
+0:T
+11:
+Eself-prac.
+0:T
+←π ′
+temp perform self-practice
+12:
+Update episode count: e ←e +T/T
+13:
+er ←Get teacher reward with eR
+14:
+Add Eadvice
+0:T
+and Eself-prac.
+0:T
+to D
+15:
+Add a teacher experience eE0:T to eD
+16:
+Update π using Eqn (1)–(2) with D
+17:
+if e mod fteacher == 0 then
+18:
+Update eπ using Eqn (3)–(4) with eD
+19:
+end if
+20:
+end while
+21: end for
+Phase
+I
+Phase
+II
+Phase
+III
+observation; eдi
+0:T = {eдi
+0, eдi
+H , eдi
+2H , . . ., eдi
+T } is the teacher action; er is
+the estimated teacher reward with eR; andeoi′
+0:T ={eoi′
+0 ,eoi′
+H ,eoi′
+2H , . . .,eoi′
+T }
+is the next teacher observation, obtained by updating eoi
+0:T with the
+updated temporary policy π j′
+temp (i.e., representing the change in
+student j’s knowledge due to advice eдi
+0:T ).
+Advice protocol. Consider Figure 2, where there are two roles:
+that of a student agent j (i.e., an agent whose manager policy re-
+ceives advice) and that of a teacher agent i (i.e., an agent whose
+teacher policy gives advice). Note that agents i and j can simulta-
+neously teach each other, but, for clarity, Figure 2 only shows a
+one-way interaction. Here, student j has decided that it is appropri-
+ate to strive for a sub-goalдj
+t by querying its manager policy. Before
+j passes дj
+t to its worker, i’s teaching policy checks j’s intended
+sub-goal and decides whether to advise or not. Having decided to
+advise, i transforms its task-level knowledge into desirable sub-goal
+advice eдi
+t via its teacher policy and suggests it to j. After j accepts
+the advice from the teacher, the updated sub-goal дj
+t is passed to
+j’s worker policy, which then generates a primitive action aj
+t .
+4.2
+Training Protocol
+Task-level training. We use TD3 [12] to train the worker and
+manager task-level policies. TD3 is an actor-critic algorithm which
+introduces two critics, Q1 and Q2, to reduce overestimation of Q-
+value estimates in DDPG [21] and yields more robust learning
+performance. Originally, TD3 is a single-agent deep RL algorithm
+accommodating continuous spaces/actions. Here, we extend TD3
+to multiagent settings with a resulting algorithm termed MATD3,
+and non-stationarity in MARL is addressed by applying central-
+ized critics/decentralized actors [11, 23]. Another algorithm termed
+HMATD3 further extends MATD3 with HRL. In HMATD3, agent
+i’s task policy critics, Qi
+1 and Qi
+2, minimize the following critic loss:
+L =
+Õ2
+α=1 E{o,д,r,o′}∼Di
+
+y −Qi
+α (o,д)
+2,
+s.t.
+y = r + γ min
+β=1,2Qi
+β,target(o′, πtarget(o′) + ϵ),
+(1)
+where o = {oi,oj }, д = {дi,дj }, o′ = {oi′,oj′}, πtarget = {πi
+target
+, π j
+target}, the subscript “target” denotes the target network, and
+ϵ ∼N(0,σ). The agent i’s actor policy πi with parameter θi is
+updated by:
+∇θ i J(θi)=Eo∼Di
+
+∇θ i πi(дi |oi)∇дiQi
+1(o,д)|д=π(o)
+
+.
+(2)
+Advice-level training. TD3 is also used for updating teacher
+policies. We modify Eqn (1) and (2) to account for the teacher’s
+extended view. Considering agent i for clarity, agent i’s teacher
+policy critics, e
+Qi
+1 and e
+Qi
+2, minimize the following critic loss:
+e
+L =
+Õ2
+α=1EeE0:T ∼e
+Di
+
+EeE∼eE0:T
+ y −e
+Qi
+α (eo, eд)2,
+s.t. y = er + γ min
+β=1,2
+e
+Qi
+β,target(eo′, eπtarget(eo′) + ϵ),
+eE0:T = {eo0:T , eд0:T ,er,eo′
+0:T }, eE = {eo, eд,er,eo′},
+(3)
+where eo = {eoi,eoj }; eд = {eдi, eдj }; eo′ = {eoi′,eoj′}; eπtarget = {eπi
+target
+, eπ j
+target}. The agent i’s actor policy eπi with parameter eθi is updated
+by:
+∇eθ i J(eθi) = Eeo0:T ∼e
+Di
+
+Eeo∼eo0:T
+ z
+,
+(4)
+where z = ∇eθ i eπi(eдi |eoi)∇eдi e
+Qi
+1(eo, eд)|eд=eπ(eo).
+5
+EVALUATION
+We demonstrate HMAT’s performance in increasingly challenging
+domains that involve continuous states/actions, long horizons, and
+delayed rewards.
+5.1
+Experiment Setup
+Our domains are based on OpenAI’s multiagent particle environ-
+ment. We modify the environment and propose new domains, called
+cooperative one and two box push:
+Cooperative one box push (COBP). The domain consists of one
+round box and two agents (see Figure 4a). The objective is to move
+the box to the target on the left side as soon as possible. The box
+can be moved iff two agents act on it together. This unique property
+requires agents to coordinate. The domain also has a delayed reward
+because there is no change in reward until the box is moved by the
+two agents.
+Cooperative two box push (CTBP). This domain is similar to
+COBP but with increased complexity. There are two round boxes
+in the domain (see Figure 4b). The objective is to move the left box
+(box1) to the left target (target1) and the right box (box2) to the
+right target (target2). In addition, the boxes have different mass –
+box2 is 3x heavier than box1.
+Heterogeneous knowledge. For each domain, we provide each
+agent with a different set of priors to ensure heterogeneous knowl-
+edge between them and motivate interesting teaching scenarios.
+
+================================================================================
+PAGE 6
+================================================================================
+
+(a) Cooperative one box domain.
+1
+2
+1
+2
+1
+2
+(b) Cooperative two box domain.
+Figure 4: Two scenarios used for evaluating HMAT.
+For COBP, agents i and j are first trained to move the box to the
+left target. Then, agents i and k are teamed up, where k has no
+knowledge about the domain. Agent i, which understands how to
+move the box to the left, should teach agent k by giving good advice
+to improve k’s learning progress. For CTBP, agents i and j have
+received prior training about how to move box1 to target1, and
+agents k and l understand how to move box2 to target2. However,
+these two teams have different skills as the tasks involve moving
+boxes with different weights (light vs heavy) and also in different
+directions (left vs right). Then agents i and k are teamed up, and in
+this scenario, agent i should transfer its knowledge about moving
+box1 to k. Meanwhile, agent k should teach i how to move box2, so
+that there is a two-way transfer of knowledge where each agent is
+the primary teacher at one point and primary student at another.
+Domain complexity. COBP and CTBP are comparable to other
+recent MARL scenarios [20, 39] but are more difficult because of
+the inherent delayed rewards associated with the fact that the box
+moves iff both agents learn to push it together. These domains
+are also considerably more challenging than those investigated
+in the prior work on learning to teach [27], which considered do-
+mains (repeated game and gridworld) with short horizons and
+low-dimension, discrete space-action spaces.
+5.2
+Baselines
+We compare several baselines in order to provide context for the
+performance of HMAT.
+No-teaching. MATD3 and HMATD3 (Section 4.2) are baselines for
+a primitive and hierarchical MARL without teaching, respectively.
+Learn to teach. The original LeCTR framework with tile-coding
+task-level policies (LeCTR–Tile) is compared. We also consider
+modifications of that framework, in which task-level policies are
+learned with deep RL, MATD3 (LeCTR–D) and HMATD3 (LeCTR–
+HD). Lastly, we additionally compare two LeCTR-based baselines
+using online MATD3 (LeCTR–OD) and online HMATD3 (LeCTR–
+OHD), where the online update denotes the task-level policy update
+with the most recent experience only (i.e., no mini-batch).
+Heuristic teaching. Two heuristic-based primitive teaching base-
+lines, Ask Important (AI) and Ask Important–Correct Important
+(AICI) [1], are compared. In AI, each student asks for advice based
+on the importance of a state using its Q-values. When asked, the
+teacher agent always advises with its best action at a student state.
+Students in AICI also ask for advice, but teachers can decide whether
+to advise with their best action or not to advise. Each teacher de-
+cides based on the state importance using its Q-values and the
+difference between the student’s intended action and teacher’s in-
+tended action at a student state. Note that AICI is one of the best
+performing heuristic algorithms in Amir et al. [1]. Hierarchical AI
+(HAI) and hierarchical AICI (HAICI) are similar to AI and AICI, but
+teach in the hierarchical setting (i.e., managers teach each other).
+HMAT variant. A non-hierarchical variant of HMAT, called MAT,
+is compared.
+5.3
+Results on One Box and Two Box Push
+Table 2 compares HMAT and its baselines. The results show both
+final task-level performance ( ¯V ) (i.e., final episodic average reward
+measured at the end of the session) and area under the task-level
+learning curve (AUC) – higher values are better for both metrics.
+Comparisons to no-teaching. The results demonstrate improved
+task-level learning performance with HMAT compared to HMATD3
+and with MAT compared to MATD3, as indicated by the higher final
+performance ( ¯V ) and the larger rate of learning (AUC) in Figures 5a
+and 5b. These results demonstrate the main benefit of teaching that
+it accelerates the task-level learning progress.
+Comparisons to learning to teach. HMAT also achieves bet-
+ter performance than the LeCTR baselines. LeCTR–Tile shows the
+smallest ¯V and AUC due to the limitations of the tile-coding repre-
+sentation of the policies in these complex domains. Teacher policies
+in LeCTR–D and LeCTR–HD have poor estimates of the teacher
+credit assignment with deep task-level policies, which result in
+unstable learning of the advising policies and worse performance
+than the no-teaching baselines (LeCTR–D vs MATD3, LeCTR–HD
+vs HMATD3). In contrast, both LeCTR–OD and LeCTR–OHD have
+good estimates of the teacher credit assignment as the task-level
+policies are updated online. However, these two approaches suffer
+from the instability caused by the absence of a mini-batch update
+for the DNN policies.
+Other comparisons. HMAT attains the best performance in terms
+of ¯V and AUC compared to the heuristics-based baselines. Further-
+more, HMAT also shows better performance than MAT, demonstrat-
+ing the benefit of the high-level advising that helps address the de-
+layed rewards and long-time horizons in these two domains. Lastly,
+our empirical experiments show that CR performs the best with
+HMAT compared to VEG and DR. Consistent with this observation,
+the learning progress estimated with CR has a high correlation with
+the true learning progress (see Figure 6). These combined results
+demonstrate the key advantage of HMAT in that it accelerates the
+learning progress for complex tasks with continuous states/actions,
+long horizons, and delayed rewards.
+5.4
+Transferability and Heterogeneity
+We evaluate the transferability of HMAT in advising different types
+of students and/or tasks and teaching with heterogeneous action
+spaces. The numerical results are mean/standard deviation for 10
+sessions and a t-test with p < 0.05 is performed for checking
+statistical significance.
+
+================================================================================
+PAGE 7
+================================================================================
+
+Table 2: ¯V and AUC for different algorithms. Results show a mean and standard deviation computed for 10 sessions. Best
+results in bold (computed via a t-test with p < 0.05).
+Algorithm
+Hierarchical?
+Teaching?
+One Box Push
+Two Box Push
+¯V
+AUC
+¯V
+AUC
+MATD3
+✗
+✗
+−12.64 ± 3.42
+148 ± 105
+−44.21 ± 5.01
+1833 ± 400
+LeCTR–Tile
+✗
+✓
+−18.00 ± 0.01
+6 ± 0
+−60.50 ± 0.05
+246 ± 3
+LeCTR–D
+✗
+✓
+−14.85 ± 2.67
+81 ± 80
+−46.07 ± 3.00
+1739 ± 223
+LeCTR–OD
+✗
+✓
+−17.92 ± 0.10
+17 ± 3
+−60.43 ± 0.08
+272 ± 26
+AI
+✗
+✓
+−11.33 ± 2.46
+162 ± 86
+−41.09 ± 3.50
+2296 ± 393
+AICI
+✗
+✓
+−10.60 ± 0.85
+200 ± 74
+−38.23 ± 0.45
+2742 ± 317
+MAT (with CR)
+✗
+✓
+−10.04 ± 0.38
+274 ± 38
+−39.49 ± 2.93
+2608 ± 256
+HMATD3
+✓
+✗
+−10.24 ± 0.20
+427 ± 18
+−31.55 ± 3.51
+4288 ± 335
+LeCTR–HD
+✓
+✓
+−12.10 ± 0.94
+265 ± 59
+−38.87 ± 2.94
+2820 ± 404
+LeCTR–OHD
+✓
+✓
+−16.77 ± 0.66
+70 ± 22
+−60.23 ± 0.33
+306 ± 28
+HAI
+✓
+✓
+−10.23 ± 0.19
+427 ± 9
+−31.37 ± 3.71
+4400 ± 444
+HAICI
+✓
+✓
+−10.25 ± 0.26
+433 ± 5
+−29.32 ± 1.19
+4691 ± 261
+HMAT (with VEG)
+✓
+✓
+−10.38 ± 0.25
+424 ± 28
+−29.73 ± 2.89
+4694 ± 366
+HMAT (with DR)
+✓
+✓
+−10.36 ± 0.32
+417 ± 31
+−28.12 ± 1.58
+4758 ± 286
+HMAT (with CR)
+✓
+✓
+−10.10 ± 0.19
+458 ± 8
+−27.49 ± 0.96
+5032 ± 186
+(a)
+(b)
+(c)
+Figure 5: (a) and (b) Task-level learning progress in COBP and CTBP, respectively. The oracles in (a) and (b) refer to the per-
+formance of converged HMATD3. For fair comparisons, HMAT and MAT include both the number of episodes used in Phase
+I and II when counting the number of train episodes. (c) Heterogeneous action AUC based on the action rotation. Mean and
+95% confidence interval computed for 10 sessions are shown in all figures.
+Transfer across different student types. We first create a small
+population of students, each having different knowledge. Specifi-
+cally, we create 7 students that can push one box to distinct areas
+in the one-box push domain: top-left, top, top-right, right, bottom-
+right, bottom, and bottom-left. This population is divided into train
+{top-left, top, bottom-right, bottom, and bottom-left}, validation
+{top-right}, and test {right} groups. After the teacher policy has
+converged, we fix the policy and transfer it to a different setting
+in which the teacher advises a student in the test group. Although
+the teacher has never interacted with the student in the test group
+before, it achieves an AUC of 400 ± 10, compared to no-teaching
+baseline (HMATD3) AUC of 369 ± 27.
+Transfer across different tasks. We first train the teacher that
+learns to transfer knowledge to agent k about how to move the box
+to the left in the one box push domain. Then we fix the converged
+teacher policy and evaluate on a different task of moving the box
+to the right. While task-level learning without teaching achieves
+AUC of 363 ± 43, task-level learning with teaching achieves AUC
+of 414 ± 11. Thus, learning is faster, even when using pre-trained
+teacher policies from different tasks.
+Teaching with heterogeneous action spaces. We consider het-
+erogeneous action space variants in COBP, where agent k has both
+remapped manager and worker action spaces (e.g., 180° rotation)
+compared to its teammate i. Note that teachers in the heuristic-
+based approaches advise with their best action assuming the ac-
+tion space homogeneity between the teachers and students. Conse-
+quently, when the action space is flipped, the heuristic advising can
+be an inefficient teaching strategy and lead teammates to no-reward
+regions. As Figure 5c shows, both HAICI and AICI show decreased
+AUC when the action space is remapped. In contrast, the capability
+of learning to advise in HMAT can understand the heterogene-
+ity in the action space, so HMAT achieves the best performance
+regardless of action rotation.
+
+================================================================================
+PAGE 8
+================================================================================
+
+Figure 6: Ground-truth vs estimated learning progress with
+CR. The CR teacher reward function estimates the true
+learning progress with the high Pearson correlation of 0.946.
+5.5
+HMAT Analyses
+Teacher reward accuracy. Developing ground-truth learning
+progress of task-level policies often requires an expert policy and
+could be computationally undesirable [14]. Thus, HMAT uses an
+estimation of the learning progress as a teacher reward. However,
+it is important to understand how close the estimation is to true
+learning progress. The goal of teacher policies is to maximize the
+cumulative teacher reward, so a wrong estimate of teaching re-
+ward would result in learning undesirable teacher behaviors. In
+this section, we aim to measure the differences between the true
+and estimated learning progress and analyze the CR teacher reward
+function, which performed the best.
+In imitation learning, with an assumption of a given expert, one
+standard method to measure the true learning progress is by mea-
+suring the distance between an action of a learning agent and an
+optimal action of an expert [7, 31]. Similarly, we pre-train expert
+policies using HMATD3 and measure the true learning progress
+by the action differences. The comparison between the true and
+estimated learning progress using the CR teacher reward function
+is shown in Figure 6. The Pearson correlation is 0.946, which em-
+pirically shows that CR well estimates the learning progress.
+Asynchronous HMAT. Similar to a deep RL algorithm requiring
+millions of episodes to learn a useful policy [25], our teacher policies
+would require many sessions to learn. As one session consists of
+many episodes, much time might be needed until teacher policies
+converge. We address this potential issue with an asynchronous
+policy update with multi-threading as in asynchronous advantage
+actor-critic (A3C) [24]. A3C demonstrated a reduction in training
+time that is roughly linear in the number of threads. We also show
+that our HMAT variant, asynchronous HMAT, achieves a roughly
+linear reduction in training time as a function of the number of
+threads (see Figure 7).
+6
+RELATED WORK
+Action advising is not the only possible approach to transfer knowl-
+edge. Works on imitation learning studies on how to learn a policy
+Figure 7: Teacher actor loss between the different numbers
+of threads. With an increasing number of threads, a teacher
+policy converges faster.
+from expert demonstrations [7, 31, 32]. Recent work applied imita-
+tion learning for multiagent coordination [19] and explored effec-
+tive combinations of imitation learning and HRL [18]. Curriculum
+learning [3, 14, 37], which progressively increases task difficulty, is
+also relevant. Approaches in curriculum learning measure or learn
+the hardness of tasks and design a curriculum for a learning agent
+to follow. Curriculum learning has many applications, including
+recent works that learn a training data curriculum for an image
+classifier [10, 16]. Another work of Thomaz and Breazeal [35] stud-
+ies transferring human knowledge to an RL agent via providing
+the reward signals. While most works on these topics focus on
+learning and/or transferring knowledge for solving single-agent
+problems, this paper investigates peer-to-peer knowledge transfer
+in cooperative MARL. The related work by Xu et al. [40] learns
+an exploration policy, which relates to our approach of learning
+teaching policies. However, their approach led to unstable learning
+in our setting, motivating our policy update rule in Eqn (3) and
+(4). We also consider various teacher reward functions, including
+the one in Xu et al. [40], and a new reward function of CR that is
+empirically shown to perform better in our domains.
+7
+CONCLUSION
+The paper presents HMAT, which utilizes the deep representation
+and HRL to transfer knowledge between agents in cooperative
+MARL. We propose a method to overcome the teacher credit assign-
+ment issue and show accelerated learning progress in challenging
+domains. In the future, we will extend this work along with the
+following directions: 1) investigating ways to expand HMAT and
+associated learning to teach methods to problems involving more
+than two agents, 2) studying theoretical properties of HMAT, and 3)
+applying HMAT to more complex domains that may require more
+than two levels of hierarchies.
+ACKNOWLEDGEMENTS
+Research funded by IBM (as part of the MIT-IBM Watson AI Lab
+initiative) and computational support through Amazon Web Ser-
+vices. Dong-Ki Kim was also supported by a Kwanjeong Educational
+Foundation Fellowship.
+
+================================================================================
+PAGE 9
+================================================================================
+
+A
+APPENDIX
+A.1
+Implementation Details
+Each policy’s actor and critic are two-layer feed-forward neural
+networks consisting of the rectified linear unit (ReLU) activations.
+In terms of the task-level actor policies, a final layer of the tanh
+activation, which has the range of (-1, 1), is used at the output. The
+actor policies for both the worker and primitive task-level policies
+output two actions that correspond to x–y forces to move in the
+one box and two box domains. Similarly, the actor policies for the
+manager task-level policies output two actions, but they correspond
+to sub-goals of (x, y) coordinate. Regarding the advice-level actor
+policies, they output four actions, where the first two outputs cor-
+respond to what to advise (i.e., continuous sub-goal advice of (x, y)
+coordinate) and the last two outputs correspond to when to advise
+(i.e., discrete actions converted to the one-hot encoding). Two sep-
+arate final layers of the tanh activation and the linear activation
+are applied to what and when to advise actions, respectively. The
+Gumbel-Softmax estimator [15] is used to compute gradients for
+the discrete actions of when to advise. Regarding the hierarchical
+methods, since we focus teaching at the manager-level, not at the
+worker-level, we pre-train the worker policies by giving randomly
+generated sub-goals and then fix the policies. The intrinsic reward
+function to pre-train the worker policy is the negative distance be-
+tween the current position and sub-goal. All hierarchical methods
+presented in this work use the pre-trained workers.
+A.2
+COBP/CTBP Experiment Details
+Each agent’s observation includes its position/speed, the positions
+of the box(es), targets, and its peer. In terms of initialization, the left
+and right box initialize at (−0.25, 0.0) and (0.25, 0.0), respectively,
+the two targets initialize at (−0.85, 0.0) and (0.85, 0.0), respectively,
+and agents reset at random locations. Regarding the maximum
+timestepT, COBP and CTBP have 50 and 100 timesteps, respectively.
+The maximum number of episodes in a session S is 600 episodes for
+COBP and 1800 episodes for CTBP. Also, for the self-practice rollout
+size T, COBP and CTBP use 100 and 200 timesteps, respectively.
+Managers in all hierarchical methods generate the sub-goal every
+H = 5 timesteps. astly, we use Adam optimizer with the actor
+learning rate of 0.0001 and the critic learning rate of 0.001.
+REFERENCES
+[1] Ofra Amir, Ece Kamar, Andrey Kolobov, and Barbara J Grosz. 2016. Interac-
+tive teaching strategies for agent training. In International Joint Conferences on
+Artificial Intelligence (IJCAI).
+[2] Pierre-Luc Bacon, Jean Harb, and Doina Precup. 2017. The Option-Critic Ar-
+chitecture. In Association for the Advancement of Artificial Intelligence (AAAI).
+1726–1734.
+[3] Yoshua Bengio, Jérôme Louradour, Ronan Collobert, and Jason Weston. 2009.
+Curriculum learning. In International Conference on Machine Learning (ICML).
+41–48.
+[4] Jeffery Allen Clouse. 1996. On integrating apprentice learning and reinforcement
+learning. (1996).
+[5] Felipe Leno Da Silva and Anna Helena Reali Costa. 2019. A Survey on Transfer
+Learning for Multiagent Reinforcement Learning Systems. Journal of Artificial
+Intelligence Research (JAIR) 64, 1 (Jan. 2019), 645âĂŞ703. https://doi.org/10.1613/
+jair.1.11396
+[6] Felipe Leno da Silva, Ruben Glatt, and Anna Helena Reali Costa. 2017. Simul-
+taneously Learning and Advising in Multiagent Reinforcement Learning. In
+International Conference on Autonomous Agents and Multiagent Systems (AAMAS).
+1100–1108.
+[7] Mayank Daswani, Peter Sunehag, and Marcus Hutter. 2015. Reinforcement
+learning with value advice. In Asian Conference on Machine Learning (ACML),
+Vol. 39. 299–314. http://proceedings.mlr.press/v39/daswani14.html
+[8] Peter Dayan and Geoffrey E Hinton. 1993. Feudal reinforcement learning. In
+Neural Information Processing Systems (NIPS).
+[9] Thomas G. Dietterich. 2000. Hierarchical Reinforcement Learning with the MAXQ
+Value Function Decomposition. Journal of Artificial Intelligence Research (JAIR)
+13, 1 (Nov. 2000), 227–303. http://dl.acm.org/citation.cfm?id=1622262.1622268
+[10] Yang Fan, Fei Tian, Tao Qin, Xiang-Yang Li, and Tie-Yan Liu. 2018. Learning to
+Teach. In International Conference on Learning Representations (ICLR).
+[11] Jakob N. Foerster, Gregory Farquhar, Triantafyllos Afouras, Nantas Nardelli, and
+Shimon Whiteson. 2017. Counterfactual Multi-Agent Policy Gradients. CoRR
+abs/1705.08926 (2017). arXiv:1705.08926 http://arxiv.org/abs/1705.08926
+[12] Scott Fujimoto, Herke van Hoof, and David Meger. 2018. Addressing Function
+Approximation Error in Actor-Critic Methods. In International Conference on
+Machine Learning (ICML).
+[13] Ian Goodfellow, Yoshua Bengio, and Aaron Courville. 2016. Deep Learning. MIT
+Press. http://www.deeplearningbook.org.
+[14] Alex Graves, Marc G. Bellemare, Jacob Menick, Rémi Munos, and Koray
+Kavukcuoglu. 2017. Automated Curriculum Learning for Neural Networks. In
+International Conference on Machine Learning (ICML), Vol. 70. PMLR, 1311–1320.
+[15] Eric Jang, Shixiang Gu, and Ben Poole. 2016. Categorical reparameterization
+with gumbel-softmax. arXiv preprint arXiv:1611.01144 (2016).
+[16] Lu Jiang, Zhengyuan Zhou, Thomas Leung, Li-Jia Li, and Li Fei-Fei. 2018. Men-
+torNet: Learning Data-Driven Curriculum for Very Deep Neural Networks on
+Corrupted Labels. In International Conference on Machine Learning (ICML), Vol. 80.
+2304–2313.
+[17] Tejas D. Kulkarni, Karthik R. Narasimhan, Ardavan Saeedi, and Joshua B. Tenen-
+baum. 2016. Hierarchical Deep Reinforcement Learning: Integrating Temporal
+Abstraction and Intrinsic Motivation. In Neural Information Processing Systems
+(NIPS). 3682–3690. http://dl.acm.org/citation.cfm?id=3157382.3157509
+[18] Hoang Le, Nan Jiang, Alekh Agarwal, Miroslav Dudik, Yisong Yue, and Hal
+Daumé, III. 2018. Hierarchical Imitation and Reinforcement Learning. In Interna-
+tional Conference on Machine Learning (ICML), Vol. 80. 2917–2926.
+[19] Hoang M Le, Yisong Yue, Peter Carr, and Patrick Lucey. 2017. Coordinated
+Multi-Agent Imitation Learning. In International Conference on Machine Learning
+(ICML). PMLR, 1995–2003.
+[20] Shihui Li, Yi Wu, Xinyue Cui, Honghua Dong, Fei Fang, and Stuart Russell. 2019.
+Robust Multi-Agent Reinforcement Learning via Minimax Deep Deterministic
+Policy Gradient. Association for the Advancement of Artificial Intelligence (AAAI)
+33, 01, 4213–4220. https://doi.org/10.1609/aaai.v33i01.33014213
+[21] Timothy P. Lillicrap, Jonathan J. Hunt, Alexander Pritzel, Nicolas Heess, Tom
+Erez, Yuval Tassa, David Silver, and Daan Wierstra. 2015. Continuous control
+with deep reinforcement learning. CoRR abs/1509.02971 (2015). arXiv:1509.02971
+http://arxiv.org/abs/1509.02971
+[22] Michael L. Littman. 1994. Markov Games As a Framework for Multi-agent
+Reinforcement Learning. In International Conference on Machine Learning (ICML).
+Morgan Kaufmann Publishers Inc., 157–163. http://dl.acm.org/citation.cfm?id=
+3091574.3091594
+[23] Ryan Lowe, Yi Wu, Aviv Tamar, Jean Harb, OpenAI Pieter Abbeel, and Igor
+Mordatch. 2017. Multi-agent actor-critic for mixed cooperative-competitive
+environments. In Neural Information Processing Systems (NIPS). 6382–6393.
+[24] Volodymyr Mnih, Adria Puigdomenech Badia, Mehdi Mirza, Alex Graves, Timo-
+thy Lillicrap, Tim Harley, David Silver, and Koray Kavukcuoglu. 2016. Asynchro-
+nous Methods for Deep Reinforcement Learning. In International Conference on
+Machine Learning (ICML). http://proceedings.mlr.press/v48/mniha16.html
+[25] Volodymyr Mnih, Koray Kavukcuoglu, David Silver, Andrei A. Rusu, Joel Veness,
+Marc G. Bellemare, Alex Graves, Martin Riedmiller, Andreas K. Fidjeland, Georg
+Ostrovski, Stig Petersen, Charles Beattie, Amir Sadik, Ioannis Antonoglou, Helen
+King, Dharshan Kumaran, Daan Wierstra, Shane Legg, and Demis Hassabis.
+2015. Human-level control through deep reinforcement learning. Nature (2015),
+529–533.
+[26] Ofir Nachum, Shixiang (Shane) Gu, Honglak Lee, and Sergey Levine. 2018. Data-
+Efficient Hierarchical Reinforcement Learning. In Neural Information Processing
+Systems (NIPS), S. Bengio, H. Wallach, H. Larochelle, K. Grauman, N. Cesa-Bianchi,
+and R. Garnett (Eds.). Curran Associates, Inc., 3303–3313. http://papers.nips.cc/
+paper/7591-data-efficient-hierarchical-reinforcement-learning.pdf
+[27] Shayegan Omidshafiei, Dong-Ki Kim, Miao Liu, Gerald Tesauro, Matthew Riemer,
+Christopher Amato, Murray Campbell, and Jonathan P. How. 2019. Learning
+to Teach in Cooperative Multiagent Reinforcement Learning. Association for
+the Advancement of Artificial Intelligence (AAAI) 33, 01 (Jul. 2019), 6128–6136.
+https://doi.org/10.1609/aaai.v33i01.33016128
+[28] Ronald Parr and Stuart Russell. 1998. Reinforcement Learning with Hierarchies
+of Machines. In Neural Information Processing Systems (NIPS). 1043–1049. http:
+//dl.acm.org/citation.cfm?id=302528.302894
+[29] Matthew Riemer, Miao Liu, and Gerald Tesauro. 2018. Learning abstract options.
+In Neural Information Processing Systems (NIPS).
+[30] Everett M Rogers. 2010. Diffusion of innovations. Simon and Schuster.
+
+================================================================================
+PAGE 10
+================================================================================
+
+[31] Stéphane Ross and J. Andrew Bagnell. 2014.
+Reinforcement and Imitation
+Learning via Interactive No-Regret Learning.
+CoRR abs/1406.5979 (2014).
+arXiv:1406.5979 http://arxiv.org/abs/1406.5979
+[32] Stephane Ross, Geoffrey Gordon, and Drew Bagnell. 2011. A Reduction of Im-
+itation Learning and Structured Prediction to No-Regret Online Learning. In
+International Conference on Artificial Intelligence and Statistics (AIStat), Vol. 15.
+627–635. http://proceedings.mlr.press/v15/ross11a.html
+[33] Richard S. Sutton, Doina Precup, and Satinder Singh. 1999. Between MDPs and
+semi-MDPs: A framework for temporal abstraction in reinforcement learning.
+Artificial Intelligence (1999). https://doi.org/10.1016/S0004-3702(99)00052-1
+[34] Matthew E. Taylor and Peter Stone. 2009. Transfer Learning for Reinforcement
+Learning Domains: A Survey. Journal of Machine Learning Research (JMLR) 10
+(Dec. 2009), 1633–1685. http://dl.acm.org/citation.cfm?id=1577069.1755839
+[35] Andrea L. Thomaz and Cynthia Breazeal. 2006. Reinforcement Learning with
+Human Teachers: Evidence of Feedback and Guidance with Implications for
+Learning Performance. In Association for the Advancement of Artificial Intelligence
+(AAAI). 1000–1005. http://dl.acm.org/citation.cfm?id=1597538.1597696
+[36] Lisa Torrey and Matthew Taylor. 2013. Teaching on a budget: Agents advising
+agents in reinforcement learning. In International Conference on Autonomous
+Agents and Multiagent Systems (AAMAS). 1053–1060.
+[37] Yulia Tsvetkov, Manaal Faruqui, Wang Ling, Brian MacWhinney, and Chris Dyer.
+2016. Learning the Curriculum with Bayesian Optimization for Task-Specific
+Word Representation Learning. In Association for Computational Linguistics (ACL).
+https://doi.org/10.18653/v1/P16-1013
+[38] Alexander Sasha Vezhnevets, Simon Osindero, Tom Schaul, Nicolas Heess, Max
+Jaderberg, David Silver, and Koray Kavukcuoglu. 2017. FeUdal Networks for
+Hierarchical Reinforcement Learning. In International Conference on Machine
+Learning (ICML). http://proceedings.mlr.press/v70/vezhnevets17a.html
+[39] Ying Wen, Yaodong Yang, Rui Luo, Jun Wang, and Wei Pan. 2019. Probabilistic
+Recursive Reasoning for Multi-Agent Reinforcement Learning. In International
+Conference on Learning Representations (ICLR). https://openreview.net/forum?
+id=rkl6As0cF7
+[40] Tianbing Xu, Qiang Liu, Liang Zhao, and Jian Peng. 2018. Learning to Explore via
+Meta-Policy Gradient. In International Conference on Machine Learning (ICML)
+(Proceedings of Machine Learning Research), Vol. 80. PMLR, 5463–5472. http:
+//proceedings.mlr.press/v80/xu18d.html
+[41] E. Äřlhan, J. Gow, and D. Perez-Liebana. 2019. Teaching on a Budget in Multi-
+Agent Deep Reinforcement Learning. In IEEE Conference on Games (CoG). 1–8.
+https://doi.org/10.1109/CIG.2019.8847988

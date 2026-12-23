@@ -1,0 +1,1764 @@
+PAPER ID: 2006.04037v1
+NUMBER OF PAGES: 27
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+Noname manuscript No.
+(will be inserted by the editor)
+Reinforcement Learning for Multi-Product
+Multi-Node Inventory Management in Supply Chains
+Handling warehouses, trucks, and stores with ﬁnite capacity
+Nazneen N Sultana · Hardik Meisheri ·
+Vinita Baniwal · Somjit Nath ·
+Balaraman Ravindran · Harshad Khadilkar
+Received: March 15, 2020 / Under review
+Abstract This paper describes the application of reinforcement learning (RL) to
+multi-product inventory management in supply chains. The problem description
+and solution are both adapted from a real-world business solution. The novelty
+of this problem with respect to supply chain literature is (i) we consider con-
+current inventory management of a large number (50 to 1000) of products with
+shared capacity, (ii) we consider a multi-node supply chain consisting of a ware-
+house which supplies three stores, (iii) the warehouse, stores, and transportation
+from warehouse to stores have ﬁnite capacities, (iv) warehouse and store replen-
+ishment happen at diﬀerent time scales and with realistic time lags, and (v) de-
+mand for products at the stores is stochastic. We describe a novel formulation in
+a multi-agent (hierarchical) reinforcement learning framework that can be used
+for parallelised decision-making, and use the advantage actor critic (A2C) algo-
+rithm with quantised action spaces to solve the problem. Experiments show that
+the proposed approach is able to handle a multi-objective reward comprised of
+maximising product sales and minimising wastage of perishable products.
+Keywords Multi-Agent Reinforcement Learning · Reward Speciﬁcation ·
+Supply Chain · Scalability and Parallelisation
+1 Introduction
+A moderately large retail business may be composed of approximately 1,000 stores
+spread over a large geographical area, with each store selling up to 100,000 product
+types each. The inventory of products in each store is periodically replenished by
+trucks1. These trucks originate from a local warehouse, which serves a set of 10-20
+N. N. Sultana, H. Meisheri, V. Baniwal, S. Nath, H. Khadilkar
+TCS Research, Mumbai, India
+(Contact author) E-mail: nn.sultana@tcs.com
+B. Ravindran
+Robert Bosch Centre for Data Science and AI, IIT Madras, Chennai, India
+E-mail: ravi@cse.iitm.ac.in
+1 For example, once per day or once every few hours.
+arXiv:2006.04037v1  [cs.LG]  7 Jun 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+2
+N.N. Sultana et al.
+Suppliers
+Warehouse
+Trucks
+Stores
+Fig. 1 Flow of products within a retail supply chain. The goal is to maintain inventory of the
+full range of products in the stores, while minimising costs.
+stores within a smaller region (such as a city). A truck may visit more than one
+store, subject to time, volume, and weight constraints. Conversely, if the stores are
+large, more than one truck may serve the same store. The critical decision to be
+made in this step of the supply chain is the replenishment quantity of each product
+in every store, at every delivery time period. There are multiple tradeoﬀs involved
+in this process, including maintenance of inventory in the store, minimisation of
+wastage due to products going past their sell-by dates, fairness across the product
+range, and capacity sharing on the truck. Moving one step up the supply chain
+hierarchy, the warehouse is tasked with maintaining suﬃcient inventory of products
+for serving 10-20 stores for a given time duration. The replenishment delivery
+intervals for warehouses are typically 4x-7x longer than those for stores2.
+Challenges: In our experience while working with retail businesses, the diﬃ-
+culty of keeping the replenishment system working smoothly can be broken down
+into three individual problems. First and foremost, retailers worry about the prob-
+lem of under-stocking: running out of inventory in the stores, for one or more
+products. This can happen because of an unexpected surge in demand for some
+products (demand variability), delays or shortfalls from suppliers/manufacturers,
+or due to miscalculations when managing inventory within the internal supply
+chain. The second challenge is that of over-stocking or wastage, which happens
+when too much inventory is stocked in the store. This not only causes inconve-
+nience when the stores have insuﬃcient backroom storage, but can also lead to
+losses of perishable products. Stocking inventory in a warehouse is meant to miti-
+gate under- and over-stocking, but this is diﬃcult because of the third challenge of
+computational complexity. If hundreds or thousands of products are competing
+for the same labour, transport, and shelf capacities, computing the correct replen-
+ishment quantities for each product is diﬃcult. Furthermore, product attributes
+are highly heterogeneous, and aﬀect the operations in diﬀerent ways. Even when
+heuristic algorithms tuned for speciﬁc retail businesses over several years are able
+to manage the ﬁrst three challenges, they frequently result in high operating
+cost. Given the conﬂicting objectives of high availability, low wastage, and low
+vendor purchase costs, heuristics tend to operate in a narrow region of states and
+2 If stores are replenished four times a day, the warehouse may be replenished once per day.
+If stores are replenished once per day, the warehouse may be replenished once per week.
+
+================================================================================
+PAGE 3
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+3
+actions. By contrast, learning based systems can explore a larger (and potentially
+better) portion of the state-action spaces, as explained below.
+Case for using learning-based replenishment systems: State-of-the-art
+in supply chain management contains several automation eﬀorts [Fernie and Sparks
+(2018)], with varying degrees of success. We describe prior literature in detail in the
+Section 2. The key takeaway from reported studies, is that they fall under one of
+two categories. First, practical applications typically automate individual tasks in
+the supply chain (for example, store replenishment) using heuristics or rule-based
+systems. This approach requires design of hand-tuned heuristics for each instance,
+since business goals can be substantially diﬀerent from one retailer to another.
+Additionally, it is diﬃcult to deﬁne heuristics for concurrently optimising the end-
+to-end operations in the supply chain. As a consequence, state-of-the-art practical
+systems tend to (sub-)optimise in silos without eﬀective cooperation across supply
+chain nodes.
+A second set of studies use data-driven methods such as reinforcement learn-
+ing for decisions across multiple nodes, but tend to focus on a single product.
+While this accounts for stochasticity in customer demand and models character-
+istics such as the bullwhip eﬀect, it overlooks system constraints such as shared
+capacity, which make the multi-product problem orders of magnitude larger than
+the single-product problem. The combinatorial nature of the problem as a result
+of shared capacity across hundreds of products, and eﬀective coordination between
+the warehouse and the stores, are one of our principal interests in this problem.
+The motivation for choosing reinforcement learning (speciﬁcally, multi-agent
+RL) as the method of choice is summarised in the following list.
+– RL allows us to deﬁne a generic set of features (states) and decisions (actions),
+while learning the speciﬁc policies for individual problem instances on its own.
+– Multi-agent RL oﬀers a way to coordinate between stores and warehouses while
+maximising system goals.
+– Each agent in the MARL framework operates and adapts on its own, with
+all other agents and external factors being absorbed in the environment. This
+allows us to deploy new agents into the supply chain without modifying any
+of the prior deployments.
+– Practically, this means we can add/remove stores or warehouses in the supply
+chain independently, and reasonably expect all other nodes to adjust their
+policies as needed. For fresh deployments, we can also choose to move decision-
+making systems from their current versions to RL one node at a time, reducing
+the risk of operational destabilisation.
+– The RL state and action space deﬁnitions used in this work allow the algorithm
+to work with an arbitrary number of products, as well as an arbitrary number
+of stores to be supplied by a given warehouse.
+In this paper, we are interested in inventory management for supply chains
+with a hierarchical structure of product ﬂows. We consider a sample scenario with
+a single warehouse, which supplies three stores at periodic intervals. The stores
+are replenished every 6 hours (four times a day), and the warehouse is replenished
+every 24 hours (once a day). The hierarchical structure is imposed in Section
+3 by the assumption that (i) all products are delivered to stores only from the
+warehouse, (ii) there is no lateral ﬂow of products from one store to another, and
+
+================================================================================
+PAGE 4
+================================================================================
+
+4
+N.N. Sultana et al.
+(iii) the transportation capacity for each store is independent of the other stores3.
+As the development in Section 4 shows, the algorithm is ﬂexible enough to work
+with weaker constraints with minor modiﬁcations. The results in Section 5 show
+that the proposed methodology is scalable enough to work with a few tens of
+products (50) up to a much larger number of products (1000), without requiring
+extensive hyperparameter tuning from one instance to another.
+Contributions and paper structure: We believe that the principal contri-
+butions of this paper are (i) formulating a Multi-Agent RL approach to solve the
+multi-product constrained inventory management problem, (ii) achieving eﬀective
+coordination between the warehouse and stores, through reward and state sharing
+and parallelized decisions within each agent, and (iii) experimentation and detailed
+evaluation of the learned policies in a realistic two-echelon (warehouse and stores)
+setting, on instances of small (50 products), medium (220 products), and large
+(1000 products) size.
+The rest of this paper is structured as follows. Section 2 gives an overview of
+past literature from traditional methods to current RL driven methods for supply
+chain problems. A detailed formulation of the problem as a two-echelon supply
+chain inventory problem is presented, including local and global constraints, in
+Section 3. Section 4 deals with the proposed method in solving this problem with
+Deep Reinforcement Learning. Experiments on three diﬀerent sets of data with a
+varying number of products (50, 220, and 1000 products) and evaluation of the
+learned policies are presented in Section 5.
+2 Related work
+We classify prior literature into (i) traditional approaches for inventory manage-
+ment, (ii) data-driven approaches, and (iii) the use of RL in related problem areas.
+Traditional models for inventory management:
+The formulation de-
+scribed in Section 3 shows that the inventory management problem is related to
+the multivariable dynamical system control problem, involving a vector of (possi-
+bly interdependent) states. Examples of multivariable problems include physical
+dynamical systems such as the position and its derivatives of an inverted pendu-
+lum [Pathak et al. (2005)], as well as distributed systems such as transportation
+networks [De Oliveira and Camponogara (2010)] and inventory management in
+supply chains [Van der Laan and Salomon (1997)].
+Most of the literature in the inventory management ﬁeld takes one of two
+paths. One set considers multiple nodes in the supply chain [Nahmias and Smith
+(1994, 1993); Lee and Billington (1993)], but for a single product. The focus of
+these studies is on mitigating well-known issues such as the bullwhip eﬀect4. The
+second set of studies consider multiple products, but for a single node in the supply
+chain. Instances at relatively small scale are solved as joint assortment-stocking
+problems using MILP [Smith and Agrawal (2000); Caro and Gallien (2010)] and
+related techniques such as branch-and-cut [Coelho and Laporte (2014)]. However,
+these techniques have large computation times and are limited to problems with a
+3 Practically, this means that the deliveries happen on separate trucks.
+4 The bullwhip eﬀect occurs when a lag in demand forecasts causes growing oscillations in
+inventory levels, analogous to the motion of a whip.
+
+================================================================================
+PAGE 5
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+5
+handful of product types (fewer than 10) and short time horizons. Implementations
+at practical scales typically operate with simple heuristics such as threshold-based
+policies [Condea et al. (2012)] or formulae based on demand assumptions [Cachon
+and Fisher (1997); Silver (1979)]. The takeaway is that traditional methods in
+inventory management do not appear to naturally and simultaneously handle a
+large number of products moving through multiple nodes of the supply chain. It is
+possible to use such approaches through post-processing (we use one such method
+as a baseline in Section 5), but the results are suboptimal.
+Data-driven methods:
+A more promising approach is to tune the param-
+eters of the controller or decision-making agent empirically, using historical or
+self-generated data. Adaptive control, Model-predictive control, Imitation learn-
+ing, and Approximate dynamic programming are possible options. Adaptive con-
+trol (AdC) [˚Astr¨om and Wittenmark (2013)] is suitable for physical dynamical
+systems, where the control law is deﬁned as a functional relationship while the
+parameters are computed using empirical data. However, adaptive control typi-
+cally requires analytical models of the control and adaptation laws. As a result,
+their use in inventory management [Garcia et al. (2012)] is limited to cases where
+the dynamics of the supply chain can be identiﬁed explicitly, and furthermore are
+invariant over time.
+Model predictive control (MPC) [Camacho and Alba (2013)] is less restrictive,
+because it does not require an explicit control law. However, it does require roll-
+outs over multiple time steps. The computational complexity and stochasticity
+introduced by this aspects limits the application of MPC to instances with a few
+products [Braun et al. (2003)]. Imitation learning (IL) [Schaal (1999)] learns from
+expert behaviour, assuming that the ideal policy is able to maximise whatever
+objective is being targeted. The inherent problems of design complexity and per-
+formance limitations apply here as well; to the deﬁnition of the expert policy rather
+than to the IL algorithm. Additionally, the general form of the problem may not
+admit an obvious expert policy to train with. While this is feasible for instances
+where the optimal replenishment policy can be computed [Baniwal et al. (2019)],
+this is not possible in the present instance. In fact, all three methods (AdC, MPC,
+IL) require knowledge of ideal behaviour or trajectory of the system, which is not
+available in the high-dimensional, multi-node inventory management scenario.
+Approximate Dynamic Programming (ADP) [Bertsekas (2005); Powell (2007)]
+also depends on analytical forms of the value function, and requires explicit state
+transition probabilities and stage costs. However, some variants such as Adaptive
+Critics [Shervais (2000); Shervais et al. (2003); Si et al. (2004)] and Adaptive
+Dynamic Programming [Papadaki and Powell (2003)] have been previously used
+for the inventory management problem (sometimes called the product dispatching
+problem), both with multi-product and multi-node ﬂavours. There do not appear
+to be prior studies that consider both multi-product and multi-node characteristics
+simultaneously, especially when the number of products can be as high as hundreds
+or even thousands. Furthermore, the studies either use explicit value function forms
+[Papadaki and Powell (2003)], or a centralised critic [Shervais et al. (2003)] where
+neural networks are employed. In this paper, our principal interest is in the multi-
+product, multi-node inventory management problem where the number of products
+as well as the number of nodes (stores) can change over time. Therefore, we focus
+on a distributed (multi-agent) RL approach that is agnostic to the number of
+products and nodes.
+
+================================================================================
+PAGE 6
+================================================================================
+
+6
+N.N. Sultana et al.
+RL techniques in inventory management and related areas:
+Some
+prior studies use reinforcement learning for the inventory management problem
+[Giannoccaro and Pontrandolfo (2002); Kara and Dogan (2018); Jiang and Sheng
+(2009)], but principally for the single-product version. They also focus on speciﬁc
+goals, such as maximum proﬁt [Giannoccaro and Pontrandolfo (2002)], minimum
+operating cost [Kara and Dogan (2018)], or maintaining target inventory [Jiang
+and Sheng (2009)]. Multi-product inventory management studies are so far lim-
+ited to a single node [Barat et al. (2019)]. In this work, we consider the inventory
+management problem from the point of view of (i) the warehouse, which orders
+inventory from vendors with a predeﬁned lead time, and (ii) multiple stores, which
+request replenishment from a common warehouse. Furthermore, we consider prob-
+lems where hundreds of products share transportation capacity on the way to the
+stores, and the warehouse inventory of each given product is shared by all the
+stores.
+We take inspiration from multi-agent reinforcement learning [Littman (1994)]
+applied to related problems such as economic dispatch [Mannion et al. (2016)]
+and transportation [El-Tantawy et al. (2013); Mousavi et al. (2017)]. We also use
+insights from work on reduction of continuous action space complexity through
+quantization in robotics [Kober et al. (2013); Theodorou et al. (2010)] and our
+own work in operations research [Verma et al. (2019); Khadilkar (2019); Barat
+et al. (2019)]. The state and action space formulation described in Section 4 is
+simple enough for value-based RL methods such as Deep Q-Networks [Mnih et al.
+(2015); Van Hasselt et al. (2016)] to work. We do not incorporate recent work on
+action space reduction through branching DQN [Tavakoli et al. (2018)] or action
+embedding [Chandak et al. (2019)], in order to keep the models small, easy to
+train, and explainable enough to be acceptable to business users.
+While the topology of our network (warehouse and multiple stores) is hierarchi-
+cal, the problem described in Section 3 is not directly a hierarchical reinforcement
+learning problem [Vezhnevets et al. (2017); Nachum et al. (2018)]. This is because
+the warehouse and stores are not working towards a single objective, with the
+warehouse (high-level agent) setting goals for the stores (low-level agent). Instead,
+the stores are tasked with maintaining inventory levels of products (in addition to
+secondary goals), while the warehouse is tasked with ensuring suﬃcient inventory
+levels to supply demand from stores.
+3 Problem Description
+Let us consider a compact version of the problem, by looking at one warehouse, a
+set of S stores, and a set of discrete time steps t.
+3.1 Store model
+Each store sells a range of P products. The inventory of product 1 ≤i ≤P in store
+1 ≤j ≤S at time step t is denoted by xij(t). At each time step, the warehouse
+supplies a quantity uij(t) of product i, in order to replenish the inventory. The
+change in state is assumed to be instantaneous, and is given by,
+xj(t)+ = xj(t)−+ uj(t),
+(1)
+
+================================================================================
+PAGE 7
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+7
+where xj(t) and uj(t) are P element vectors corresponding to all products in store
+j. The constraints on the system from the point of view of a store are of the form,
+0 ≤xj(t) ≤1,
+(2)
+0 ≤uj(t) ≤1,
+(3)
+0 ≤xj(t)−+ uj(t) ≤1,
+(4)
+vT uj(t) ≤vmax,j.
+(5)
+Here, constraints (2) and (3) are related to the range of acceptable values of each
+product (assuming normalisation of inventory for each product to the range [0, 1]).
+Constraint (4) states that the level of inventory just after replenishment (xj(t)+
+according to (1)) cannot exceed the maximum inventory level. Constraint (5) sets
+the maximum value of the total replenishment quantity to vmax,j, mimicking trans-
+portation capacity limitations. Column vector v corresponds to the unit volume
+for each product i. Finally, we assume the existence of some estimator for sales
+during the current time step of the form,
+ˆwj(t + 1) = f (wj(0 : t)) ,
+(6)
+where w(0 : t) is the amount of products sold within every time period from the
+beginning. The actual inventory after sales to customers is given by,
+xj(t + 1)−= max
+
+0, xj(t)+ −wj(t + 1)
+
+,
+(7)
+where wj(t+1) is the true realised value of sales. Inventory management is a multi-
+objective optimisation problem, with direct costs relating to (i) the reduction of
+inventory for some products to 0, commonly known as out-of-stock, and (ii) the
+quantity qwaste,i(t) of products wasted (spoiled) during the time period ending at
+t. In addition, we wish to ensure that some products are not unfairly preferred
+over others when the system is stressed (for example, when the capacity vmax is
+too small to keep up with product sales). Therefore, we include a fairness penalty
+on the variation in inventory levels across the product range, from the 95th to
+the 5th percentile in store j (denoted by ∆xj(t).95
+.05) across all products. The cost
+incurred by each store j during time interval t is deﬁned in (8).
+Cj,st(t) = pj,empty(t)
+P
+|
+{z
+}
+Out of stock
++
+P
+i qwaste,ij(t)
+P
+|
+{z
+}
+Wastage
++
+∆xj(t).95
+.05
+|
+{z
+}
+Percentile spread
+,
+(8)
+where P is the total number of products, pempty(t) is the number of products with
+xij = 0 at the end of the previous time period. The selﬁsh goal of each store is to
+minimise the discounted sum of this cost from the current time period onward.
+3.2 Warehouse model
+The warehouse is obliged to supply inventory uj to store j as long it holds suﬃcient
+inventory at that time. Therefore, an additional system constraint is imposed by
+inventory levels χ(t) in the warehouse,
+S
+X
+j=1
+ajuj(t) ≤χ(t),
+(9)
+
+================================================================================
+PAGE 8
+================================================================================
+
+8
+N.N. Sultana et al.
+where aj is a constant multiplier for converting the normalised inventories of each
+store to a common reference value, so that 0 ≤χi(t) ≤1 for each product i.
+The replenishment of χ itself happens through a second decision-making exercise,
+after every n time periods of store replenishment. Furthermore, the action (vendor
+orders) computed at time period nt only gets implemented (products delivered)
+after n time periods.
+χ(n(t + 1))+ = χ(n(t + 1))−+ µ(nt),
+(10)
+subject to the constraints,
+0 ≤χ(n(t + 1)) ≤1,
+(11)
+0 ≤µ(nt) ≤1,
+(12)
+0 ≤χ(n(t + 1))−+ µ(nt) ≤1.
+(13)
+These constraints are direct counterparts of the physical store constraints (2)-(4),
+except that the quantity of products delivered to the warehouse is unconstrained.
+This is because the products are assumed to be provided directly by separate
+vendors. Similar to the estimator for sales in the stores in the next time period,
+we assume the existence of two estimators in the case of warehouse replenishment.
+Given a time instant nt, the ﬁrst estimator predicts the warehouse inventory at
+time n(t + 1), which is when the chosen action µ(nt) will take eﬀect. The second
+estimator predicts the aggregate replenishment demand from stores, during the n
+time periods after that (n(t + 1) to n(t + 2)).
+ˆχ(n(t + 1)) = F1(χ(nt), W(0 : nt)), and
+ˆ
+W(n(t + 2)) = F2 (W(0 : nt)) ,
+(14)
+where W(0 : nt) is the amount of replenishment demanded within every time
+period from the beginning. Instead of a volume constraint, the replenishment of
+the warehouse is subject to a cost given by,
+Cwh(nt) = 1
+P
+P
+X
+i=1
+h
+Qwaste,i + bi(nt)
+
+Ci + µi(nt) ˜Ci
+i
+.
+(15)
+The multiplier bi(nt) is a binary ﬂag indicating whether product i is being replen-
+ished in this period (non-zero µi) or not. For products that are being ordered from
+vendors, there is a ﬁxed cost Ci and a variable cost ˜Ci proportional to the quan-
+tity of replenishment5. As before, Qwaste,i(nt) is the amount of product i wasted
+within the warehouse in the n time periods from (nt −n) to (nt −1).
+3.3 System goal
+The goal of the supply chain (or the portion that we are interested in) is to
+minimise the long term cost,
+Gt =
+∞
+X
+k=0
+γk [g1 Cwh(t + k) + g2 Cst(t + k)] ,
+(16)
+5 In real operations, the ﬁxed cost Ci is typically the driving factor in total cost. This
+becomes important when deﬁning the actions for the warehouse agent in subsequent sections.
+
+================================================================================
+PAGE 9
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+9
+where g1 and g2 are constant weights, γ is a discount factor, Cst = P
+j Cj,st, and
+we assume that Cwh(t + k) = 0 for time periods that are not multiples of n.
+The ﬁrst term in Gt is the cost of purchasing products from vendors to replenish
+the warehouse, while the second term is the total cost incurred by stores in the
+current time period. Each store j is to compute a local mapping (xj(t), ˆwj(t +
+1), χ(t)) →uj(t) that maximises Gt without using information about the inventory
+levels or sales forecasts of other stores. The warehouse is to compute a mapping
+(X(nt), χ(nt), ˆχ(n(t + 1)), ˆ
+W(n(t + 2))) →µ(nt), where X(nt) is a P × S matrix
+containing the inventory levels of all products in each store at time nt.
+4 Solution Methodology
+The description in Section 3.3 shows that the problem can be modeled as a Markov
+Decision Process (S, A, T , R, γ), where,
+– S represents the state space deﬁned by some combination of the states xj, ˆwj,
+χ, ˆχ, X, and ˆ
+W,
+– A denotes the action space uj or µ,
+– T represents transition probabilities from one combination of state and action
+to the next,
+– R denotes the rewards based on the cost minimisation objective, and
+– γ is the discount factor for future rewards.
+In this section, we describe RL based approach developed for store and warehouse
+replenishment. We use model-free RL rather than model-based algorithms for both
+the store and the warehouse, in order to avoid having to estimate the transition
+probabilities T . Given the interdependence of all the products on each other due
+to the system constraints, estimating transition probabilities is a diﬃcult task.
+The supply chain network topology depicted in Fig. 1 contains a natural hier-
+archy, with a single warehouse supplying multiple stores with products. However,
+the problem is not in typical hierarchical reinforcement learning form [Vezhnevets
+et al. (2017); Nachum et al. (2018)], in the sense of the higher level agent (ware-
+house) setting sub-goals for the lower level agents (stores) for achieving system
+objectives. The warehouse decisions aﬀect the cost term Cwh in (16) directly, and
+the term Cst indirectly. The latter eﬀect is a result of warehouse replenishment
+setting a maximum limit on store inventory levels, in turn aﬀecting the terms in
+(8). As a result, this can be multi-agent settings while sharing rewards among each
+other. Similar to team spirit proposed in [Berner et al. (2019)], Warehouse replen-
+ishment agent would receive some proportion of the store reward/cost. However
+we do not anneal it and keep it constant over the training period.
+On the other hand, the store replenishment decisions aﬀect Cst directly, but are
+not strong drivers of Cwh. While higher demand from stores can drive up warehouse
+costs, there is a limit imposed by maximum inventory levels in the store. In the
+long run, average demand from stores to the warehouse should be approximately
+equal to the average sales from the stores, with the diﬀerence explained by wastage
+of perishables. Therefore, we design the inputs and rewards of the store agents to
+be independent of performance of the warehouse and of the other stores6. The
+6 We experimented with the alternative option of including warehouse state and rewards in
+the store agents, with surprising results. These are covered in Section 5.
+
+================================================================================
+PAGE 10
+================================================================================
+
+10
+N.N. Sultana et al.
+Environment
+Warehouse
+agent
+Store 2
+agent
+Store 3
+agent
+Store 1
+agent
+Fig. 2 Multi-agent decision-making architecture. The store agents compute individual de-
+cisions uij, which are concatenated and clipped to conform to capacity constraints, before
+communicating them to the environment. A similar approach is used in the warehouse.
+warehouse receives a portion of rewards from the stores in order to learn strategies
+that meet customer demand while minimising replenishment costs. The key design
+criterion in both types of agents is to ensure that the state and action spaces are
+independent of (i) the number P of products moving through the supply chain, and
+(ii) the number S of stores being supplied from the warehouse. The architecture
+depicted in Fig. 2 is designed to achieve this objective, and is described in detail
+below.
+4.1 Observations and actions
+Table 1 summarises the observation and action spaces used for the store replen-
+ishment agent. The design of these spaces is inspired by the existing features that
+state-of-the-art replenishment systems use, and is meant to be ‘trustworthy’ or
+‘explainable’ from a business perspective. The framework also allows us to com-
+pute replenishment quantities for each product independently, while receiving some
+global information in the form of aggregated demand on the system.
+Table 1 Observations (inputs) and actions (outputs) for product i in store j.
+Input
+Explanation
+xij(t)
+Current inventory level
+ˆwij(t + 1)
+Forecast sales in [t, t + 1)
+ˆqij(t)
+Predicted wastage in existing inventory in [t, t + 1)
+vi
+Unit volume of product i
+vT ˆwj(t)
+Total volume of forecast for all products
+Output
+Explanation
+uij(t)
+Replenishment quantity, quantised to a set of discrete choices
+The ﬁrst three inputs relate to the instantaneous state of the system with
+respect to product i in store j. Of these, the current inventory level and sales
+
+================================================================================
+PAGE 11
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+11
+forecast are simply the relevant elements of the vectors x and w. The third input
+is an estimate of wastage of product i in the next time period, based on its current
+inventory level. This number may be computed using probabilistic estimates (in
+the case of fresh produce) or actual sell-by dates (in the case of labelled products).
+It tells the algorithm about the expected loss of inventory in addition to the sales
+forecast. The fourth input is unit volume of product i, which is the relevant aspect
+of product meta-data in this model7. It helps the algorithm recognise the eﬀect of
+the current product on the aggregate capacity constraint.
+The last input in Table 1 is a derived feature that indicates total demand on
+the system, with respect to constraint (5). This indicator acts as an inhibitor to the
+replenishment quantity for product i, if the total demand on the system is high.
+It also helps the RL agent correlate the last term in the observed rewards (the
+capacity exceedance penalty) with the observations. The output of the RL agent
+is uij(t), which is the desired action for product i in store j at time t. Individual
+actions are concatenated to form uj(t), as shown in Fig. 2. In addition to the
+concatenation, we also normalise the vector by ρj in order to ensure compliance
+with constraint (5). For reasons explained in Section 5, we do not include any
+inputs indicating the states of the warehouse or of other stores.
+Table 2 summarises the observation and action spaces used for the warehouse
+replenishment agent. The ﬁrst three inputs relate to the instantaneous state of the
+system with respect to each product where ˆ
+Wi(n(t + 2)) is the summation of the
+each store order normalized to DC maximum shelf capacity and ˆχi(n(t + 1)) is
+the projected warehouse inventory at the end of n(t + 1) time period computed
+by subtracting the store order forecast ˆ
+Wi(n(t + 1)) from the current inventory
+χi(nt). The fourth input is the predicted wastage quantity ˆQwaste,i(n(t + 2)) of
+product i in the next time period, based on its projected inventory level. The last
+term Iempty is a boolean indicator stating whether a product is at empty stock.
+Given that (i) the ﬁxed cost of warehouse replenishment (ordering from a vendor)
+is the driving factor behind total cost, and (ii) there is no physical constraint on
+total replenishment of the warehouse (unlike in the case of stores), we deﬁne the
+action of the warehouse agent to be the binary indicator bi from Equation (15).
+The quantity of replenishment µi(nt) is computed to be equal to the remaining
+space for that product,
+µi(nt) =
+(
+1 −χi(nt),
+if bi(nt) = 1
+0,
+if bi(nt) = 0
+4.2 Rewards
+The key challenges with computation of individual elements of uj are (i) ensuring
+that the system-level constraint (5) is met, and (ii) that all products are treated
+fairly. Both challenges are partially addressed using the reward structure. The
+fairness issue is addressed using the percentile spread term in (8), since it penalises
+the agent if some products have low inventories while others are at high levels. The
+7 Where relevant, one could also consider unit weight and physical dimensions.
+
+================================================================================
+PAGE 12
+================================================================================
+
+12
+N.N. Sultana et al.
+Table 2 Observations (inputs) and actions (outputs) for product i in warehouse.
+Input
+Explanation
+χi(nt)
+Current inventory level
+ˆχi(n(t + 1))
+Projected inventory level when action will be implemented
+ˆ
+Wi(n(t + 2))
+Forecast aggregate store replenishment demand
+ˆQwaste,i(n(t + 2))
+Predicted wastage quantity
+Iempty
+Binary ﬂag indicating whether inventory is at empty stock
+Output
+Explanation
+bi(nt)
+Replenishment decision, binary
+volume constraint is introduced as a soft penalty in the following reward deﬁnition,
+adapted for individual decision-making.
+Rij(t) = 1 −bij,empty(t) −qwaste,ij(t) −∆xj(t).95
+.05 −α (ρj −1),
+(17)
+where bij,empty(t) is a binary variable indicating whether inventory of product i
+in store j dropped to zero in the current time period, α is a constant parameter,
+and ρj is the ratio of total volume requested by the RL agent to the volume that
+can be feasibly transported to store j. We formally deﬁne this as,
+ρj = max
+vT uj(t)
+vmax,j , 1
+
+.
+Equation (17) deﬁnes the reward that is actually returned to the RL agent, and
+is related to the store cost deﬁned in (8). If the aggregate actions output by the
+agent (across all products) do not exceed the available capacity (ρ = 1), then the
+average value of (17) is equal to (1 −Cj,st). This implies that maximising Rij(t) is
+equivalent to minimising Cj,st, as long as system constraints are not violated. The
+last two terms of (17) are common to all products at a given time step t.
+The warehouse reward is driven primarily by the cost of replenishment Cwh,i
+and the quantity of replenishment requests from stores that are refused in the time
+periods n(t + 1) : n(t + 2), denoted by Ωi(n(t + 1)). Note that the refused order
+penalty applies only from time period n(t + 1) onwards, because this is when the
+eﬀect of action bi(nt) is seen. In addition to the warehouse cost, we also include
+a proportion of the store replenishment reward to the warehouse agent. The net
+reward function is given by,
+Rwh,i(nt) = 1 −Cwh,i(nt) −α1 Ωi(n(t + 1)) + α2
+S
+X
+j=1
+Rij(t),
+(18)
+where α1 and α2 are user-deﬁned constant weights.
+4.3 Model implementations for store and warehouse agents
+We now describe the speciﬁc RL algorithms and neural network architectures for
+the store and warehouse agents. While both agents use A2C [Konda and Tsitsiklis
+(2000)], the store agent uses a modiﬁed training procedure for faster convergence
+and smoother policies.
+
+================================================================================
+PAGE 13
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+13
+4.3.1 Store Agent
+The computation of each element uij(t) is carried out using advantage actor critic
+(A2C) [Konda and Tsitsiklis (2000)]. The critic network accepts the 5 features
+from Table 1 as input, contains one hidden layer with relu as activation, and
+produces a scalar value output with linear activation in the output layer. Actor
+model has a input same as critic with 3 hidden layers with relu as activation
+and ﬁnal layer with Softmax user-deﬁned set of 14 quantized actions between 0
+(no replenishment) and 1 (replenishment equal to maximum space available for
+product i in store j)8. In general, the number of quantized actions is arbitrary,
+and can be based on the most common replenishment quanta in the store9.
+Weights are shared across the products to ensure the fairness across products
+and to ensure that new products could be added without further ﬁne-tuning of
+the weights. The advantage of this approach is that it splits the original task into
+constant-scale sub-tasks that can be executed in parallel. Therefore, the same al-
+gorithm can be applied to instances where there are a very large (or variable)
+number of products. However, we create separate sets of models for each store to
+better model diﬀerent behaviours of that store. This is a realistic situation in dy-
+namic environments; for example, retailers are continuously adding new products
+and removing old products from their portfolio.
+Training paradigm and loss functions of this agent is modiﬁed from vanilla
+A2C [Konda and Tsitsiklis (2000)], For each action uij, we ﬁrst compute the ad-
+vantage δij using the TD(0) discounted reward, as per standard A2C. However, we
+do not directly use the advantage-weighted sum of logits to compute the gradients
+of the actor, because of the following reasoning. First, our output layer is softmax.
+Additionally, unlike the typical discrete choice problem, the actions in our case
+represent quantised levels of replenishment. Therefore, consecutive actions have
+a similar eﬀect on the trajectory, and the distinction between right and wrong
+actions is not as stark as in discrete choice. We account for this property by using
+the following procedure for training the actor, which we found beneﬁts both the
+rate of learning and the smoothness of learned policies.
+1. Let us denote by ℓij the vector of logits corresponding to the softmax output
+for product i in store j. Further, let us assume that the rth action is chosen,
+and it has the corresponding logit activation ℓij(r).
+2. We denote by ℓ∗the target logit vector that we wish to match. The elements
+of ℓ∗are computed using the relation,
+ℓ∗
+ij(r′) =
+
+ℓij(r′) +
+δij
+|r −r′| + 1
+
+∀r′ ∈{1, 2, . . . , 14}.
+3. The above relationship increases the rth logit by δij, but also adds fractions
+of the advantage to neighbouring actions. This results in a smoother target
+vector. Finally, the target vector ℓ∗is run through a softmax output. The actor
+network is trained to minimise the cross-entropy loss between the original and
+the modiﬁed softmax output. This is shown graphically in Fig. 3.
+8 The speciﬁc actions used in this paper are {0, 0.005, 0.01, 0.0125, 0.015, 0.0175, 0.02, 0.03,
+0.04, 0.08, 0.12, 0.2, 0.5, 1}
+9 For example, bottles of water may be easiest to ship in multiples of 12.
+
+================================================================================
+PAGE 14
+================================================================================
+
+14
+N.N. Sultana et al.
++
+=
+Softmax of
+raw target
+Raw target
+Smoothed
+Advantage
+Original
+Cross-Entropy Loss
+Action
+Probability
+Log
+Probability
+Fig. 3 Training procedure for the actor network in the store replenishment agent.
+4.3.2 Warehouse Agent
+We describe an algorithm for the warehouse replenishment agent which learns
+to handle multiple stores with multiple capacity and manage to learn the binary
+actions µi of whether to replenish or not at that point of time. The lead time for DC
+is 1 day or after n time period (nt) of store replenishment, hence the actions need to
+be taken one day advance of its actual replenishment, which includes stochasticity
+while predicting the projected inventory value rather than actual inventory at that
+time. The agent parameters is shared across all the products of the same warehouse
+similar to store agents. DC/Warehouse follows vanilla A2C algorithm as its output
+is only binary action. The actor consists of two layer network with relu as hidden
+activations and Softmax as the output activation. Critic has single hidden layer
+with relu activation for hidden layer while the output layer activation is linear.
+Both actor and critic network accepts the input features as given in Table 2.
+4.4 Training process
+Considering the store and warehouse replenishment as a two-echelon supply chain
+problem, we train the store agents (lower echelon) ﬁrst, followed by the warehouse
+agent (higher echelon). The speciﬁc steps that we follow are listed below, with
+the speciﬁc example of one warehouse supplying three stores, and with each store
+being replenished by a separate truck (volume constraint).
+1. Training of store replenishment agents
+– Three copies of the A2C architecture for store replenishment (Section 4.3.1)
+are created, one for each store. Weights for all products within a given store
+are shared. For simplicity, we assume that all three stores handle the same
+products (50, 220, or 1000, depending on the instance). However, this is
+not a technical requirement.
+– The three stores are trained independently of each other (on separate com-
+putational threads), using transactional data derived for each store (de-
+scribed in Section 5.1).
+– During store training, we assume that requested replenishment quantities
+for all products are always available in the warehouse (see note below).
+Training is stopped upon reaching convergence, as explained in Section 5.
+2. Training of warehouse replenishment agent
+– Warehouse agent training starts only after all three stores have converged.
+During this phase, we do not train the store agents further. The goal is
+
+================================================================================
+PAGE 15
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+15
+to compute a warehouse replenishment policy that is able to serve the
+store demand (which is the primary objective of the supply chain), while
+minimising its own cost subject to that constraint.
+– We initialise the warehouse A2C architecture (4.3.2), and load the previ-
+ously trained store replenishment models. Since the warehouse replenish-
+ment is dependent on store sales, we reuse the product sales data used for
+store agent training.
+– Since the warehouse inputs include ˆχi(n(t + 1)), the projected warehouse
+inventory at the time action µ(nt) takes eﬀect, and ˆ
+Wi(n(t + 2)) forecast
+of replenishment requests from stores in the subsequent n time periods, we
+need a way of computing these quantities. Therefore, we run two environ-
+ments in parallel: one for the simulation and training, and another for the
+rollout of store replenishment. In each time step, the rollout environment is
+initialised with the current inventory levels in the stores and the warehouse,
+and the forecast data are used to compute ˆχi(n(t + 1)) and ˆ
+Wi(n(t + 2)).
+The output actions for store agent as well as warehouse agent are drawn from
+a multinomial distribution. The multinomial distribution is a multivariate gener-
+alisation of the binomial distribution. Since it randomly draws samples it includes
+the exploration required as in case of epsilon greedy method until convergence.
+We have observed that multinomial exploration tends to converge faster as com-
+pared to the epsilon greedy approach as shown in Figure 4. Epsilon linearly decays
+over time in 2000 episodes where we exploit the current situation with probabil-
+ity (1 −epsilon) and explore a new option randomly with probability epsilon,
+where epsilon is a hyper-parameter. As noticeable, the learning does not converge
+in epsilon greedy approach even after 2500 episodes while using multinomial the
+learning curve converges within 500 episodes.
+0.00
+0.25
+0.50
+0.75
+1.00
+0
+500
+1000
+1500
+2000
+2500
+Episodes
+Mean reward
+Epsilon
+EpsilonGreedy
+Multinomial
+Fig. 4 Comparison of epsilon greedy training with the multinomial approach
+
+================================================================================
+PAGE 16
+================================================================================
+
+16
+N.N. Sultana et al.
+5 Experiments and Results
+We describe experiments with a scenario consisting of primarily one warehouse
+and three stores. Three diﬀerent instances are considered, with 50, 220, and 1000
+product types respectively. Towards the end of this section, we also describe ex-
+periments where the algorithms are trained on a certain number of stores and
+products, and tested on a diﬀerent number of stores or products.
+5.1 Data Description
+We use a public data set for brick and mortar stores [Kaggle (Retrieved 08-2018)] as
+the basis for the experimentation. The original data set includes purchase data for
+50,000 product types and 60,000 unique customers. However, it does not contain
+meta-data about the products (dimensions, weight) and also does not specify date
+of purchase (although it speciﬁes the day of week). Instead, it measures the number
+of days elapsed between successive purchases by each customer. We ﬁrst assign a
+random date to the ﬁrst order of each unique customer while respecting the day of
+week given in the original data set. This implicitly assigns speciﬁc date and time
+stamps to each purchase. Additionally, we assign dimension and weight to each
+product type based on the product label (which is available in the original data
+set). Hence the modiﬁed dataset consists of forecasts and corresponding sales for
+each product for 349 days, equivalent to 1396 time periods of 6 hours each. We
+divide the dataset into training and testing sets, with the initial 900 time periods
+as training set and the remaining 496 time periods as the testing set.
+We evaluated our approach on three subsets of the prepared dataset, consist-
+ing of 50, 220 and 1000 products respectively. The products are assumed to pass
+through a single warehouse, which supplies three stores using separate trucks (sep-
+arate volume constraints). While all the stores handle the same variety of products,
+they each have diﬀerent shelf capacities, and diﬀerent sales rates relative to those
+capacities. The sales statistics and relative sizes of the stores are listed in Table
+3. For each instance, the warehouse capacity was sized to hold about 7 days (28
+time periods) worth of demand from the stores, aggregated over all three stores.
+In order to set the volume capacity of each truck in each instance, we wished to
+ensure a value that was high enough for the stores to maintain modest inventory
+levels of all products, but low enough to ensure that mistakes in replenishment
+resulted in poor performance for several subsequent time periods. We ran two
+heuristic baseline algorithms (described in detail later) for diﬀerent values of the
+Table 3 Summary of the three data sets, listing for each store: (i) average sales per time
+period normalized by shelf capacities of the products, (ii) relative shelf capacities of the stores,
+and (iii) chosen truck volume.
+ID
+50 products
+220 products
+1000 products
+Norm
+Rel
+Trk vol
+Norm
+Rel
+Trk vol
+Norm
+Rel
+Trk vol
+Sales
+Capc
+106cm3
+Sales
+Capc
+106cm3
+Sales
+Capc
+106cm3
+Store1
+1.7%
+1x
+0.45
+2.1%
+1x
+1.80
+1.9%
+1x
+2.20
+Store2
+3.3%
+2x
+1.30
+3.7%
+2x
+6.20
+2.7%
+1.5x
+4.20
+Store3
+3.3%
+1.5x
+1.00
+3.7%
+1.5x
+4.70
+2.8%
+2x
+5.50
+
+================================================================================
+PAGE 17
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+17
+Volume selected = 0.45 Million
+(a)
+Volume  
+selected =1.8 
+Million
+(b)
+Volume selected 
+= 2.2 Million
+(c)
+Fig. 5 Truck volume and weight selection by validating across a range of volume and weight(a)
+Store 1 (50 products) (b) Store 1 (220 products) (c) Store 1 (1000 products)
+(a)
+(b)
+(c)
+Fig. 6 Relationship between actual and forecast orders for (a) Store 1 (50 products) (b) Store
+1 (220 products) (c) Store 1 (1000 products)
+volume constraint. Illustrative obtained rewards are shown in Fig. 5. The ‘clairvoy-
+ant’ version uses actual sales data (perfect forecasts) for replenishment decisions,
+and thus signiﬁcantly outperforms the basic heuristic over a range of truck volume
+constraints. We chose values where suﬃcient scope for optimisation was available,
+between the performance of the basic heuristic and its clairvoyant variant.
+Figure 6 shows the relation between the forecast and the actual orders across
+the number of products for the three instances. The Pearson correlation measures
+the linear relationship between the forecast provided to the RL agent and the ac-
+tual sales. The instance with 50 products is given poor forecast accuracy (nearly
+independent of actual sales), the instance with 220 products has reasonable ac-
+curacy, while the instance with 1000 products has very high forecast accuracy.
+The subsequent experimental results show that despite the diﬀerence in forecast
+accuracy across the various product datasets, the RL agent is able to learn good
+replenishment policies.
+5.2 Baseline algorithms
+We use two versions of a standard algorithm from supply chain literature known
+as s-policy [Nahmias and Smith (1994)] for computing baseline levels of solution
+quality. We do not run other reinforcement learning baselines because our ex-
+periments showed that algorithms such as DQN [Mnih et al. (2015)] and DDPG
+[Lillicrap et al. (2015)] reach similar levels of performance, if the state and actions
+spaces are kept the same as those described in Section 4. The only diﬀerences are
+minor variations in performance, and the time required for convergence. DDPG
+in particular, was noted to take longer to converge than either DQN or A2C. In
+
+================================================================================
+PAGE 18
+================================================================================
+
+18
+N.N. Sultana et al.
+the description below, both store and warehouse replenishment is carried out by
+similar heuristics.
+5.2.1 Constant-inventory heuristic
+Algorithms in the s-policy family of heuristics aim to maintain a constant level of
+inventory over time, by accounting for current inventory levels and the upcoming
+forecast demand. If we deﬁne x∗
+j to be the target level of inventories for the prod-
+ucts in store j, the desired replenishment quantity is designed to satisfy forecast
+sales and reach x∗by the end of the time period. The expression is given by,
+uhe,j(t) = max
+h
+0, x∗
+j + ˆwj(t + 1) −xj(t)−i
+.
+(19)
+The computed action uhe(t) according to (19) already satisﬁes constraints (3) and
+(4), since 0 ≤x∗
+j ≤1. As with the RL outputs, the desired replenishment quanti-
+ties will be normalised by the total demand on volume capacity. The normalisation
+constant ρhe,j will be deﬁned by,
+ρhe,j = max
+vT uhe(t)
+vmax,j
+, 1
+
+In this work, we use a constant value of x∗
+j = 0.25 for all products and stores. For
+warehouse replenishment, we use the same concept, with a small modiﬁcation to
+account for the binary nature of decisions bi. We choose to replenish a product i
+(that is, bi(nt) = 1) if the projected inventory level at time n(t + 1) is expected to
+be insuﬃcient for lasting until time n(t+2); that is, if ˆχi(n(t+1)) < ˆ
+Wi(n(t+2)).
+5.2.2 Clairvoyant version of heuristic
+For a baseline with stronger solution quality, we deﬁne a ‘clairvoyant’ version of
+the heuristic approach described above. This algorithm uses the same procedure as
+described for the constant-inventory heuristic for stores, but the forecast of product
+sales is replaced by the true realised future demand. Warehouse replenishment
+decisions are set to bi = 1 if the true replenishment demand from stores exceeds
+the true inventory at time n(t + 1). This is clearly infeasible from a practical
+perspective (sales cannot be predicted exactly), but it allows us to remove the
+eﬀect of forecast inaccuracy from the results. As we show in the next section,
+clairvoyance gives the heuristic an advantage over RL which does not use future
+information, but not every time.
+5.3 Results and Discussion
+We now report and analyse results of training and testing, run for several instances
+of the problem. Wherever applicable, training of store agents is completed ﬁrst,
+assuming the warehouse has inﬁnite capacity. Subsequently, the warehouse agent
+is trained in conjunction with the store agents, where the policies of the latter
+are kept ﬁxed. We experimented with several variations of the training regime,
+including ones where the warehouse inventory and reward was partially fed to the
+
+================================================================================
+PAGE 19
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+19
+−0.20
+−0.15
+−0.10
+−0.05
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+0.40
+0.45
+0.50
+0.55
+0.60
+0.65
+0.70
+0.75
+0.80
+0.85
+0
+200
+400
+600
+Episodes
+Mean reward
+SharedWarehouseInvReward
+TrainAlltogether
+WarehouseInfinite
+Fig. 7 Rewards during training for Store 1 (220 products), during three diﬀerent curricula: (i)
+independently of the warehouse (green plot), (ii) simultaneously with the warehouse and other
+stores (blue plot), and (iii) simultaneously with the warehouse and other stores, and including a
+portion of warehouse reward (red plot). Training is automatically terminated when convergence
+is achieved, as described in the text.
+store agents, and the stores and warehouse were trained together. Fig. 7 shows the
+rewards during training for Store 1 (220 products), during three diﬀerent curricula:
+(i) independently of the warehouse, (ii) simultaneously with the warehouse and
+other stores, and (iii) simultaneously with the warehouse and other stores, and
+including a portion of warehouse reward. We see that the best store reward is
+achieved in the ﬁrst case, when the store trains without any warehouse constraints
+or rewards. The warehouse rewards show an opposite trend to the one for stores,
+but the learnt policies are undesirable, as explained below.
+In general, we found that inclusion of warehouse rewards during store training
+resulted in policies where the warehouse purchased fewer products from vendors,
+and stores (cognizant of low inventory in the warehouse) asked for lower replenish-
+ment from the warehouse, thus achieving lower sales overall. Simultaneous training
+of the warehouse and stores, while not providing an explicit reward, nevertheless
+constrained the environment to supply only as much replenishment as the ware-
+house currently held. We ﬁnally decided that the best option was to divide the
+responsibility of the agents clearly; the stores must fulﬁl customer demand for
+products (assuming that the warehouse will be able to provide as much replen-
+ishment as needed), while the warehouse must ensure that replenishment requests
+from stores are met to the extent possible. Any cost optimisation done by the
+warehouse should not result in lower store replenishment.
+Training results: Fig. 8, Fig. 9, and Fig. 10 show the results during training
+with the curriculum as described above, for 50, 220, and 1000 products respec-
+tively. In each plot, actions are being chosen using a multinomial distribution over
+the output probabilities. This allows us to stop training whenever a store or ware-
+house achieves convergence (variance of reward over last 50 episodes less than
+10−4). When all three store agents achieve convergence, the warehouse training
+is initiated. All the plots also show variation of store rewards during warehouse
+
+================================================================================
+PAGE 20
+================================================================================
+
+20
+N.N. Sultana et al.
+training; we reiterate that these changes are due to variations in the warehouse
+behaviour, and the store policies themselves are ﬁxed. Training steps are executed
+after every 5 episodes of experience collection (which can be parallelised), and the
+training uses a batch size of 128 time steps (including all products) and 40 epochs
+for each sample. Fig.. 8, Fig. 9, and Fig. 10 are segregated into two parts, where the
+ﬁrst part depicts store training and the second part depicts warehouse training.
+The Y-axis is average reward across all time periods and products in an episode.
+We can see the rapid initial learning which is eﬀectively achieved through multi-
+nomial sampling as explained earlier. For 1000 products it takes comparatively
+longer to achieve convergence which might be due to large number of eﬀective
+actions making up the constraints.
+Store Training
+Warehouse Training
+0.750
+0.775
+0.800
+0.825
+0.4
+0.6
+0.8
+0
+500
+1000
+1500
+Episodes
+Mean reward
+Store1
+Store2
+Store3
+Warehouse
+Fig. 8 Training reward of Warehouse and Store for the 50 products
+Store Training
+Warehouse Training
+0.5
+0.6
+0.7
+0.8
+0.9
+0
+250
+500
+750
+1000
+1250
+Episodes
+Mean reward
+Store1
+Store2
+Store3
+Warehouse
+Fig. 9 Training reward of Warehouse and Store for the 220 products
+
+================================================================================
+PAGE 21
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+21
+Store Training
+Warehouse Training
+0.76
+0.78
+0.80
+0.82
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+0
+500
+1000
+1500
+Episodes
+Mean reward
+Store1
+Store2
+Store3
+Warehouse
+Fig. 10 Training reward of Warehouse and Store for the 1000 products
+Alternative policies for warehouse replenishment: Since the warehouse
+decisions are binary, we were able to experiment with several heuristic policies.
+Table 4 compiles these results. The policies that have not been introduced before
+are: (i) All ones, where the warehouse replenishes all products on all days, (ii)
+All zeroes, where no product is ever replenished in the warehouse, (iii) Alternate,
+where each product is replenished in the warehouse in alternate time periods,
+and (iv) Random, where each product has a 50% chance of being replenished in
+any given time period. The results are shown for 50 products over training data.
+The eﬃciency of RL policy to eﬀectively handle the trade-oﬀbetween extremes is
+clearly visible. While All ones achieves the best store rewards, it drastically reduces
+the warehouse rewards, eﬀectively bringing down the system reward. RL is able
+to beat a purely random stochastic policy, emphasising that learning has taken
+place. The only policy that performs uniformly better than RL is Clairvoyant,
+which cheats by using true future sales values.
+Table 4 Diﬀerent Warehouse policies with Stores on training data for 50 products
+π
+Warehouse
+Store1
+Store2
+Store3
+All ones
+0.126
+0.811
+0.830
+0.832
+All zeros
+0.002
+-0.174
+-0.187
+-0.188
+Alternate
+0.346
+0.806
+0.234
+0.827
+Random
+0.355
+0.714
+0.732
+0.723
+RL
+0.464
+0.798
+0.816
+0.812
+Heuristic
+0.280
+0.797
+0.803
+0.801
+Clairvoyant
+0.515
+0.810
+0.828
+0.829
+Individual reward components:
+To understand the internal tradeoﬀs
+among the diﬀerent components of total reward, we plot reward components of 220
+product data and store 1 as shown in Figure 11. We observe that the mean average
+reward across all the components of system reward decreases (negative magnitude)
+until convergence. Average inventory 11(e) for all stores decreases slightly to main-
+tain the wastage and percentile reward, while keeping them above the stock-out
+
+================================================================================
+PAGE 22
+================================================================================
+
+22
+N.N. Sultana et al.
+−0.03
+−0.02
+−0.01
+0.00
+0
+100
+200
+300
+400
+500
+Episodes
+Mean reward
+RL
+Heuristic
+Clairvoyant
+(a) Wastage quantity
+−0.6
+−0.4
+−0.2
+0.0
+0
+100
+200
+300
+400
+500
+Episodes
+Mean reward
+RL
+Heuristic
+Clairvoyant
+(b) Percentile reward
+−0.75
+−0.50
+−0.25
+0.00
+0
+100
+200
+300
+400
+500
+Episodes
+Mean reward
+RL
+Heuristic
+Clairvoyant
+(c) Reward near zero
+−0.12
+−0.09
+−0.06
+−0.03
+0.00
+0
+100
+200
+300
+400
+500
+Episodes
+Mean reward
+RL
+Heuristic
+Clairvoyant
+(d) Refused order
+0.0
+0.2
+0.4
+0.6
+0
+100
+200
+300
+400
+500
+Episodes
+Mean reward
+RL
+Heuristic
+Clairvoyant
+(e) Average Inventory
+Fig. 11 Individual components of store replenishment rewards for Store 1 with 220 products.
+−0.125
+−0.100
+−0.075
+0
+100
+200
+300
+400
+500
+Episodes
+Mean reward
+RL
+Heuristic
+Clairvoyant
+(a) Wastage quantity
+0.04
+0.06
+0.08
+0
+100
+200
+300
+400
+500
+Episodes
+Mean reward
+RL
+Heuristic
+Clairvoyant
+(b) Store reward
+−0.20
+−0.16
+−0.12
+0
+100
+200
+300
+400
+500
+Episodes
+Mean reward
+RL
+Heuristic
+Clairvoyant
+(c) Replenish cost
+−0.15
+−0.10
+−0.05
+0.00
+0
+100
+200
+300
+400
+500
+Episodes
+Mean reward
+RL
+Heuristic
+Clairvoyant
+(d) Refused Orders
+Fig. 12 Individual components of warehouse rewards, for 220 products, 3 stores.
+level (near zero reward 11(c) is almost close to zero). Similarly for the warehouse,
+individual components of its system reward is shown in Figure 12. The refused
+order in Figure 12(d) and store reward in Figure 12(b) are inversely proportional
+to each other since reduction in refusal from warehouse would improve the stores
+and vice versa. It learns to minimize the replenishment cost on warehouse while
+maintaining a balance between cost and wastage quantity.
+Results on test data:
+The results on an independent 4 months of test
+data (496 time periods) are compiled in Table 5, where we observe that the over-
+all performance using RL is better than the baseline constant-inventory heuristic
+algorithm on unseen data. Surprisingly, RL performs even better than the Clair-
+voyant policy for Store 1 in all three instances, and is also signiﬁcantly better
+
+================================================================================
+PAGE 23
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+23
+Table 5 Results on testing data
+Methods
+Warehouse
+Store1
+Store2
+Store3
+50 products
+RL
+0.451
+0.793
+0.811
+0.805
+Heuristic
+0.392
+0.617
+0.671
+0.690
+Clairvoyant
+0.552
+0.766
+0.838
+0.817
+220 products
+RL
+0.703
+0.783
+0.801
+0.784
+Heuristic
+0.738
+0.610
+0.695
+0.692
+Clairvoyant
+0.769
+0.716
+0.839
+0.836
+1000 products
+RL
+0.702
+0.796
+0.820
+0.818
+Heuristic
+0.660
+0.591
+0.679
+0.669
+Clairvoyant
+0.735
+0.750
+0.833
+0.680
+for Store 3 in the 1000 product instance. This is explained by the fact that the
+Clairvoyant policy - while it uses true future sales values - aims to maintain a
+user-deﬁned constant inventory level. It is possible that depending on sales trends
+and forecasts, changing the inventory levels over time yields better rewards than
+keeping inventory ﬁxed at all times.
+Transfer learning: The key advantage of cloning the policy across products
+and execution in parallel is that the models can handle a change in the number of
+products without re-training10. Table 6 compares the results on a 70 product data
+set with the models trained on 50 products, versus the models trained from scratch
+on 70 products. The truck volume capacity has been proportionally scaled to be
+suﬃcient for 70 products. We observe that RL results for transfer learning and
+training from scratch have almost similar performance, and both models perform
+better than the heuristic.
+For the warehouse, there is an additional dimension to transfer learning: in-
+stead of a change in the number of products, the warehouse also needs to handle
+a change in the number of stores being replenished. Table 7 shows such an experi-
+ment, where the number of products remains the same, but ‘Store 4’ is attached to
+the warehouse without retraining. The inputs to the warehouse model are rescaled
+(new normalisation factors) to accommodate the demand of the additional store,
+but no other changes are made. We see that RL is able to handle the new store
+seamlessly, and in fact performs better than the Clairvoyant policy. These re-
+sults demonstrate the models capability to handle variable dimensions as well as
+additional nodes without disrupting any operational aspect of the inventory man-
+agement problem. It thus forms the basis for a viable business solution.
+Policy insights: In order to understand the learned policies directly (rather
+than vicariously, through reward outcomes), we run experiments to measure the
+eﬀect of diﬀerent input features on the requested replenishment. We compare the
+requested replenishment action as a function of current inventory and forecast in
+Figure 13. The ﬁgure shows a heatmap with the x-axis representing current inven-
+tory in the store and the y-axis representing corresponding forecast. We query the
+RL policy with all the permutation of the these two variables. In almost all the
+stores with low inventory and high forecast (lower-left corner) the replenishment
+10 This is especially critical for real-world deployment. Retailers are constantly introducing
+new products and retiring new products, which means we cannot aﬀord to build models that
+have to be retrained all the time.
+
+================================================================================
+PAGE 24
+================================================================================
+
+24
+N.N. Sultana et al.
+Table 6 Transfer learning of warehouse and stores on additional products.
+Methods
+Warehouse
+Store1
+Store2
+Store3
+70 products
+RL (transfer from 50 prod)
+0.428
+0.764
+0.811
+0.796
+RL (trained on 70 prod)
+0.431
+0.784
+0.819
+0.812
+Heuristic
+0.299
+0.554
+0.672
+0.673
+Clairvoyant
+0.498
+0.779
+0.837
+0.825
+Table 7 Transfer learning of warehouse on an unseen Store 4, with 1.75x capacity of Store 1.
+Methods
+Warehouse
+Store1
+Store2
+Store3
+Store4
+50 products
+RL
+0.446
+0.792
+0.803
+0.806
+0.787
+Heuristic
+0.373
+0.619
+0.672
+0.693
+0.651
+Clairvoyant
+0.544
+0.767
+0.838
+0.818
+0.750
+Fig. 13 Policy heatmap for all stores and instances (50, 220, 1000 products) against current
+inventory and sales forecasts. Requested replenishment increases as current inventory decreases,
+and forecast increases (lower-left).
+actions are between 0.5 to 1 as normalized quantities. As inventory increases with
+lower forecast towards the top-right section the actions decreases to zero. How-
+ever, when number of products are higher (1000 products), the RL policy asks
+for lower replenishment on average. This is possibly an eﬀect of the law of large
+numbers; when the number of products is large, there is little chance of getting full
+replenishment (normalised output of 1.0) without incurring capacity exceedance
+penalties.
+6 Conclusion
+In this paper we described a reinforcement learning training paradigm for a real-
+world two echelon supply chain problem, illustrating the development with a sin-
+gle warehouse and three stores. A large varierty of experiments on three diﬀerent
+problem instances (50, 220, 1000 products) were reported, as were transfer learn-
+ing experiments for an unseen number of products (70 products) as well as stores
+(4 stores). All the diﬀerent supply chain nodes were treated as separate RL agents
+
+================================================================================
+PAGE 25
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+25
+and the training process was divided into two stages, where the ﬁrst part com-
+prises of store training (lower echelon) with inﬁnite warehouse capacity, followed
+by warehouse training (higher echelon). The warehouse training includes the store
+performance into its scalar reward which greatly inﬂuences to take into consider-
+ation the whole system overall performance improvement.
+We wish to emphasise that this problem is very close to reality. Not only does
+it handle capacity constraints like ﬁnite warehouse and transportation capacities
+and a variable number of products, but is designed for deployment as an actual
+business solution. Our RL agents perform reasonably well, beating the heuristic
+on almost all occasions and performing close to its clairvoyant version, which
+suggests it is able to optimize performance in the long run. For future work, we
+are looking at an extension of the problem where each product has a diﬀerent lead
+time for delivery from the suppliers to the warehouse. In conclusion, Reinforcement
+Learning could be a really useful strategy for solving such optimization problems
+and could be easily implemented practically providing better performance than
+current state-of-the-art strategies (mostly heuristics).
+References
+˚Astr¨om KJ, Wittenmark B (2013) Adaptive control. Courier Corporation
+Baniwal V, Kayal C, Shah D, Ma P, Khadilkar H (2019) An imitation learning
+approach for computing anticipatory picking decisions in retail distribution cen-
+tres. In: 2019 American Control Conference (ACC), IEEE, pp 4186–4191
+Barat S, Khadilkar H, Meisheri H, Kulkarni V, Baniwal V, Kumar P, Gajrani
+M (2019) Actor based simulation for closed loop control of supply chain using
+reinforcement learning. In: Proceedings of the 18th International Conference
+on Autonomous Agents and MultiAgent Systems, International Foundation for
+Autonomous Agents and Multiagent Systems, pp 1802–1804
+Berner C, Brockman G, Chan B, Cheung V, Debiak P, Dennison C, Farhi D,
+Fischer Q, Hashme S, Hesse C, J´ozefowicz R, Gray S, Olsson C, Pachocki JW,
+Petrov M, de Oliveira Pinto HP, Raiman J, Salimans T, Schlatter J, Schneider
+J, Sidor S, Sutskever I, Tang J, Wolski F, Zhang S (2019) Dota 2 with large
+scale deep reinforcement learning. ArXiv abs/1912.06680
+Bertsekas DP (2005) Dynamic programming and optimal control, Chapter 6, vol 1.
+Athena scientiﬁc Belmont, MA
+Braun MW, Rivera DE, Flores M, Carlyle WM, Kempf KG (2003) A model predic-
+tive control framework for robust management of multi-product, multi-echelon
+demand networks. Annual Reviews in Control 27(2):229–245
+Cachon G, Fisher M (1997) Campbell soup’s continuous replenishment program:
+evaluation and enhanced inventory decision rules. Production and Operations
+Management 6(3):266–276
+Camacho EF, Alba CB (2013) Model predictive control. Springer Science & Busi-
+ness Media
+Caro F, Gallien J (2010) Inventory management of a fast-fashion retail network.
+Operations Research 58(2):257–273
+Chandak Y, Theocharous G, Kostas J, Jordan S, Thomas PS (2019) Learning ac-
+tion representations for reinforcement learning. arXiv preprint arXiv:190200183
+
+================================================================================
+PAGE 26
+================================================================================
+
+26
+N.N. Sultana et al.
+Coelho LC, Laporte G (2014) Optimal joint replenishment, delivery and inventory
+management policies for perishable products. Computers & Operations Research
+47:42–52
+Condea C, Thiesse F, Fleisch E (2012) Rﬁd-enabled shelf replenishment with back-
+room monitoring in retail stores. Decision Support Systems 52(4):839–849
+De Oliveira LB, Camponogara E (2010) Multi-agent model predictive control
+of signaling split in urban traﬃc networks. Transportation Research Part C:
+Emerging Technologies 18(1):120–139
+El-Tantawy S, Abdulhai B, Abdelgawad H (2013) Multiagent reinforcement learn-
+ing for integrated network of adaptive traﬃc signal controllers (MARLIN-
+ATSC). IEEE Transactions on Intelligent Transportation Systems 14(3):1140–
+1150
+Fernie J, Sparks L (2018) Logistics and retail management: emerging issues and
+new challenges in the retail supply chain. Kogan page publishers
+Garcia C, Ibeas A, Herrera J, Vilanova R (2012) Inventory control for the supply
+chain: An adaptive control approach based on the identiﬁcation of the lead-time.
+Omega 40(3):314–327
+Giannoccaro I, Pontrandolfo P (2002) Inventory management in supply chains: a
+reinforcement learning approach. International Journal of Production Economics
+78(2):153–161
+Jiang C, Sheng Z (2009) Case-based reinforcement learning for dynamic inventory
+control in a multi-agent supply-chain system. Expert Systems with Applications
+36(3):6520–6526
+Kaggle (Retrieved 08-2018) Instacart market basket analysis data. https://www.
+kaggle.com/c/instacart-market-basket-analysis/data
+Kara A, Dogan I (2018) Reinforcement learning approaches for specifying order-
+ing policies of perishable inventory systems. Expert Systems with Applications
+91:150–158
+Khadilkar H (2019) A scalable reinforcement learning algorithm for scheduling rail-
+way lines. IEEE Transactions on Intelligent Transportation Systems 20(2):727–
+736
+Kober J, Bagnell JA, Peters J (2013) Reinforcement learning in robotics: A survey.
+The International Journal of Robotics Research 32(11):1238–1274
+Konda V, Tsitsiklis J (2000) Actor-critic algorithms. In: Advances in Neural In-
+formation Processing Systems, pp 1008–1014
+Van der Laan E, Salomon M (1997) Production planning and inventory control
+with remanufacturing and disposal. European Journal of Operational Research
+pp 264–278
+Lee HL, Billington C (1993) Material management in decentralized supply chains.
+Operations research 41(5):835–847
+Lillicrap TP, Hunt JJ, Pritzel A, Heess N, Erez T, Tassa Y, Silver D, Wierstra
+D (2015) Continuous control with deep reinforcement learning. arXiv preprint
+arXiv:150902971
+Littman ML (1994) Markov games as a framework for multi-agent reinforcement
+learning. In: Machine learning proceedings 1994, Elsevier, pp 157–163
+Mannion P, Mason K, Devlin S, Duggan J, Howley E (2016) Dynamic economic
+emissions dispatch optimisation using multi-agent reinforcement learning. In:
+Proceedings of the Adaptive and Learning Agents workshop (at AAMAS 2016)
+
+================================================================================
+PAGE 27
+================================================================================
+
+RL for Multi-Product Multi-Node Inventory Management
+27
+Mnih V, Kavukcuoglu K, Silver D, Rusu AA, Veness J, Bellemare MG, Graves
+A, Riedmiller M, Fidjeland AK, Ostrovski G, et al. (2015) Human-level control
+through deep reinforcement learning. Nature 518(7540):529–533
+Mousavi SS, Schukat M, Howley E (2017) Traﬃc light control using deep policy-
+gradient and value-function-based reinforcement learning. IET Intelligent Trans-
+port Systems 11(7):417–423
+Nachum O, Gu SS, Lee H, Levine S (2018) Data-eﬃcient hierarchical reinforcement
+learning. In: Advances in Neural Information Processing Systems, pp 3303–3313
+Nahmias S, Smith SA (1993) Mathematical Models of Retailer Inventory Systems:
+A Review, Springer US, Boston, MA, pp 249–278
+Nahmias S, Smith SA (1994) Optimizing inventory levels in a two-echelon retailer
+system with partial lost sales. Management Science 40(5):582–596
+Papadaki KP, Powell WB (2003) An adaptive dynamic programming algorithm
+for a stochastic multiproduct batch dispatch problem. Naval Research Logistics
+(NRL) 50(7):742–769
+Pathak K, Franch J, Agrawal SK (2005) Velocity and position control of a wheeled
+inverted pendulum by partial feedback linearization. IEEE Transactions on
+robotics 21(3):505–513
+Powell WB (2007) Approximate Dynamic Programming: Solving the curses of
+dimensionality, vol 703. John Wiley & Sons
+Schaal S (1999) Is imitation learning the route to humanoid robots? Trends in
+cognitive sciences 3(6):233–242
+Shervais S (2000) Adaptive critic design of control policies for a multi-echelon
+inventory system. PhD thesis, Portland State University
+Shervais S, Shannon TT, Lendaris GG (2003) Intelligent supply chain manage-
+ment using adaptive critic learning. IEEE Transactions on Systems, Man, and
+Cybernetics-Part A: Systems and Humans 33(2):235–244
+Si J, Barto AG, Powell WB, Wunsch D (2004) Handbook of learning and approx-
+imate dynamic programming, vol 2. John Wiley & Sons
+Silver EA (1979) A simple inventory replenishment decision rule for a linear trend
+in demand. Journal of the Operational Research society 30(1):71–75
+Smith SA, Agrawal N (2000) Management of multi-item retail inventory systems
+with demand substitution. Operations Research 48(1):50–64
+Tavakoli A, Pardo F, Kormushev P (2018) Action branching architectures for
+deep reinforcement learning. In: Thirty-Second AAAI Conference on Artiﬁcial
+Intelligence
+Theodorou E, Buchli J, Schaal S (2010) Reinforcement learning of motor skills
+in high dimensions: A path integral approach. In: Robotics and Automation
+(ICRA), IEEE, pp 2397–2403
+Van Hasselt H, Guez A, Silver D (2016) Deep reinforcement learning with double
+q-learning. In: AAAI, Phoenix, AZ, vol 2, p 5
+Verma R, Saikia S, Khadilkar H, Agarwal P, Srinivasan A, ShroﬀG (2019) An
+RL framework for container selection and ship load sequencing in ports. In:
+International conf. on autonomous agents and multi agent systems
+Vezhnevets AS, Osindero S, Schaul T, Heess N, Jaderberg M, Silver D,
+Kavukcuoglu K (2017) Feudal networks for hierarchical reinforcement learn-
+ing. In: Proceedings of the 34th International Conference on Machine Learning-
+Volume 70, JMLR. org, pp 3540–3549

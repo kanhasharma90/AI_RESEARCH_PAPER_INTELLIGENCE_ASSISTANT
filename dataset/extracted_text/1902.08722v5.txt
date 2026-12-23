@@ -1,0 +1,3009 @@
+PAPER ID: 1902.08722v5
+NUMBER OF PAGES: 32
+
+
+================================================================================
+PAGE 1
+================================================================================
+
+A Convex Relaxation Barrier to Tight Robustness
+Veriﬁcation of Neural Networks
+Hadi Salman∗
+Microsoft Research AI
+hadi.salman@microsoft.com
+Greg Yang
+Microsoft Research AI
+gregyang@microsoft.com
+Huan Zhang
+UCLA
+huan@huan-zhang.com
+Cho-Jui Hsieh
+UCLA
+chohsieh@cs.ucla.edu
+Pengchuan Zhang
+Microsoft Research AI
+penzhan@microsoft.com
+Abstract
+Veriﬁcation of neural networks enables us to gauge their robustness against ad-
+versarial attacks. Veriﬁcation algorithms fall into two categories: exact veriﬁers
+that run in exponential time and relaxed veriﬁers that are efﬁcient but incom-
+plete. In this paper, we unify all existing LP-relaxed veriﬁers, to the best of
+our knowledge, under a general convex relaxation framework. This framework
+works for neural networks with diverse architectures and nonlinearities and covers
+both primal and dual views of neural network veriﬁcation. Next, we perform
+large-scale experiments, amounting to more than 22 CPU-years, to obtain exact
+solution to the convex-relaxed problem that is optimal within our framework for
+ReLU networks. We ﬁnd the exact solution does not signiﬁcantly improve upon
+the gap between PGD and existing relaxed veriﬁers for various networks trained
+normally or robustly on MNIST and CIFAR datasets. Our results suggest there
+is an inherent barrier to tight veriﬁcation for the large class of methods captured
+by our framework. We discuss possible causes of this barrier and potential fu-
+ture directions for bypassing it. Our code and trained models are available at
+http://github.com/Hadisalman/robust-verify-benchmark.
+1
+Introduction
+A classiﬁcation neural network f : Rn →RK (where fi(x) should be thought of as the ith logit) is
+considered adversarially robust with respect to an input x and its neighborhood Sin(x) if
+min
+x′∈Sin(x),i̸=i∗fi∗(x) −fi(x′) > 0,
+where
+i∗= arg max
+j
+fj(x).
+(1)
+Many recent works have proposed robustness veriﬁcation methods by lower-bounding eq. (1); the
+positivity of this lower bound proves the robustness w.r.t. Sin(x). A dominant approach thus far has
+tried to relax eq. (1) into a convex optimization problem, from either the primal view [Zhang et al.,
+2018, Gehr et al., 2018, Singh et al., 2018, Weng et al., 2018] or the dual view [Wong and Kolter,
+2018, Dvijotham et al., 2018b, Wang et al., 2018b]. In our ﬁrst main contribution, we propose a
+layer-wise convex relaxation framework that uniﬁes these works and reveals the relationships between
+them (Fig. 1). We further show that the performance of methods within this framework is subject to a
+theoretical limit: the performance of the optimal layer-wise convex relaxation.
+This then begs the question: is the road to fast and accurate robustness veriﬁcation paved by just faster
+and more accurate layer-wise convex relaxation that approaches the theoretical limit? In our second
+main contribution, we answer this question in the negative. We perform extensive experiments with
+deep ReLU networks to compute the optimal layer-wise convex relaxation and compare with the
+∗Work done as part of the Microsoft AI Residency Program.
+33rd Conference on Neural Information Processing Systems (NeurIPS 2019), Vancouver, Canada.
+arXiv:1902.08722v5  [cs.LG]  10 Jan 2020
+
+================================================================================
+PAGE 2
+================================================================================
+
+DeepZ
+(Singh et al., 2018)
+DeepPoly
+(Singh et al., 2019)
+Neurify
+(Wang et al., 2018)
+Fast-Lin
+(Weng & Zhang et 
+al., 2018)
+CROWN
+(Zhang & Weng et 
+al., 2018)
+Optimal Convex Relaxation 
+“Problem (C)” With Eq. (6) & (7)
+Abstract Transformers
+Linear Outer Bounds
+Primal View
+Dual View
+Lagrangian Dual 
+(Dvijotham et al., 2018
+Qin et al., 2019)
+LP-Relaxed Dual
+(Wong & Kolter, 2018)
+Legend
+Theorem 4.2
+Similar strength
+Weaker / more relaxed
+Neural Network Verification
+“Problem (O)”
+Corollary 4.3
+Section 3
+Section 4
+Gap
+Convex Relaxation 
+Barrier
+Figure 1: Relationship between existing relaxed algorithms and our framework. See Appendix D for
+detailed discussions of each unlabeled arrow from the “Primal view” side.
+LP-relaxed dual formulation from Wong and Kolter [2018], the PGD attack from Madry et al. [2017],
+and the mixed integer linear programming (MILP) exact veriﬁer from Tjeng et al. [2019].
+Over different models, sizes, training methods, and datasets (MNIST and CIFAR-10), we ﬁnd that (i)
+in terms of lower bounding the minimum l∞adversarial distortion2, the optimal layer-wise convex
+relaxation only slightly improves the lower bound found by Wong and Kolter [2018], especially when
+compared with the upper bound provided by the PGD attack, which is consistently 1.5 to 5 times
+larger; (ii) in terms of upper bounding the robust error, the optimal layer-wise convex relaxation does
+not signiﬁcantly close the gap between the PGD lower bound (or MILP exact answer) and the upper
+bound from Wong and Kolter [2018]. Therefore, there seems to be an inherent barrier blocking our
+progress on this road of layer-wise convex relaxation, and we hope this work provokes much thought
+in the community on how to bypass it.
+2
+Preliminaries and Related Work
+Exact veriﬁers and NP-completeness.
+For ReLU networks (piece-wise linear networks in general),
+exact veriﬁers solve the robustness veriﬁcation problem (1) by typically employing MILP solvers
+[Cheng et al., 2017, Lomuscio and Maganti, 2017, Dutta et al., 2018, Fischetti and Jo, 2017, Tjeng
+et al., 2019, Xiao et al., 2019] or Satisﬁability Modulo Theories (SMT) solvers [Scheibler et al.,
+2015, Katz et al., 2017, Carlini et al., 2017, Ehlers, 2017]. However, due to the NP-completeness for
+solving such a problem [Katz et al., 2017, Weng et al., 2018], it can be really challenging to scale
+these to large networks. It can take Reluplex [Katz et al., 2017] several hours to ﬁnd the minimum
+distortion of an example for a ReLU network with 5 inputs, 5 outputs, and 300 neurons. A recent
+work by Tjeng et al. [2019] uses MILP to exactly verify medium-size networks, but the veriﬁcation
+time is very sensitive to how a network is trained; for example, it is fast for networks trained using
+the LP-relaxed dual formulation of Wong and Kolter [2018], but much slower for normally trained
+networks. A concurrent work by Xiao et al. [2019] trains networks with the objective of speeding up
+the MILP veriﬁcation problem, but this compromises on the performance of the network.
+Relaxed and efﬁcient veriﬁers.
+These veriﬁers solve a relaxed, but more computationally efﬁcient,
+version of (1), and have been proposed from different perspectives. From the primal view, one can
+relax the nonlinearity in (1) into linear inequality constraints. This perspective has been previously
+explored as in the framework of “abstract transformers” [Singh et al., 2018, 2019b,a, Gehr et al.,
+2The radius of the largest l∞ball in which no adversarial examples can be found.
+2
+
+================================================================================
+PAGE 3
+================================================================================
+
+2018, Mirman et al., 2018], via linear outer bounds of activation functions [Zhang et al., 2018, Weng
+et al., 2018, Wang et al., 2018a,b], or via interval bound propagation [Gowal et al., 2018, Mirman
+et al., 2018]. From the dual view, one can study the dual of the relaxed problem [Wong and Kolter,
+2018, Wong et al., 2018] or study the dual of the original nonconvex veriﬁcation problem [Dvijotham
+et al., 2018b,a, Qin et al., 2019]. In this paper, we unify both views in a common convex relaxation
+framework for NN veriﬁcation, clarifying their relationships (as summarized in Fig. 1).
+Raghunathan et al. [2018b] formulates the veriﬁcation of ReLU networks as a quadratic programming
+problem and then relaxes and solves this problem with a semideﬁnite programming (SDP) solver.
+While our framework does not cover this SDP relaxation, it is not clear to us how to extend the
+SDP relaxed veriﬁer to general nonlinearities, for example max-pooling, which can be done in our
+framework on the other hand. Other veriﬁers have been proposed to certify via an intermediary
+step of bounding the local Lipschitz constant [Hein and Andriushchenko, 2017, Weng et al., 2018,
+Raghunathan et al., 2018a, Zhang et al., 2019], and others have used randomized smoothing to certify
+with high-probability [Lecuyer et al., 2018, Li et al., 2018, Cohen et al., 2019, Salman et al., 2019].
+These are outside the scope of our framework.
+Combining exact and relaxed veriﬁers, hybrid methods have shown some effectiveness [Bunel et al.,
+2018, Singh et al., 2019a]. In fact, many exact veriﬁers also use relaxation as a subroutine to speed
+things up, and hence can be viewed as hybrid methods as well. In this paper, we are not concerned
+with such techniques but only focus on relaxed veriﬁers.
+3
+Convex Relaxation from the Primal View
+Problem setting.
+In this paper, we assume that the neighborhood Sin(xnom) is a convex set. An
+example of this is Sin(xnom) = {x : ∥x −xnom∥∞≤ϵ}, which is the constraint on x in the ℓ∞
+adversarial attack model. We also assume that f(x) is an L-layer feedforward NN. For notational
+simplicity, we denote {0, 1, . . . , L −1} by [L] and {x(0), x(1), . . . , x(L−1)} by x[L]. We deﬁne f(x)
+as,
+x(l+1) = σ(l)(W(l)x(l) + b(l))
+∀l ∈[L],
+and
+f(x) := z(L) = W(L)x(L) + b(L),
+(2)
+where x(l) ∈Rn(l), z(l) ∈Rn(l)
+z , x(0) := x ∈Rn(0) is the input, W(l) ∈Rn(l)
+z ×n(l) and b(l) ∈Rn(l)
+z
+are the weight matrix and bias vector of the lth linear layer, and σ(l) : Rn(l)
+z
+→Rn(l+1) is a (nonlinear)
+activation function like (leaky-)ReLU, the sigmoid family (including sigmoid, arctan, hyperbolic
+tangent, etc), and the pooling family (MaxPool, AvgPool, etc). Our results can be easily extended to
+networks with convolutional layers and skip connections as well, similar to what is done in Wong
+et al. [2018], as these can be seen as special forms of (2).
+Consider the following optimization problem O(c, c0, L, z[L], z[L]):
+min
+(x[L+1],z[L])∈D
+c⊤x(L) + c0
+s.t.
+z(l) = W(l)x(l) + b(l), l ∈[L],
+x(l+1) = σ(l)(z(l)), l ∈[L],
+(O)
+where
+the
+optimization
+domain
+D
+is
+the
+set
+of
+activations
+and
+preactivations
+{x(0), x(1), . . . , x(L), z(0), z(1), . . . , z(L−1)} satisfying the bounds z(l) ≤z(l) ≤z(l) ∀l ∈[L], i.e.,
+D =
+
+(x[L+1], z[L]) : x(0) ∈Sin(xnom),
+z(l) ≤z(l) ≤z(l), l ∈[L]
+	
+.
+(3)
+If c⊤= W(L)
+inom,: −W(L)
+i,: , c0 = b(L)
+inom −b(L)
+i
+, z[L] = −∞, and z[L] = ∞, then (O) is equivalent to
+problem (1). However, when we have better information about valid bounds z[l] and z[l] of z[l], we
+can signiﬁcantly narrow down the optimization domain and, as will be detailed shortly, achieve tighter
+solutions when we relax the nonlinearities. We denote the minimal value of O(c, c0, L, z[L], z[L]) by
+p∗(c, c0, L, z[L], z[L]), or just p∗
+O when no confusion arises.
+Obtaining lower and upper bounds (z[L], z[L]) by solving sub-problems.
+This can be done by
+recursively solving (O) with speciﬁc choices of c and c0, which is a common technique used in many
+3
+
+================================================================================
+PAGE 4
+================================================================================
+
+tanh
+tanh
+tanh
+-2
+-1
+1
+2
+-1.0
+-0.5
+0.5
+1.0
+relu
+relu
+relu
+-1.0
+-0.5
+0.5
+1.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+step
+step
+step
+-1.0
+-0.5
+0.5
+1.0
+-0.2
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+Figure 2: Optimal convex relaxations for common nonlinearities. For tanh, the relaxation contains
+two linear segments and parts of the tanh function. For ReLU and the step function, the optimal
+relaxations are written as 3 and 4 linear constraints, respectively. For z = max(x, y), the light orange
+shadow indicates the pre-activation bounds for x and y, and the optimal convex relaxation is lower
+bounded by the max function itself.
+works [Wong and Kolter, 2018, Dvijotham et al., 2018b]. For example, one can obtain z(ℓ)
+j , a lower
+bound of z(ℓ)
+j , by solving O(W(ℓ)
+j,:
+⊤, b(ℓ)
+j , ℓ, z[ℓ], z[ℓ]); this shows that one can estimate z(l) and z(l)
+inductively in l. However, we may have millions of sub-problems to solve because practical networks
+can have millions of neurons. Therefore, it is crucial to have efﬁcient algorithms to solve (O).
+Convex relaxation in the primal space.
+Due to the nonlinear activation functions σ(l), the feasible
+set of (O) is nonconvex, which leads to the NP-completeness of the neural network veriﬁcation
+problem [Katz et al., 2017, Weng et al., 2018]. One natural idea is to do convex relaxation of its
+feasible set. Speciﬁcally, one can relax the nonconvex equality constraint x(l+1) = σ(l)(z(l)) to
+convex inequality constraints, i.e.,
+min
+(x[L+1],z[L])∈D c⊤x(L) + c0
+s.t.
+z(l) = W(l)x(l) + b(l), σ(l)(z(l)) ≤x(l+1) ≤σ(l)(z(l)), ∀l ∈[L], (C)
+where σ(l)(z) ( σ(l)(z)) is convex (concave) and satisﬁes σ(l)(z) ≤σ(l)(z) ≤σ(l)(z) for z(l) ≤z ≤
+z(l). We denote the feasible set of (C) by SC and its minimum by p∗
+C. Naturally, we have that SC is
+convex and p∗
+C ≤p∗
+O. For example, Ehlers [2017] proposed the following relaxations for the ReLU
+function σReLU(z) = max(0, z) and MaxPool σMP (z) = maxk zk:
+σReLU(z) = max(0, z),
+σReLU(z) =
+z
+z−z (z −z) ,
+(4)
+σMP (z) = max
+k
+zk ≥
+X
+k
+(zk −zk) + max
+k
+zk,
+σMP (z) =
+X
+k
+(zk + zk) −max
+k
+zk.
+(5)
+The optimal layer-wise convex relaxation.
+As a special case, we consider the optimal layer-wise
+convex relaxation, where
+σopt(z) is the greatest convex function majored by σ,
+σopt(z) is the smallest concave function majoring σ.
+(6)
+A precise deﬁnition can be found in (12) in Appendix B. In Fig. 2, we show the optimal convex
+relaxation for several common activation functions. It is easy to see that (4) is the optimal convex
+relaxation for ReLU, but (5) is not optimal for the MaxPool function. Under mild assumptions
+(non-interactivity as deﬁned in deﬁnition B.2), the optimal convex relaxation of a nonlinear layer
+x = σ(z), i.e., its convex hull, is simply σopt(z) ≤x ≤σopt(z) (see proposition B.3). We denote the
+corresponding optimal relaxed problem as Copt, with its objective p∗
+Copt.
+We emphasize that by optimal, we mean the optimal convex relaxation of the single nonlinear
+constraint x(l+1) = σ(l)(z(l)) (see Proposition (B.3)) instead of the optimal convex relaxation of the
+nonconvex feasible set of the original problem (O). As such, techniques as in [Anderson et al., 2018,
+Raghunathan et al., 2018b] are outside our framework; see appendix C for more discussions.
+Greedily solving the primal with linear bounds.
+As another special case, when there are exactly
+one linear upper bound and one linear lower bound for each nonlinear layer in (C) as follows:
+σ(l)(z(l)) := a(l)z(l) + b
+(l),
+σ(l)(z(l)) := a(l)z(l) + b(l).
+(7)
+the objective p∗
+C can be greedily bounded in a layer-by-layer manner. We can derive one linear
+upper and one linear lower bound of zL := cT xL + c0 with respect to z(L−1), using the fact that
+4
+
+================================================================================
+PAGE 5
+================================================================================
+
+z(L) = cT σ(L−1)(z(L−1)) + c0 and that σ(L−1)(z(L−1)) is linearly upper and lower bounded by
+σ(L−1)(z(L−1)) and σ(L−1)(z(L−1)). Because a linear combination of linear bounds (coefﬁcients
+are related to the entries in c) can be relaxed to a single linear bound, we can apply this technique
+again and replace z(L−1) with its upper and lower bounds with respect to z(L−2), obtaining the bound
+for z(L) with respect to z(L−2). Applying this repeatedly eventually leads to linear lower and upper
+bounds of z(L) with respect to the input x(0) ∈Sin(xnom).
+This perspective covers Fast-Lin [Weng et al., 2018], DeepZ [Singh et al., 2018] and Neurify [Wang
+et al., 2018b], where the proposed linear lower bound has the same slope as the upper bound, i.e.,
+a(l) = a(l). The resulting shape is referred to as a zonotope in Gehr et al. [2018] and Singh et al.
+[2018]. In CROWN [Zhang et al., 2018] and DeepPoly [Singh et al., 2019b], this restriction is
+lifted and they can achieve better veriﬁcation results than Fast-Lin and DeepZ. Fig. 1 summarizes
+the relationships between these algorithms. Importantly, each of these works has its own merits on
+solving the veriﬁcation problem; our focus here is to give a uniﬁed view on how they perform convex
+relaxation of the original veriﬁcation problem (O) in our framework. See Appendix D for more
+discussions and other related algorithms.
+4
+Convex Relaxation from the Dual View
+We now tackle the veriﬁcation problem from the dual view and connect it to the primal view.
+Strong duality for the convex relaxed problem. As in Wong and Kolter [2018], we introduce the
+dual variables for (C) and write its Lagrangian dual as
+gC(µ[L], λ[L], λ
+[L]) :=
+min
+(x[L+1],z[L])∈D
+c⊤x(L) + c0 +
+L−1
+X
+l=0
+µ(l)⊤(z(l) −W(l)x(l) −b(l))
+−
+L−1
+X
+l=0
+λ(l)⊤(x(l+1) −σ(l)(z(l))) +
+L−1
+X
+l=0
+λ
+(l)⊤(x(l+1) −σ(l)(z(l))).
+(8)
+By weak duality [Boyd and Vandenberghe, 2004],
+d∗
+C :=
+max
+µ[L],λ[L]≥0,λ
+[L]≥0
+gC(µ[L], λ[L], λ
+[L]) ≤p∗
+C,
+(9)
+but in fact we can show strong duality under mild conditions as well (note that the following result
+cannot be obtained by trivially applying Slater’s condition; see appendix E and ﬁg. 4).
+Theorem 4.1 (p∗
+C = d∗
+C). Assume that both σ(l) and σ(l) have a ﬁnite Lipschitz constant in the
+domain [z(l), z(l)] for each l ∈[L]. Then strong duality holds between (C) and (9).
+The optimal layer-wise dual relaxation.
+Theorem 4.1 shows that taking the dual of the layer-wise
+convex relaxed problem (C) cannot do better than the original relaxation. To obtain a tighter dual
+problem, one could directly study the Lagrangian dual of the original (O),
+gO(µ[L], λ[L]) := min
+D c⊤x(L) + c0 +
+L−1
+X
+l=0
+µ(l)⊤(z(l) −W(l)x(l) −b(l)) +
+L−1
+X
+l=0
+λ(l)⊤(x(l+1) −σ(l)(z(l))),
+(10)
+where the min is taken over {(x[L+1], z[L]) ∈D}. This was ﬁrst proposed in Dvijotham et al. [2018b].
+Note, again, by weak duality,
+d∗
+O :=
+max
+µ[L],λ[L] gO(µ[L], λ[L]) ≤p∗
+O,
+(11)
+and d∗
+O would seem to be strictly better than d∗
+C. Unfortunately, they turn out to be equivalent:
+Theorem 4.2 (d∗
+O = d∗
+Copt). Assume that the nonlinear layer σ(l) is non-interactive (deﬁnition B.2)
+and the optimal layer-wise relaxation σ(l)
+opt and σ(l)
+opt are deﬁned in (6). Then the lower bound d∗
+Copt
+provided by the dual of the optimal layer-wise convex-relaxed problem (9) and d∗
+O provided by the
+dual of the original problem (11) are the same.
+5
+
+================================================================================
+PAGE 6
+================================================================================
+
+The complete proof is in Appendix F 3. Theorem 4.2 combined with the strong duality result of
+Theorem 4.1 implies that the primal relaxation (C) and the two kinds of dual relaxations, (9) and (11),
+are all blocked by the same barrier. As concrete examples:
+Corollary 4.3 (p∗
+Copt = d∗
+O). Suppose that the nonlinear activation functions σ(l) for all l ∈[L] are
+(for example) among the following: ReLU, step, ELU, sigmoid, tanh, polynomials and max pooling
+with disjoint windows. Assume that σ(l)
+opt and σ(l)
+opt are deﬁned in (6), respectively. Then we have that
+the lower bound p∗
+Copt provided by the primal optimal layer-wise relaxation (C) and d∗
+O provided by
+the dual relaxation (11) are the same.
+Greedily solving the dual with linear bounds.
+When the relaxed bounds σ and σ are linear as
+deﬁned in (7), the dual objective (9) can be lower bounded as below:
+p∗
+C = d∗
+C ≥
+L−1
+X
+l=0
+
+b
+(l)⊤
+λ(l)
++ −b(l)⊤
+λ(l)
+−−b(l)⊤µ(l)
+
++ c0 −
+sup
+x∈Sin(xnom)
+
+W(0)⊤µ(0)⊤
+x,
+where the dual variables (µ[L], λ[L]) are determined by a backward propagation
+λ(L−1) = −c,
+µ(l) = a(l) 
+λ(l)
++ + a(l) 
+λ(l)
+−,
+λ(l−1) = W(l)⊤µ(l)
+∀l ∈[L −1],
+We provide the derivation of this algorithm in Appendix G. It turns out that this algorithm can exactly
+recover the algorithm proposed in Wong and Kolter [2018], where
+σ(l)(z(l)) := α(l)z(l),
+σ(l)(z(l)) :=
+z(l)
+z(l)−z(l) (z(l) −z(l)),
+and 0 ≤α(l) ≤1 represents the slope of the lower bound. When α(l) =
+z(l)
+z(l)−z(l) , the greedy
+algorithm also recovers Fast-Lin [Weng et al., 2018], which explains the arrow from Wong and Kolter
+[2018] to Weng et al. [2018] in Fig. 1. When α(l) is chosen adaptively as in CROWN [Zhang et al.,
+2018], the greedy algorithm then recovers CROWN, which explains the arrow from Wong and Kolter
+[2018] to Zhang et al. [2018] in Fig. 1. See Appendix D for more discussions on the relationship
+between the primal and dual greedy solvers.
+5
+Optimal LP-relaxed Veriﬁcation
+In the previous sections, we presented a framework that subsumes all existing layer-wise convex-
+relaxed veriﬁcation algorithms except that of Raghunathan et al. [2018b]. For ReLU networks,
+being piece-wise linear, these correspond exactly to the set of all existing LP-relaxed algorithms, as
+discussed above. We showed the existence of a barrier, p∗
+C, that limits all such algorithms. Is this just
+theoretical babbling or is this barrier actually problematic in practice?
+In the next section, we perform extensive experiments on deep ReLU networks, evaluating the tightest
+convex relaxation afforded by our framework (denoted LP-ALL) against a greedy dual algorithm
+(Algorithm 1 of Wong and Kolter [2018], denoted LP-GREEDY) as well as another algorithm LP-
+LAST, intermediate in speed and accuracy between them. Both LP-GREEDY and LP-LAST solve the
+bounds z[L], z[L] by setting the dual variables heuristically (see previous section), but LP-GREEDY
+solves the adversarial loss in the same manner while LP-LAST solves this ﬁnal LP exactly. We also
+compare them with the opposite bounds provided by PGD attack [Madry et al., 2017], as well as
+exact results from MILP [Tjeng et al., 2019] 4.
+For the rest of the main text, we are only concerned with ReLU networks, so (C) subject to (4) is in
+fact an LP.
+3Theorem 2 in Dvijotham et al. [2018b] is a special case of our Theorem 4.2, when applied to ReLU networks.
+Our proof makes use of the Fenchel-Moreau theorem to deal with general nonlinearities, which is different from
+that in Dvijotham et al. [2018b].
+4Note that in practice (as in [Tjeng et al., 2019]), MILP has a time budget, and usually not every sample can
+be veriﬁed within that budget, so that in the end we still obtain only lower and upper bounds given by samples
+veriﬁed to be robust or nonrobust
+6
+
+================================================================================
+PAGE 7
+================================================================================
+
+5.1
+LP-ALL Implementation Details
+In order to exactly solve the tightest LP-relaxed veriﬁcation problem of a ReLU network, two steps
+are required: (A) obtaining the tightest pre-activation upper and lower bounds of all the neurons in
+the NN, excluding those in the last layer, then (B) solving the LP-relaxed veriﬁcation problem exactly
+for the last layer of the NN.
+Step A: Obtaining Pre-activation Bounds.
+This can be done by solving sub-problems of the
+orginial relaxed problem (C) subject to (4). Given a NN with L0 layers, for each layer l0 ∈[L0], we
+obtain a lower (resp. upper) bound z(l0)
+j
+(resp. z(l0)
+j
+) of z(l0)
+j
+, for all neurons j ∈[n(l0)]. We do this
+by setting
+L ←l0,
+c⊤←W(l0)
+j,: (resp. c⊤←−W(l0)
+j,: ),
+c0 ←b(l0)
+j
+(resp. c0 ←−b(l0)
+j
+)
+in (C) and computing the exact optimum. However, we need to solve an LP for each neuron, and
+practical networks can have millions of them. We utilize the fact that in each layer l0, computing the
+bounds z(l0)
+j
+and z(l0)
+j
+for each j ∈[n(l0)] can proceed independently in parallel. Indeed, we design a
+scheduler to do so on a cluster with 1000 CPU-nodes. See Appendix J for details.
+Step B: Solving the LP-relaxed Problem for the Last Layer.
+After obtaining the pre-activation
+bounds on all neurons in the network using step (A), we solve the LP in (C) subject to (4) for all
+j ∈[n(L0)]\{jnom} obtained by setting
+L ←L0,
+c⊤←W(L0)
+jnom,: −W(L0)
+j,:
+,
+c0 ←b(L0)
+jnom −b(L0)
+j
+again in (C) and computing the exact minimum. Here, jnom is the true label of the data point xnom at
+which we are verifying the network. We can certify the network is robust around xnom iff the solutions
+of all such LPs are positive, i.e. we cannot make the true class logit lower than any other logits.
+Again, note that these LPs are also independent of each other, so we can solve them in parallel.
+Given any xnom, LP-ALL follows steps (A) then (B) to produce a certiﬁcate whether the network is
+robust around a given datapoint or not. LP-LAST on the other hand solves only step (B), and instead
+of doing (A), it ﬁnds the preactivation bounds greedily as in Algorithm 1 of Wong and Kolter [2018].
+6
+Experiments
+We conduct two experiments to assess the tightness of LP-ALL: 1) ﬁnding certiﬁed upper bounds
+on the robust error of several NN classiﬁers, 2) ﬁnding certiﬁed lower bounds on the minimum
+adversarial distortion ϵ using different algorithms. All experiments are conducted on MNIST and/or
+CIFAR-10 datasets.
+Architectures.
+We conduct experiments on a range of ReLU-activated feedforward networks.
+MLP-A and MLP-B refer to multilayer perceptrons: MLP-A has 1 hidden layer with 500 neurons,
+and MLP-B has 2 hidden layers with 100 neurons each. CNN-SMALL, CNN-WIDE-K, and CNN-
+DEEP-K are the ConvNet architectures used in Wong et al. [2018]. Full details are in Appendix I.1.
+Training Modes.
+We conduct experiments on networks trained with a regular cross-entropy (CE)
+loss function and networks trained to be robust. These networks are identiﬁed by a preﬁx correspond-
+ing to the method used to train them: LPD when the LP-relaxed dual formulation of Wong and Kolter
+[2018] is used for robust training, ADV when adversarial examples generated using PGD are used for
+robust training, as in Madry et al. [2017], and NOR when the network is normally trained using the
+CE loss function. Training details are in Appendix I.2.
+Experimental Setup.
+We run experiments on a cluster with 1000 CPU-nodes. The total run time
+amounts to more than 22 CPU-years. Appendix J provides additional details about the computational
+resources and the scheduling scheme used, and Appendix K provides statistics of the veriﬁcation
+time in these experiments.
+7
+
+================================================================================
+PAGE 8
+================================================================================
+
+Table 1: Certiﬁed bounds on the robust error on the test set of MNIST for normally and robustly
+trained networks. The preﬁx of each network corresponds to the training method used: ADV for PGD
+training [Madry et al., 2017], NOR for normal CE loss training, and LPD when the LP-relaxed dual
+formulation of Wong and Kolter [2018] is used for robust training.
+NETWORK
+ϵ
+TEST
+ERROR
+LOWER BOUND
+UPPER BOUND
+PGD
+MILP
+MILP
+LP-ALL
+LP-GREEDY
+ADV-MLP-B
+0.03
+1.53%
+4.17%
+4.18%
+5.78%
+10.04%
+13.40%
+ADV-MLP-B
+0.05
+1.62%
+6.06%
+6.11%
+11.38%
+23.29%
+33.09%
+ADV-MLP-B
+0.1
+3.33%
+15.86%
+16.25%
+34.37%
+61.59%
+71.34%
+ADV-MLP-A
+0.1
+4.18%
+11.51%
+14.36%
+30.81%
+60.14%
+67.50%
+NOR-MLP-B
+0.02
+2.05%
+10.06%
+10.16%
+13.48%
+26.41%
+35.11%
+NOR-MLP-B
+0.03
+2.05%
+20.37%
+20.43%
+48.67%
+65.70%
+75.85%
+NOR-MLP-B
+0.05
+2.05%
+53.37%
+53.37%
+94.04%
+97.95%
+99.39%
+LPD-MLP-B
+0.1
+4.09%
+13.39%
+14.45%
+14.45%
+17.24%
+18.32%
+LPD-MLP-B
+0.2
+15.72%
+33.85%
+36.33%
+36.33%
+37.50%
+41.67%
+LPD-MLP-B
+0.3
+39.22%
+57.29%
+59.85%
+59.85%
+60.17%
+66.85%
+LPD-MLP-B
+0.4
+67.97%
+81.85%
+83.17%
+83.17%
+83.62%
+87.89%
+6.1
+Certiﬁed Bounds on the Robust Error
+Table 1 presents the clean test errors and (upper and lower) bounds on the true robust errors for a
+range of classiﬁers trained with different procedures on MNIST. For both ADV- and LPD-trained
+networks, the ϵ in Table 1 denotes the l∞-norm bound used for training and robust testing; for
+NORmally-trained networks, ϵ is only used for the latter.
+Lower bounds on the robust error are calculated by ﬁnding adversarial examples for inputs that are
+not robust. This is done by using PGD, a strong ﬁrst-order attack, or using MILP [Tjeng et al., 2019].
+Upper bounds on the robust error are calculated by providing certiﬁcates of robustness for input that
+is robust. This is done using MILP, the dual formulation (LP-GREEDY) presented by Wong and
+Kolter [2018], or our LP-ALL algorithm.
+For the MILP results, we use the code accompanying the paper by Tjeng et al. [2019]. We run the
+code in parallel on a cluster with 1000 CPU-nodes, and set the MILP solver’s time limit to 3600
+seconds. Note that this time limit is reached for ADV and NOR, and therefore the upper and lower
+bounds are separated by a gap that is especially large for some of the NORmally trained networks.
+On the other hand, for LPD-trained networks, the MILP solver ﬁnishes within the time limit, and
+thus the upper and lower bounds match.
+Results. For all NORmally and ADV-trained networks, we see that the certiﬁed upper bounds using
+LP-GREEDY and LP-ALL are very loose when we compare the gap between them to the lower
+bounds found by PGD and MILP. As a sanity check, note that LP-ALL gives a tighter bound than
+LP-GREEDY in each case, as one would expect. Yet this improvement is not signiﬁcant enough to
+close the gap with the lower bounds.
+This sanity check also passes for LPD-trained networks, where the LP-GREEDY-certiﬁed robust
+error upper bound is, as expected, much closer to the true error (given by MILP here) than for other
+networks. For ϵ = 0.1, the improvement of LP-ALL-certiﬁed upper bound over LP-GREEDY is at
+most modest, and the PGD lower bound is tighter to the true error. For large ϵ, the improvement is
+much more signiﬁcant in relative terms, but the absolute improvement is only 4 −7%. In this large ϵ
+regime, however, both the clean and robust errors are quite large, so the tightness of LP-ALL is less
+useful.
+6.2
+Certiﬁed Bounds on the Minimum Adversarial Distortion ϵ
+We are interested in searching for the minimum adversarial distortion ϵ, which is the radius of the
+largest l∞ball in which no adversarial examples can be crafted. An upper bound on ϵ is calculated
+using PGD, and lower bounds are calculated using LP-GREEDY, LP-LAST, or our LP-ALL, all via
+binary search. Since solving LP-ALL is expensive, we ﬁnd the ϵ-bounds only for ten samples of the
+MNIST and CIFAR-10 datasets. In this experiment, both ADV- and LPD-networks are trained with
+an l∞maximum allowed perturbation of 0.1 and 8/255 on MNIST and CIFAR-10, respectively. See
+Appendix L.1 for details. Fig. 3 and 8 in the Appendix show the median percentage gap (deﬁned in
+8
+
+================================================================================
+PAGE 9
+================================================================================
+
+Figure 3: The median percentage gap between the convex-relaxed algorithms (LP-ALL, LP-LAST,
+and LP-GREEDY) and PGD estimates of the minimum adversarial distortion ϵ on ten samples of
+MNIST. The error bars correspond to 95% conﬁdence intervals. We highlight the 1.5× and 5× gaps
+between the ϵ value estimated by PGD, and those estimated by the LP-relaxed algorithms. For more
+details, please refer to Table 2 in Appendix L.2.
+Appendix L.2) between the convex-relaxed algorithms and PGD bounds of ϵ for MNIST and CIFAR,
+respectively. Details are reported in Tables 2 and 3 in Appendix L.2.
+On MNIST, the results show that for all networks trained NORmally or via ADV, the certiﬁed lower
+bounds on ϵ are 1.5 to 5 times smaller than the upper bound found by PGD; for LPD trained networks,
+below 1.5 times smaller. On CIFAR-10, the bounds are between 1.5 and 2 times smaller across all
+models. The smaller gap for LPD is of course as expected following similar observations in prior
+work [Wong and Kolter, 2018, Tjeng et al., 2019]. Furthermore, the improvement of LP-ALL and
+LP-LAST over LP-GREEDY is not signiﬁcant enough to close the gap with the PGD upper bound.
+Note that similar results hold as well for randomly initialized networks (no training). To avoid clutter,
+we report these in Appendix M.
+7
+Conclusions and Discussions
+In this work, we ﬁrst presented a layer-wise convex relaxation framework that uniﬁes all previous
+LP-relaxed veriﬁers, in both primal and dual spaces. Then we performed extensive experiments to
+show that even the optimal convex relaxation for ReLU networks in this framework cannot obtain
+tight bounds on the robust error in all cases we consider here. Thus any method will face a convex
+relaxation barrier as soon as it can be described by our framework. We look at how to bypass this
+barrier in Appendix A.
+Note that different applications have different requirements for the tightness of the veriﬁcation, so
+our barrier could be a problem for some but not for others. In so far as the ultimate goal of robustness
+veriﬁcation is to construct a training method to lower certiﬁed error, this barrier is not necessarily
+problematic — some such method could still produce networks for which convex relaxation as
+described by our framework produces accurate robust error bounds. An example is the recent work
+of Gowal et al. [2018] which shows that interval bound propagation, which often leads to loose
+certiﬁcation bounds, can still be used for veriﬁed training, and is able to achieve state-of-the-art
+veriﬁed accuracy when carefully tuned. However, without a doubt, in all cases, tighter estimates
+should lead to better results, and we reveal a deﬁnitive ceiling on most current methods.
+9
+
+================================================================================
+PAGE 10
+================================================================================
+
+References
+Ross Anderson, Joey Huchette, Christian Tjandraatmadja, and Juan Pablo Vielma. Strong convex
+relaxations and mixed-integer programming formulations for trained neural networks. arXiv
+preprint arXiv:1811.01988, 2018.
+Stephen Boyd and Lieven Vandenberghe. Convex optimization. Cambridge university press, 2004.
+Rudy R Bunel, Ilker Turkaslan, Philip Torr, Pushmeet Kohli, and Pawan K Mudigonda. A uniﬁed
+view of piecewise linear neural network veriﬁcation. In Advances in Neural Information Processing
+Systems, pages 4795–4804, 2018.
+Nicholas Carlini, Guy Katz, Clark Barrett, and David L Dill. Provably minimally-distorted adversarial
+examples. arXiv preprint arXiv:1709.10207, 2017.
+Chih-Hong Cheng, Georg Nührenberg, and Harald Ruess. Maximum resilience of artiﬁcial neural
+networks. In International Symposium on Automated Technology for Veriﬁcation and Analysis,
+pages 251–268. Springer, 2017.
+Jeremy M Cohen, Elan Rosenfeld, and J Zico Kolter. Certiﬁed adversarial robustness via randomized
+smoothing. arXiv preprint arXiv:1902.02918, 2019.
+Steven Diamond and Stephen Boyd. CVXPY: A Python-embedded modeling language for convex
+optimization. Journal of Machine Learning Research, 17(83):1–5, 2016.
+A. Domahidi, E. Chu, and S. Boyd. ECOS: An SOCP solver for embedded systems. In European
+Control Conference (ECC), pages 3071–3076, 2013.
+Souradeep Dutta, Susmit Jha, Sriram Sankaranarayanan, and Ashish Tiwari. Output range analysis
+for deep feedforward neural networks. In NASA Formal Methods Symposium, pages 121–138.
+Springer, 2018.
+Krishnamurthy Dvijotham, Sven Gowal, Robert Stanforth, Relja Arandjelovic, Brendan O’Donoghue,
+Jonathan Uesato, and Pushmeet Kohli. Training veriﬁed learners with learned veriﬁers. arXiv
+preprint arXiv:1805.10265, 2018a.
+Krishnamurthy Dvijotham, Robert Stanforth, Sven Gowal, Timothy Mann, and Pushmeet Kohli. A
+dual approach to scalable veriﬁcation of deep networks. UAI, 2018b.
+Ruediger Ehlers. Formal veriﬁcation of piece-wise linear feed-forward neural networks. In In-
+ternational Symposium on Automated Technology for Veriﬁcation and Analysis, pages 269–286.
+Springer, 2017.
+Matteo Fischetti and Jason Jo. Deep neural networks as 0-1 mixed integer linear programs: A
+feasibility study. arXiv preprint arXiv:1712.06174, 2017.
+Timon Gehr, Matthew Mirman, Dana Drachsler-Cohen, Petar Tsankov, Swarat Chaudhuri, and Martin
+Vechev. AI 2: Safety and robustness certiﬁcation of neural networks with abstract interpretation.
+In 2018 IEEE Symposium on Security and Privacy (SP), 2018.
+Sven Gowal, Krishnamurthy Dvijotham, Robert Stanforth, Rudy Bunel, Chongli Qin, Jonathan
+Uesato, Timothy Mann, and Pushmeet Kohli. On the effectiveness of interval bound propagation
+for training veriﬁably robust models. arXiv preprint arXiv:1810.12715, 2018.
+Matthias Hein and Maksym Andriushchenko. Formal guarantees on the robustness of a classiﬁer
+against adversarial manipulation. In Advances in Neural Information Processing Systems (NIPS),
+pages 2266–2276, 2017.
+Guy Katz, Clark Barrett, David L Dill, Kyle Julian, and Mykel J Kochenderfer. Reluplex: An efﬁcient
+smt solver for verifying deep neural networks. In International Conference on Computer Aided
+Veriﬁcation, pages 97–117. Springer, 2017.
+Mathias Lecuyer, Vaggelis Atlidakis, Roxana Geambasu, Daniel Hsu, and Suman Jana. Certiﬁed
+robustness to adversarial examples with differential privacy. arXiv preprint arXiv:1802.03471,
+2018.
+10
+
+================================================================================
+PAGE 11
+================================================================================
+
+Bai Li, Changyou Chen, Wenlin Wang, and Lawrence Carin. Second-order adversarial attack and
+certiﬁable robustness. arXiv preprint arXiv:1809.03113, 2018.
+Alessio Lomuscio and Lalit Maganti. An approach to reachability analysis for feed-forward relu
+neural networks. arXiv preprint arXiv:1706.07351, 2017.
+Aleksander Madry, Aleksandar Makelov, Ludwig Schmidt, Dimitris Tsipras, and Adrian Vladu.
+Towards deep learning models resistant to adversarial attacks. arXiv preprint arXiv:1706.06083,
+2017.
+Matthew Mirman, Timon Gehr, and Martin Vechev. Differentiable abstract interpretation for provably
+robust neural networks. In International Conference on Machine Learning, pages 3575–3583,
+2018.
+Chongli Qin, Krishnamurthy Dj Dvijotham, Brendan O’Donoghue, Rudy Bunel, Robert Stanforth,
+Sven Gowal, Jonathan Uesato, Grzegorz Swirszcz, and Pushmeet Kohli. Veriﬁcation of non-linear
+speciﬁcations for neural networks. ICLR, 2019.
+Aditi Raghunathan, Jacob Steinhardt, and Percy Liang.
+Certiﬁed defenses against adversar-
+ial examples. International Conference on Learning Representations (ICLR), arXiv preprint
+arXiv:1801.09344, 2018a.
+Aditi Raghunathan, Jacob Steinhardt, and Percy S Liang. Semideﬁnite relaxations for certifying
+robustness to adversarial examples. In Advances in Neural Information Processing Systems, pages
+10900–10910, 2018b.
+Ralph Tyrell Rockafellar. Convex analysis. Princeton university press, 2015.
+Hadi Salman, Jerry Li, Ilya Razenshteyn, Pengchuan Zhang, Huan Zhang, Sebastien Bubeck, and
+Greg Yang. Provably robust deep learning via adversarially trained smoothed classiﬁers. In
+Advances in Neural Information Processing Systems, pages 11289–11300, 2019.
+Karsten Scheibler, Leonore Winterer, Ralf Wimmer, and Bernd Becker. Towards veriﬁcation of
+artiﬁcial neural networks. In MBMV, pages 30–40, 2015.
+Gagandeep Singh, Timon Gehr, Matthew Mirman, Markus Püschel, and Martin Vechev. Fast and
+effective robustness certiﬁcation. In Advances in Neural Information Processing Systems, pages
+10825–10836, 2018.
+Gagandeep Singh, Timon Gehr, Markus Püschel, and Martin Vechev. Robustness certiﬁcation with
+reﬁnement. ICLR, 2019a.
+Gagandeep Singh, Timon Gehr, Markus Püschel, and Martin Vechev. An abstract domain for
+certifying neural networks. Proceedings of the ACM on Programming Languages, 3(POPL):41,
+2019b.
+Vincent Tjeng, Kai Y. Xiao, and Russ Tedrake. Evaluating robustness of neural networks with mixed
+integer programming. In International Conference on Learning Representations, 2019. URL
+https://openreview.net/forum?id=HyGIdiRqtm.
+Shiqi Wang, Yizheng Chen, Ahmed Abdou, and Suman Jana. Mixtrain: Scalable training of formally
+robust neural networks. arXiv preprint arXiv:1811.02625, 2018a.
+Shiqi Wang, Kexin Pei, Justin Whitehouse, Junfeng Yang, and Suman Jana. Efﬁcient formal safety
+analysis of neural networks. In Advances in Neural Information Processing Systems, pages
+6369–6379, 2018b.
+Tsui-Wei Weng, Huan Zhang, Hongge Chen, Zhao Song, Cho-Jui Hsieh, Duane Boning, Inderjit S
+Dhillon, and Luca Daniel. Towards fast computation of certiﬁed robustness for ReLU networks. In
+International Conference on Machine Learning, 2018.
+Eric Wong and Zico Kolter. Provable defenses against adversarial examples via the convex outer
+adversarial polytope. In International Conference on Machine Learning (ICML), pages 5283–5292,
+2018.
+11
+
+================================================================================
+PAGE 12
+================================================================================
+
+Eric Wong, Frank Schmidt, Jan Hendrik Metzen, and J Zico Kolter. Scaling provable adversarial
+defenses. Advances in Neural Information Processing Systems (NIPS), 2018.
+Kai Y. Xiao, Vincent Tjeng, Nur Muhammad (Mahi) Shaﬁullah, and Aleksander Madry. Training for
+faster adversarial robustness veriﬁcation via inducing reLU stability. In International Conference
+on Learning Representations, 2019. URL https://openreview.net/forum?id=BJfIVjAcKm.
+Huan Zhang, Tsui-Wei Weng, Pin-Yu Chen, Cho-Jui Hsieh, and Luca Daniel. Efﬁcient neural network
+robustness certiﬁcation with general activation functions. In Advances in Neural Information
+Processing Systems (NIPS), dec 2018.
+Huan Zhang, Pengchuan Zhang, and Cho-Jui Hsieh. Recurjac: An efﬁcient recursive algorithm for
+bounding jacobian matrix of neural networks and its applications. AAAI Conference on Artiﬁcial
+Intelligence, 2019.
+12
+
+================================================================================
+PAGE 13
+================================================================================
+
+A
+How to bypass the barrier?
+The primal problem in our framework (C) has several possible sources of looseness:
+(1) We relax the nonlinearity σ(l) on a box domain {z(l) ≤z ≤z(l)}. This relaxation is
+simple to perform, but might come at the cost of losing some correlations between the
+coordinates of z and of obtaining a looser relaxation. Note that our framework does consider
+the correlations between coordinates of z(l) to get bounds for all later layers, however it
+relies on z(l) and z(l) which are considered individually, without interactions within the
+same layer.
+(2) We solve for the bounds z[l], z[l] recursively, and we incur some gap for every recursion;
+a loose bound in earlier layers will make bounds for later layers even looser. This can be
+problematic for very deep networks or recurrent networks.
+(3) In the speciﬁc case of ReLU, we lose a bit every time we relax over an unstable neuron;
+one possible future direction is to combine branch-and-bound with convex relaxation to
+strategically split the domains of unstable neurons.
+Any method that improves on any of the above issues can possibly bypass the barrier; see, e.g., SDP-
+based veriﬁers [Raghunathan et al., 2018b] can consider the interaction between each neuron within
+one layer; [Anderson et al., 2018] can relax the combination of one ReLU layer and one afﬁne layer.
+On the other hand, exact veriﬁers [Katz et al., 2017, Ehlers, 2017], local Lipschitz-constant-based
+veriﬁers [Zhang et al., 2019, Raghunathan et al., 2018a], and hybrid approaches [Bunel et al., 2018,
+Singh et al., 2019a] do not fall under the purview of our framework. In general, none of them are
+strictly better than the convex relaxation approach and they make trading-offs between speed and
+accuracy. However, it would be fruitful to consider combinations of these methods in the future, as
+done in Singh et al. [2019a]. We hope our work will foster much thought in the community toward
+new relaxation paradigms for tight neural network veriﬁcation.
+B
+The optimal layer-wise convex relaxation
+B.1
+The optimal convex relaxation of a single nonlinear neuron
+In this section, we give the optimal convex relaxation of a single nonlinear neuron x = σ(z), which
+is the convex hull of its graph. Although the proof is elementary, we provide it for completeness.
+Proposition B.1. Suppose the activation function σ : [z, z] ⊂Rnz →R is bounded from above and
+below. Let σopt and −σopt be the greatest closed convex functions majored by σ and −σ, respectively,
+i.e.,
+σopt(z) :=
+sup
+(α,γ)∈A
+α⊤z + γ,
+where A = {(α, γ) : α⊤z′ + γ ≤σ(z′), ∀z′ ∈[z, z]},
+σopt(z) :=
+inf
+(α,γ)∈A′ α⊤z + γ,
+where A′ = {(α, γ) : α⊤z′ + γ ≥σ(z′), ∀z′ ∈[z, z]}
+(12)
+Then we have,
+1. Both σopt and σopt are continuous in [z, z].
+2. 
+(z, x) : σopt(z) ≤x ≤σopt(z), z ≤z ≤z
+	
+= conv
+ {(z, x) : x = σ(z), z ≤z ≤z}
+
+,
+where conv denotes the closed convex hull.
+Proof.
+1. By the boundedness of σ on [z, z], we know that the effective domain of σopt and −σopt is [z, z].
+By deﬁnition (12), σopt and −σopt are closed convex functions. By Theorem 10.2 in Rockafellar
+[2015], we know that both σopt and −σopt are continuous in [z, z], so is σopt.
+2. We ﬁrst decompose the left-hand-side into 3 terms:
+
+(z, x) : σopt(z) ≤x ≤σopt(z), z ≤z ≤z
+	
+=
+
+σopt(z) ≤x
+	
+∩
+
+x ≤σopt(z)
+	
+∩
+
+z ≤z ≤z
+	
+.
+13
+
+================================================================================
+PAGE 14
+================================================================================
+
+Let F = {(α, γ) : αT z′ + γ ≤σ(z′), ∀z′ ∈[z, z]} and F = {(α, γ) : αT z′ + γ ≥σ(z′), ∀z′ ∈
+[z, z]}. For the ﬁrst term, by deﬁnition (12) we have
+
+σopt(z) ≤x
+	
+= ∩{(α,γ):αT z′+γ≤σ(z′),∀z′∈[z,z]}{αT z + γ ≤x}
+= ∩{(α,β,γ):β<0,αT z′+βσ(z′)+γ≤0,∀z′∈[z,z]}{αT z + βx + γ ≤0}.
+For the second term, by deﬁnition (12) we have
+
+x ≤σopt(z)
+	
+= ∩{(α,γ):αT z′+γ≤−σ(z′),∀z′∈[z,z]}{αT z + γ ≤−x}
+= ∩{(α,β,γ):β>0,αT z′+βσ(z′)+γ≤0,∀z′∈[z,z]}{αT z + βx + γ ≤0}.
+For the third term, we have
+
+z ≤z ≤z
+	
+= ∩{(α,γ):αT z′+γ≤0,∀z′∈[z,z]}{αT z + γ ≤0}
+= ∩{(α,β,γ):β=0,αT z′+βσ(z′)+γ≤0,∀z′∈[z,z]}{αT z + βx + γ ≤0}.
+Combining the three terms, we conclude the proof by
+
+(z, x) : σopt(z) ≤x ≤σopt(z), z ≤z ≤z
+	
+= ∩{(α,β,γ):αT z′+βσ(z′)+γ≤0,∀z′∈[z,z]} {αT z + βx + γ ≤0}
+=conv
+ {(z, x) : x = σ(z), z ≤z ≤z}
+
+,
+where we use the deﬁnition of closed convex hull in the last identity.
+B.2
+The optimal convex relation of a nonlinear layer
+When x(l+1) = σ(l)(z(l)) is a nonlinear layer that has a vector output x(l+1) ∈Rn(l+1), the optimal
+convex relaxation may not have a simple analytic form as σ(l)
+opt(z(l)) ≤x(l+1) ≤σ(l)
+opt(z(l)). Fortu-
+nately, if there is no interaction (as deﬁned below) among the output neurons, the optimal convex
+relaxation can be given as a simple analytic form.
+Deﬁnition B.2 (non-interactive layer). Let σ : Rm →Rn and x = σ(z) be a nonlinear layer with
+input z ∈[z, z] ⊂Rm and output x ∈Rn. For each output xj, let Ij ⊂[m] be the minimal set of
+z’s entries that affect xj, where xj = σ(zIj). We call the layer x = σ(z) non-interactive if the sets
+Ij (j ∈[n]) are mutually disjoint.
+Commonly used nonlinear activation layers are all non-interactive. It is obvious that all entry-wise
+nonlinear layers, such as (leaky-)ReLU and sigmoid, are non-interactive. A MaxPool layer with
+non-overlapping regions (stride no smaller than kernel size) is also non-interactive. Finally, any layer
+with scalar-valued output is non-interactive. When we treat a general nonlinear speciﬁcation (as
+proposed in Qin et al. [2019]) as an additional nonlinear layer x(L+1) = F(x(0), x(L)), this layer
+is automatically non-interactive. This nice property ensures that our framework can deal with very
+general speciﬁcations.
+The optimal convex relaxation of a non-interactive layer has a simple analytic form as below.
+Proposition B.3. If the layer σ(l) : [z(l), z(l)] →Rn(l+1) is non-interactive, we have
+
+(z(l), x(l+1)) : σ(l)
+opt(z(l)) ≤x(l+1) ≤σ(l)
+opt(z(l))
+	
+=
+conv
+ {(z(l), x(l+1)) : x(l+1) = σ(l)(z(l)),
+z(l) ≤z(l) ≤z(l)}
+
+,
+where conv denotes the closed convex hull, and vector-valued functions σ(l)
+opt(z) and σ(l)
+opt(z) are deﬁned in (6)
+for each output entry.
+Thanks to its non-interaction, Proposition B.3 is a direct consequence of item 2 in Proposition B.1.
+C
+Convex relaxations not included in Problem (C).
+We emphasize that by optimal, we mean the optimal convex relaxation of the single nonlinear
+constraint x(l+1) = σ(l)(z(l)) (see Proposition (B.3)) instead of the optimal convex relaxation of the
+14
+
+================================================================================
+PAGE 15
+================================================================================
+
+nonconvex feasible set of the original problem (O). In fact, for neural networks with more than two
+hidden layers (L ≥2), the optimal convex relaxation of the nonconvex feasible set of problem (O) is
+a strict subset of the feasible set of problem (C), even with the tightest bounds (z[L], z[L]) and the
+optimal choice of σ(l)
+opt(z) and σ(l)
+opt(z) in (6). It is possible to obtain other (maybe tighter) convex
+relaxations [Anderson et al., 2018], but it comes with more assumptions on the nonlinear layers and
+more complex convex constraints.
+For example, Raghunathan et al. [2018b] rewrites the ReLU nonlinearity as a quadratic constraint, and
+then proposes a semideﬁnite programming (SDP) relaxation for the resulting quadratic optimization
+problem. Problem (C) does not cover this SDP-relaxation. Sometimes Problem (C) provides tighter
+relaxation than the SDP-relaxation, e.g., the case when there is only one neuron in a layer, while
+sometimes the SDP-relaxation provides tighter relaxation than Problem (C), e.g., the examples pro-
+vided in Raghunathan et al. [2018b]. The SDP-relaxation currently only works for ReLU nonlinearity.
+It is not clear to us how to extend the SDP-relaxed veriﬁer to general nonlinearities. On the other
+hand, Problem (C) can handle any non-interactive nonlinear layer and any nonlinear speciﬁcation.
+D
+Greedily solving the primal with linear bounds.
+In this section, we show how to greedily solve (C) by over-relaxing the problem to give a lower bound
+directly, and discuss the relationships between algorithms in Figure 1, especially for the algorithms in
+primal view.
+Relaxing the ReLU neurons.
+We start with giving exactly one linear upper bound and exactly one
+linear lower bound for each activation function in (C):
+min
+(x[L+1],z[L])∈D
+c⊤x(L) + c0
+s.t.
+z(l) = W(l)x(l) + b(l),
+l ∈{0, · · · , L −1},
+a(l)z(l) + b(l) ≤x(l+1) ≤a(l)z(l) + b
+(l),
+l ∈{0, · · · , L −1},
+(13)
+Typically, the selection of a(l), a(l), b
+(l), b(l) can depend on z(l) and z(l) to minimize the error
+between the upper/lower bound and the activation function. For element-wise activation functions,
+the linear upper and lower bounds are usually also element-wise. For example, for an unstable ReLU
+neuron with z(l)
+i
+> 0 and z(l)
+i
+< 0, one upper bound is x(l+1)
+i
+≤
+z(l)
+i
+z(l)
+i
+−z(l)
+i z(l)
+i
+−
+z(l)
+i
+z(l)
+i
+z(l)
+i
+−z(l)
+i . According
+to Proposition B.1, this is the optimal convex relaxation for the upper bound. For the lower bound, the
+optimal convex relaxation (x(l+1)
+i
+≥z(l)
+i ) ∩(x(l+1)
+i
+≥0) is not achievable as one linear function; we
+use any over-relaxed bounds x(l+1)
+i
+≥a(l)
+i z(l)
+i
+with 0 ≤a(l)
+i
+≤1 as the lower bound. This perspective
+covers Fast-Lin [Weng et al., 2018], DeepZ [Singh et al., 2018] and Neurify [Wang et al., 2018b],
+where the lower bound is ﬁxed as a(l)
+i
+= a(l)
+i
+=
+z(l)
+i
+z(l)
+i
+−z(l)
+i ; this is referred as a “zonotope” relaxation
+in AI2 [Gehr et al., 2018] and DeepZ. AI2 is a general technique of using “abstract transformers”
+(sound relaxations of neural network elements) to verify neural networks, but it uses suboptimal
+relaxations for ReLU non-linearity; DeepZ further reﬁnes the transformers for ReLU and signiﬁcantly
+outperforms AI2 [Singh et al., 2018]. Other activation functions can be linearly bounded as discussed
+in CROWN [Zhang et al., 2018], DeepZ and DeepPoly [Singh et al., 2019b]; CROWN and DeepPoly
+are also more general and do not require a(l)
+i
+= a(l)
+i
+to allow a more ﬂexible selection of bounds.
+Deriving the Greedy Primal Method.
+Assuming we have obtained the linear upper and lower
+bounds for x(l+1) with respect to z(l), z(l+1)
+i
+can be formed greedily as a linear combination of these
+linear bounds: we greedily select the upper bound x(l+1)
+i
+≤a(l)
+i z(l)
+i
++ b(l)
+i
+when W(l+1)
+i,k
+is negative,
+and select the lower bound x(l+1)
+i
+≥a(l)
+i z(l)
+i
++ b
+(l)
+i
+otherwise. This bound reﬂects the worst case
+scenario without considering any other neurons:
+z(l+1)
+i
+≥z(l+1)
+i
+:= A(l)
+i,: z(l) + b′(l)
+i
+(14)
+15
+
+================================================================================
+PAGE 16
+================================================================================
+
+where matrix A(l)
+i,k =
+(
+W(l+1)
+i,k
+a(l)
+k , W(l+1)
+i,k
+< 0
+W(l+1)
+i,k
+a(l)
+k , W(l+1)
+i,k
+≥0
+reﬂects the chosen upper or lower bound based
+on the sign of W(l+1)
+i,k
+, and vector b′(l)
+i
+= P
+k,W(l+1)
+i,k
+≥0 W(l+1)
+i,k
+b(l)
+k +P
+k,W(l+1)
+i,k
+<0 W(l+1)
+i,k
+b
+(l)
+k +b(l)
+i .
+The lower bound z(l+1)
+i
+can also be formed similarly. Eventually, we get one linear upper bound and
+one linear lower bound for z(l+1)
+i
+, written as:
+A(l)
+i,: z(l) + b′(l)
+i
+≤z(l+1)
+i
+≤A
+(l)
+i,: z(l) + b
+′(l)
+i
+(15)
+A sharp-eyed reader can notice that it is possible to also get a similar bound for each component of
+z(l) and plug it into (15), thus obtaining a linear upper bound and a linear lower bound for z(l+1)
+i
+with respect to z(l−1). To do this, we ﬁrst substitute z(l) = W(l)x(l) + b(l) into Eq. (15), obtaining
+A(l)
+i,: (W(l)x(l) + b(l)) + b′(l)
+i
+≤z(l+1)
+i
+≤A
+(l)
+i,: (W(l)x(l) + b(l)) + b
+′(l)
+i
+Applying the bounds on x(l) with respect to z(l−1), and using a similar technique as we did above to
+obtain (15), we get linear upper and lower bounds for z(l+1)
+i
+with respect to z(l−1) in the following
+form:
+A(l−1)
+i,:
+z(l−1) + b′(l−1)
+i
+≤z(l+1)
+i
+≤A
+(l−1)
+i,:
+z(l−1) + b
+′(l−1)
+i
+(16)
+where b′(l−1)
+i
+and b
+′(l−1)
+i
+collect all bias terms in the substitution process. Caution has to be taken
+when forming A(l−1)
+i,:
+and A
+(l−1)
+i,:
+, as we need to choose a(l−1)
+k
+or a(l−1)
+k
+based on the sign of A(l)
+i,: W(l)
+:,k,
+since the coefﬁcients before each inequality now become A(l)
+i,: W(l) rather than just W(l):
+A(l−1)
+i,k
+=
+(
+A(l)
+i,: W(l)
+:,ka(l−1)
+k
+,
+A(l)
+i,: W(l)
+:,k < 0
+A(l)
+i,: W(l)
+:,ka(l−1)
+k
+,
+A(l)
+i,: W(l)
+:,k ≥0
+An eagle-eyed reader can notice that we can continue this process until we have reached z(0), and
+obtain the following linear bounds:
+A(0)
+i,: z(0) + b′(0)
+i
+≤z(l+1)
+i
+≤A
+(0)
+i,: z(0) + b
+′(0)
+i
+(17)
+where A(0)
+i,: , A
+(0)
+i,: , b′(0)
+i
+and b
+′(0)
+i
+can be formed similarly as above. Substituting z(0) = W(0)x(0)+b(0)
+(x(0) = x is the input of the neural network) simply yields:
+Ai,:x + b′
+i ≤z(l+1)
+i
+≤Ai,:x + b′
+i
+(18)
+where Ai,: = A(0)
+i,: W(0), Ai,: = A
+(0)
+i,: W(0) captures the products of W of all layers and the chosen
+a(l)
+k or a(l)
+k for each layer; b′, b′ collects all bias terms (we refer the readers to Theorem 3.2 in Zhang
+et al. [2018] for the exact form of A, A, b′, b′). This procedure beautifully works as the linear
+combination of linear bounds are still linear bounds. Eq. (18) is a remarkable result, as the output
+of a non-linear function (neural network) has been directly bounded linearly for all x close to xnom.
+This allows us to immediately give upper and lower bounds of z(l+1)
+i
+by considering the worst case
+x ∈Sin(xnom). When the set is an L∞normed ball, this is obvious,
+−ϵ∥Ai,:∥1 + Ai,:xnom + b′
+i ≤z(l+1)
+i
+≤ϵ∥Ai,:∥1 + Ai,:xnom + b′
+i,
+(19)
+The entire bound propagation process does not involve any LP solver, so it is efﬁcient and can scale to
+quite large networks. The ﬁnal objective c⊤x(L) + c0 can be treated as an additional linear layer after
+z(L−1). Because to form the bounds for z(L−1) we need to compute bounds for all z(l), l ∈[L −1]
+beforehand, each in O(l) time, the time complexity of this method is quadratic in L.
+16
+
+================================================================================
+PAGE 17
+================================================================================
+
+Connections Between Existing Methods.
+For each neuron, the selection of linear bounds are
+completely independent; this allows further improvements in this greedy algorithm. For example, the
+selection of a(l)
+k can depend on z(l)
+k and z(l)
+k to adaptively minimize the error between the lower bound
+and ReLU function. CROWN [Zhang et al., 2018] and DeepPoly [Singh et al., 2019b] used this
+strategy to achieve tighter veriﬁcation results than Fast-Lin [Wang et al., 2018b], DeepZ [Singh et al.,
+2018] and Neurify [Wang et al., 2018b]. Note that although the bound propagation techniques used in
+these works can be viewed as using different linear relaxations and solve the primal problem greedily
+in our framework, each of the works has some unique features. For example, DeepPoly [Singh
+et al., 2019b] and DeepZ [Singh et al., 2018] carefully consider ﬂoating-point rounding during the
+computation; Weng et al. [2018] gives a theoretical hardness proof based on a reduction from the
+set-cover problem; Neurify [Wang et al., 2018b] combines the relaxed bound with a branch-and-bound
+search to give concrete instances of adversarial example if they exist, and also uses the bound for
+training [Wang et al., 2018a].
+One the other hand, instead of propagating the bounds of z(l+1) to z(l−k) as shown above, we can
+decouple layer z(l−(k−1)) and z(l−k) entirely: suppose we have obtained concrete upper and lower
+bounds for z(l−(k−1)), we can treat z(l−(k−1)) as the input layer and only consider a k-layer network
+to compute the bounds of z(l+1). This leads to interval bounds propagation (IBP) [Gowal et al.,
+2018] (k = 1) and “Box Domain” [Mirman et al., 2018] which gives even looser bounds, but its
+computation cost is also greatly reduced.
+The greedy algorithm in primal space is also closely connected to the greedy algorithm in dual space;
+the dual of (13) will recover a dual formulation with solution (47), and the closed from solution are
+related to the chosen slopes a(l)
+i
+and a(l)
+i . This explains the equivalence of Fast-Lin and the greedy
+algorithm to solve the dual problem presented in Algorithm 1 of [Wong and Kolter, 2018].
+The Relationships Between Algorithms in Figure 1.
+Based on the above discussions, we now
+revisit Figure 1, and discuss each arrow in this ﬁgure on the “primal view” side.
+First of all, the arrow from “Optimal layer-wise convex relaxation” to CROWN [Zhang et al., 2018]
+trivially holds since CROWN is a greedy algorithm to solve LP relaxations (problem C plus Eq. (7)),
+which can be included in the convex relaxation framework. Additionally, CROWN is proposed as a
+more general variant of Fast-Lin [Weng et al., 2018]. In Fast-Lin, the linear relaxation uses the same
+slope for the upper and lower bounds; in CROWN, the slopes can be different. In other words, in
+Eq. (7), a(l) = a(l) for Fast-Lin but this is not a requirement for CROWN.
+Despite originating from different perspectives, DeepZ [Singh et al., 2018] and Fast-Lin [Weng et al.,
+2018] share the same relaxations and give numerically identical bounds; so do DeepPoly [Singh et al.,
+2019b] and CROWN. This can be observed by translating between the different notations of these
+papers. Particularly, Singh et al. [2019a] commented “DeepZ has the same precision as Fast-Lin
+and DeepPoly has the same precision as CROWN”, although they have several implementation
+differences.
+The arrows from “LP-Relaxed Dual” to CROWN and “LP-Relaxed Dual” to Fast-Lin come from
+equation (7), where CROWN and Fast-Lin use one linear upper bound and one linear lower bound as
+constraints instead of the general convex constraints in (C), so the problem C becomes a special case
+of an LP-relaxed problem.
+Fast-Lin and Neurify [Wang et al., 2018b] use the same relaxation for ReLU neurons (and unlike
+other works, these two only deal with ReLU activation functions). This can be observed by comparing
+Figure 3 in Wang et al. [2018b] and Figure 1 in Weng et al. [2018]: the choice of the slopes a(l)
+and a(l) are the same. Numerically, both algorithms also produce the same results, but Neurify
+additionally implements a branch-and-bound search for solving the exact veriﬁcation problem with
+the relaxation based bounds.
+17
+
+================================================================================
+PAGE 18
+================================================================================
+
+Figure 4: Illustration of strong duality proof for a convex problem. Left: proof under Slater’s
+condition (picture from [Boyd and Vandenberghe, 2004] Section 5.3.2). Right: our proof. In both
+settings, the set A and B are convex and do not intersect, so they can be separated by a hyperplane.
+Slater’s condition (Left) assumes existence of a point that strictly satisﬁes the inequality constraints,
+i.e., (eu, et) in Figure 5(left), and thus any separating hyperplane must be nonvertical. In our setting
+(Right), we take B to be a much larger set (thanks to Lemma E.1), and thus any separating hyperplane
+must be nonvertical. Therefore, we can get strong duality without the Slater’s condition.
+E
+Strong duality for Problem (C): p∗
+C = d∗
+C
+Consider the following perturbed version of problem (C):
+ep∗
+C :=
+min
+(x[L+1],z[L])∈D
+c⊤x(L) + c0
+s.t.
+z(l) = W(l)x(l) + b(l) + v(l), l ∈[L],
+σ(l)(z(l)) −u(l) ≤x(l+1) ≤σ(l)(z(l)) + u(l), l ∈[L].
+(20)
+Lemma E.1. We assume that for each l ∈[L], both σ(l) and σ(l) have a ﬁnite Lipschitz constant
+in the domain [z(l), z(l)]. There exists a positive constant CC > 0 such that for any perturbations
+(u[L], u[L], v[L]), we have
+ep∗
+C ≥p∗
+C −CC∥(u[L], u[L], v[L])∥2
+(21)
+Lemma E.1 shows that the optimal value of the perturbed problem, i.e., ep∗
+C, “smoothly” changes with
+the perturbations. We delay the proof of Lemma E.1 in Section E.2. Combined with convexity, this
+ensures the strong duality for problem (C).
+Proof of Theorem 4.1. The structure of the proof follows the proof of strong duality given the Slater’s
+condition in [Boyd and Vandenberghe, 2004] (Section 5.3.2). However, we do not assume the Slater’s
+condition in our result here. Let’s deﬁne
+A =
+
+(u[L], u[L], v[L], t) : ∃(x[L+1], z[L]) ∈D, σ(l)(z(l)) −u(l) ≤x(l+1) ≤σ(l)(z(l)) + u(l),
+z(l) = W(l)x(l) + b(l) + v(l), ∀l ∈[L], c⊤x(L) + c0 ≤t
+	
+,
+and
+B =
+
+(u[L], u[L], v[L], t) :
+t < p∗
+C −CC∥(u[L], u[L], v[L])∥2
+	
+.
+A is convex because the problem (20) is convex. B is convex by deﬁnition. The sets A and B do
+not intersect, as illustrated in Figure 4. To see this, suppose (u[L], u[L], v[L], t) ∈A ∩B. Since
+(u[L], u[L], v[L], t) ∈B, we have t < p∗
+C −CC∥(u[L], u[L], v[L])∥2. Since (u[L], u[L], v[L], t) ∈A,
+there exists (x[L+1], z[L]) ∈D such that it satisﬁes the constraints in problem (20), and t ≥c⊤x(L) +
+c0 ≥ep∗
+C ≥p∗
+C −CC∥(u[L], u[L], v[L])∥2, where the last inequality comes from (21). This is a
+contradiction!
+18
+
+================================================================================
+PAGE 19
+================================================================================
+
+By the separating hyperplane theorem, there exists (λ[L], λ
+[L], µ[L], ν)̸ = 0 and α such that
+(u[L], u[L], v[L], t) ∈A ⇒λ[L]⊤u[L] + λ[L]⊤u[L] + µ[L]⊤v[L] + νt ≥α,
+(22)
+and
+(u[L], u[L], v[L], t) ∈B ⇒λ[L]⊤u[L] + λ[L]⊤u[L] + µ[L]⊤v[L] + νt ≤α,
+(23)
+From (22), we conclude that λ[L] ≥0, λ
+[L] ≥0 and ν ≥0. Otherwise, λ[L]⊤u[L] + λ[L]⊤u[L] + νt
+is unbounded from below over A, contradicting (22). Since (0, 0, 0, t) ∈B for any t < p∗
+C, we have
+νt ≤α for any t < p∗
+C thanks to (23), and thus νp∗
+C ≤α. Together with (22), we conclude that for
+any (x[L+1], z[L]) ∈D,
+ν(c⊤x(L) + c0) +
+L−1
+X
+l=0
+µ(l)⊤(z(l) −W(l)x(l) −b(l)) +
+L−1
+X
+l=0
+λ(l)⊤(σ(l)(z(l)) −x(l+1))
++
+L−1
+X
+l=0
+λ
+(l)⊤(x(l+1) −σ(l)(z(l))) ≥α ≥νp∗
+C.
+(24)
+Assume that ν > 0. In that case, we can divide (24) by ν to obtain
+L(x[L+1], z[L], λ[L]/ν, λ
+[L]/ν, µ[L]/ν) ≥p∗
+C
+for all (x[L+1], z[L]) ∈D, where L(·), deﬁned in (8), is the Lagrangian of (C). Minimizing
+over (x[L+1], z[L]) ∈D, we obtain gC(µ[L]/ν, λ[L]/ν, λ
+[L]/ν) ≥p∗
+C. By weak duality, we have
+gC(µ[L]/ν, λ[L]/ν, λ
+[L]/ν) ≤p∗
+C, so in fact gC(µ[L]/ν, λ[L]/ν, λ
+[L]/ν) = p∗
+C. This shows that strong
+duality holds, and that the dual optimum is attained, at least in the case when ν > 0.
+Now we consider the case ν = 0. From (24), we conclude that for any (x[L+1], z[L]) ∈D,
+L−1
+X
+l=0
+µ(l)⊤(z(l) −W(l)x(l) −b(l)) +
+L−1
+X
+l=0
+λ(l)⊤(σ(l)(z(l)) −x(l+1))
++
+L−1
+X
+l=0
+λ
+(l)⊤(x(l+1) −σ(l)(z(l))) ≥α ≥0.
+(25)
+Taking any feasible point of problem (C), i.e., (x[L+1], z[L]) ∈SC and combining with λ[L] ≥
+0, λ
+[L] ≥0, we know that the left-hand-side of (25) is non-positive, and thus α = 0. Then from (23),
+we conclude that for any t ∈R
+∥(u[L], u[L], v[L])∥2 < p∗
+C −t
+CC
+⇒λ[L]⊤u[L] + λ[L]⊤u[L] + µ[L]⊤v[L] ≤0,
+which can only be possible when (λ[L], λ
+[L], µ[L]) = 0. Combined with ν = 0, this contradicts with
+(λ[L], λ
+[L], µ[L], ν)̸ = 0, and thus ν cannot be 0.
+E.1
+Cases where the Slater’s condition fails but strong duality holds true by Theorem 4.1
+We emphasize that Theorem 4.1 guarantees the strong duality for any pre-speciﬁed activation bounds
+[z(l), z(l)] that can be either loose or tight, and for any σ(l) and σ(l) that have a ﬁnite Lipschitz
+constant in the domain [z(l), z(l)]. There are several important cases when Slater’s condition does not
+hold but strong duality holds true by Theorem 4.1.
+The ﬁrst typical scenario is when the pre-speciﬁed activation bounds [z(l), z(l)] is loose and all the
+feasible activations z(l) are on the boundary. Let’s consider a simple one-layer neural network:
+x(0) ∈Sin(xnom),
+z(0) = W(0)x(0) + b(0),
+z(0) ∈[z(0), z(0)],
+ReLU(z(0)) ≤x(1) ≤ReLU(z(0)).
+19
+
+================================================================================
+PAGE 20
+================================================================================
+
+Suppose that W(0) = 0, b(0) = −1, z(0) = −1 and z(0) = 1. Then z(0) can only be -1, and
+ReLU(z0) = ReLU(z0) = 0, and thus there does not exist x(1) such that ReLU(z(0)) < x(1) <
+ReLU(z(0)). In general, orthogonality between x(l) and span(W(l)) easily leads to degeneracy of
+z(l), which can result in the failure of the Slater’s condition.
+The second typical scenario is when the pre-speciﬁed activation bounds in later layers, e.g., z(1) ∈
+[z(1), z(1)], forces all feasible points in previous layers, e.g., x(1), to be on the boundary. This
+degenerate case may occur when one takes the branch-and-bound strategy to split unstable neurons.
+Let’s consider a simple two-layer neural network:
+x(0) ∈Sin(xnom) := [−1, 1],
+z(0) = x(0),
+z(0) ∈[−1, 1],
+ReLU(z(0)) ≤x(1) ≤ReLU(z(0)),
+z(1) = x(1) −1,
+z(1) ∈[0, 1],
+ReLU(z(1)) ≤x(2) ≤ReLU(z(1)).
+Due to the pre-speciﬁed bound z(1) ∈[0, 1], x(1) can only take value 1, which is on the boundary
+of the nonlinear constraint ReLU(z(0)) ≤x(1) ≤ReLU(z(0)). This leads to failure of the Slater’s
+condition.
+After all, there are many edge cases that the Slater’s condition does not cover to prove Theorem 4.1.
+Therefore, we would like to take a novel approach, utilizing the Lipschitz continuity of problem (C),
+to prove the strong duality without the Slater’s condition.
+E.2
+Proof of Lemma E.1
+Although the proof seems to be long, it is an elementary perturbation analysis for problem (C). We
+write down every detail so that one can easily check its correctness.
+Proof of Lemma E.1. When problem (20) is infeasible, i.e., e
+X(L) = ∅, ep∗
+C = +∞and (21) naturally
+holds true. In the following, we prove (21) when problem (20) is feasible.
+In this case, we deﬁne X(0) = e
+X(0) = Sin(xnom), Z(l), eZ(l), X(l) and e
+X(l) recursively as follows:
+Z(l) = {W(l)x(l) + b(l) : x(l) ∈X(l)} ∩[z(l), z(l)],
+eZ(l) = {W(l)ex(l) + b(l) + v(l) : ex(l) ∈e
+X(l)} ∩[z(l), z(l)],
+X(l+1) = {x(l+1) : σ(l)(z(l)) ≤x(l+1) ≤σ(l)(z(l)), z(l) ∈Z(l)},
+e
+X(l+1) = {ex(l+1) : σ(l)(ez(l)) −u(l) ≤ex(l+1) ≤σ(l)(ez(l)) + u(l), ez(l) ∈eZ(l)}.
+Intuitively, Z(l), eZ(l), X(l) and e
+X(l) are the set of activations that are achievable by the original
+problem (C) and the perturbed problem (20) given x(0) ∈Sin(xnom) and z(l) ∈[z(l), z(l)]. Since
+both problems are feasible, all the sets above are non-empty.
+In the ﬁrst step, we prove that for every l ∈[L + 1], there exist positive constants C(l)
+x
+and C(l)
+z
+such
+that
+sup
+ex(l)∈e
+X(l)
+dist(ex(l), X(l)) ≤C(l)
+x ∥(u[L], u[L], v[l])∥2,
+(26)
+sup
+ez(l)∈e
+Z(l)
+dist(ez(l), Z(l)) ≤C(l)
+z ∥(u[L], u[L], v[l+1])∥2,
+(27)
+where dist(s, S) := infs′∈S ∥s −s′∥2. This means that the perturbation in the achievable activations
+are “smooth".
+Since X(l) = e
+X(l) = Sin(xnom), we have that (26) holds true for l = 0 with C(0)
+x
+= 0. In the
+following, we use mathematical induction to prove (27) for 0 ≤l ≤L −1 and (26) for 1 ≤l ≤L.
+20
+
+================================================================================
+PAGE 21
+================================================================================
+
+First, suppose dist(ex(l), X(l)) ≤C(l)
+x ∥(u[L], u[L], v[l])∥2 holds true for any ex(l) ∈e
+X(l). Then for
+any ez(l) = W(l)ex(l) + b(l) + v(l) ∈eZ(l), we have
+dist(ez(l), Z(l)) :=
+inf
+z(l)∈Z(l) ∥ez(l) −z(l)∥≤
+inf
+x(l)∈X(l) ∥W(l)(ex(l) −x(l)) + v(l)∥
+≤
+inf
+x(l)∈X(l) ∥W(l)∥∥ex(l) −x(l)∥+ ∥v(l)∥= ∥W(l)∥dist(ex(l), X(l)) + ∥v(l)∥
+≤∥W(l)∥C(l)
+x ∥(u[L], u[L], v[l])∥+ ∥v(l)∥≤
+
+(C(l)
+x )2∥W(l)∥2 + 1
+2
+∥(u[L], u[L], v[l+1])∥.
+Therefore, (27) holds true with C(l)
+z
+=
+
+(C(l)
+x )2∥W(l)∥2 + 1
+2
+.
+Then by deﬁnition, for any ex(l+1) ∈e
+X(l+1), there exists ez(l) ∈eZ(l) such that
+σ(l)(ez(l)) −u(l) ≤ex(l+1) ≤σ(l)(ez(l)) + u(l).
+By the induction assumption, there exists z(l) ∈Z(l) such that
+dist(ez(l), z(l)) ≤C(l)
+z ∥(u[L], u[L], v[l+1])∥2.
+Thus, we have
+dist(ex(l+1), X(l+1)) =
+inf
+x(l+1)∈X(l+1) ∥ex(l+1) −x(l+1)∥
+≤inf{∥ex(l+1) −x(l+1)∥: σ(l)(z(l)) ≤x(l+1) ≤σ(l)(z(l))}.
+We re-parametrize ex(l+1) and x(l+1) as
+ex(l+1) = σ(l)(ez(l)) + et,
+x(l+1) = σ(l)(z(l)) + t,
+where
+−u(l) ≤et ≤∆σ(l)(ez(l)) + u(l),
+0 ≤t ≤∆σ(l)(z(l)),
+∆σ(l)(ez(l)) = σ(l)(z(l)) −σ(l)(z(l)).
+It is easy to prove that if σ(l) and σ(l) have Lipschitz constant L(l) and L
+(l) respectively, ∆σ(l) has a
+Lipschitz constant L(l) + L
+(l). Then we have
+dist(ex(l+1), X(l+1)) ≤∥σ(l)(ez(l)) −σ(l)(z(l))∥+
+inf
+t∈[0,∆σ(l)(z(l))] ∥et −t∥
+≤L(l)∥ez(l) −z(l)∥+
+ X
+k
+inf
+tk∈[0,∆σ(l)
+k (z(l))]
+|etk −tk|2
+!1/2
+.
+We have the entry-wise bound for et −t:
+inf
+tk∈[0,∆σ(l)
+k (z(l))]
+|etk −tk|2 ≤max(|u(l)
+k |2, |∆σ(l)
+k (ez(l)) −∆σ(l)
+k (z(l)) + u(l)|2)
+≤2
+
+|∆σ(l)
+k (ez(l)) −∆σ(l)
+k (z(l))|2 + |u(l)
+k |2 + |u(l)|2
+Therefore, we get
+inf
+t∈[0,∆σ(l)(z(l))] ∥et −t∥≤
+√
+2
+
+∥∆σ(l)(ez(l)) −∆σ(l)(z(l))∥2 + ∥u(l)
+k ∥2 + ∥u(l)∥21/2
+≤
+√
+2
+
+(L(l) + L
+(l))2∥ez(l) −z(l)∥2 + ∥u(l)
+k ∥2 + ∥u(l)∥21/2
+≤
+q
+2(L(l) + L
+(l))2(C(l)
+z )2 + 2 ∥(u[l+1], u[l+1], v[l+1])∥2
+Similarly, we have L(l)∥ez(l) −z(l)∥≤L(l)C(l)
+z ∥(u[l+1], u[l+1], v[l+1])∥2. Therefore, we obtain
+dist(ex(l+1), X(l+1)) ≤C(l+1)
+x
+∥(u[l+1], u[l+1], v[l+1])∥2,
+21
+
+================================================================================
+PAGE 22
+================================================================================
+
+where C(l+1)
+x
+= L(l)C(l)
+z
++
+q
+2(L(l) + L
+(l))2(C(l)
+z )2 + 2.
+Then by mathematical induction, we proved that (27) for 0 ≤l ≤L −1 and (26) for 1 ≤l ≤L.
+In the second step, we prove (21). Thanks to (26) with l = L, we have for any ex(L) ∈e
+X(L), there
+exists x(L) ∈X(L) such that
+dist(ex(L), x(L)) ≤C(L)
+x
+∥(u[L], u[L], v[L])∥2.
+Then we obtain
+p∗
+C −(c⊤ex(L) + c0) ≤c⊤(x(L) −ex(L)) ≤∥c∥∥ex(L) −x(L)∥
+≤C(L)
+x
+∥c∥∥(u[L], u[L], v[L])∥2.
+Taking the inﬁmum over ex(l) ∈e
+X(l), we have proved (21) with CC = C(L)
+x
+∥c∥.
+F
+Equivalence of the optimal layer-wise dual relaxations: d∗
+Copt = d∗
+O
+Lemma F.1. Suppose the activation function σ : [z, z] →R is bounded from above and below and
+that σ(z) ≤σ(z) ≤σ(z) for all z ∈[z, z]. Deﬁne
+fO(µ, λ) :=
+inf
+z∈[z,z] µz −λσ(z),
+(28)
+fC(µ, λ, λ) :=
+inf
+z∈[z,z] µz + λσ(z) −λσ(z).
+(29)
+For any µ, λ ≥0 and λ ≥0, we have
+fC(µ, λ, λ) ≤fC(µ, −
+ λ −λ
+
+−,
+ λ −λ
+
++),
+(30)
+where λ+ = max(λ, 0) and λ−= min(λ, 0).
+When σopt and σopt are the optimal convex relaxations deﬁned in (12), we write fC as fCopt. In this
+case, we have that for any µ and λ
+fCopt(µ, −λ−, λ+) = fO(µ, λ).
+(31)
+Proof. First let’s prove (30). For λ ≥λ ≥0, we have
+fC(µ, −
+ λ −λ
+
+−,
+ λ −λ
+
++) = fC(µ, λ −λ, 0)
+and
+fC(µ, λ, λ) =
+inf
+z∈[z,z] µz + λσ(z) −λσ(z) =
+inf
+z∈[z,z] µz + (λ −λ)σ(z) −λ(σ(z) −σ(z))
+(i)
+≤
+sup
+z∈[z,z]
+µz −(λ −λ)σ(z) = fC(µ, λ −λ, 0),
+where we use λ(σ(z) −σ(z)) ≥0 in (i). Similarly for λ ≥λ ≥0, we have
+fC(µ, −
+ λ −λ
+
+−,
+ λ −λ
+
++) = fC(µ, 0, λ −λ)
+and
+fC(µ, λ, λ) =
+inf
+z∈[z,z] µz + λσ(z) −λσ(z) =
+sup
+z∈[z,z]
+µz −(λ −λ)σ(z) −λ(σ(z) −σ(z))
+(i)
+≤
+sup
+z∈[z,z]
+µz −(λ −λ)σ(z) = fC(µ, 0, λ −λ),
+where we use λ(σ(z) −σ(z)) ≥0 in (i).
+Then let’s prove (31). For λ < 0 (λ+ = 0 and λ−= λ), by deﬁnition we have
+fCopt(µ, −λ, 0) =
+inf
+z∈[z,z] µz −λσopt(z) = λ sup
+z∈[z,z]
+µ
+λz −σopt(z)
+(i)
+=: λ
+ σopt
+∗(µ/λ)
+(ii)
+= λ (σ)∗(µ/λ)
+(iii)
+:=
+inf
+z∈[z,z] µz −λσ(z) = fO(µ, λ),
+22
+
+================================================================================
+PAGE 23
+================================================================================
+
+where we use the deﬁnition of convex conjugate in (i) and (iii) and the Fenchel-Moreau theorem
+(Theorem 12.2 in Rockafellar [2015]) in (ii). For λ = 0, it is obvious. Similarly, for λ > 0 (λ+ = λ
+and λ−= 0), by deﬁnition we have
+fCopt(µ, 0, λ) =
+inf
+z∈[z,z] µz −λσopt(z) = −λ sup
+z∈[z,z]
+−µ
+λz −(−σopt)(z)
+(i)
+=: −λ (−σopt)∗(−µ/λ)
+(ii)
+= −λ (−σ)∗(−µ/λ)
+(iii)
+:=
+inf
+z∈[z,z] µz −λσ(z) = fO(µ, λ),
+where we use the deﬁnition of convex conjugate in (i) and (iii) and the Fenchel-Moreau theorem in
+(ii), again.
+Proof of Theorem 4.2. In the ﬁrst step, we simplify the form of gC(µ[L], λ[L], λ
+[L]). By deﬁnition
+(8), we have
+gC(µ[L], λ[L], λ
+[L]) = g(0)(µ(0)) +
+L−1
+X
+l=1
+g(l)(µ(l), λ
+(l−1) −λ(l−1)) + g(L)(c, λ
+(l−1) −λ(l−1))
++
+L−1
+X
+l=0
+
+eg(l)
+C (µ(l), λ(l), λ
+(l)) −b(l)⊤µ(l)
+,
+(32)
+where
+g(0)(µ(0)) =
+inf
+x(0)∈Sin(xnom)
+
+−W(0)⊤µ(0)⊤
+x(0)
+(33)
+g(l)(µ(l), λ(l−1)) = inf
+x(l)
+
+λ(l−1) −W(l)⊤µ(l)⊤
+x(l) = 1λ(l−1)=W(l)⊤µ(l),
+(34)
+g(L)(c, λ(L−1)) = inf
+x(L)
+
+λ(L−1) + c
+⊤
+x(L) + c0 = 1λ(L−1)=−c + c0,
+(35)
+and
+eg(l)
+C (µ(l), λ(l), λ
+(l)) =
+inf
+z(l)≤z(l)≤z(l)
+
+µ(l)⊤z(l) + λ(l)⊤σ(l)(z(l)) −λ
+(l)⊤σ(l)(z(l))
+
+.
+(36)
+In the second step, for any µ[L], λ[L] ≥0 and λ
+[L] ≥0, we apply (30) in Lemma F.1 entry-wisely on
+(36), and obtain
+eg(l)
+C (µ(l), λ(l), λ
+(l)) ≤eg(l)
+C (µ(l), −λ(l)
+−, λ(l)
++ ),
+in which λ(l) := λ(l) −λ
+(l). After Plugging λ[L] = λ[L]
++ + λ[L]
+−and λ[L] := λ[L] −λ
+[L] into
+equation (32), we obtain that
+gC(µ[L], λ[L], λ
+[L]) ≤gC(µ[L], −λ[L]
+−, λ[L]
++ ).
+(37)
+Therefore, the dual problem (9) can be rewritten as an unconstrained optimization problem as
+d∗
+C =
+max
+µ[L],λ[L] gC(µ[L], −λ[L]
+−, λ[L]
++ ).
+(38)
+In the third step, we simplify gO(µ[L], λ[L]) based on its deﬁnition (10) and obtain
+gO(µ[L], λ[L]) = g(0)(µ(0)) +
+L−1
+X
+l=1
+g(l)(µ(l), λ(l−1))) + g(L)(c, λ(L−1))
++
+L−1
+X
+l=0
+
+eg(l)
+O (µ(l), λ(l)) −b(l)⊤µ(l)
+(39)
+in which
+eg(l)
+O (µ(l), λ(l)) =
+inf
+z(l)≤z(l)≤z(l) µ(l)⊤z(l) −λ(l)⊤σ(l)(z(l)).
+(40)
+23
+
+================================================================================
+PAGE 24
+================================================================================
+
+In the forth step, for any µ[L] and λ[L], since all the nonlinear layers are non-interactive, we apply
+(31) in Lemma F.1 entry-wisely on (36) and (40) and obtain
+eg(l)
+Copt(µ(l), −λ(l)
+−, λ(l)
++ ) = eg(l)
+O (µ(l), λ(l)).
+After plugging λ[L] = λ[L]
++ +λ[L]
+−into (32), we see that the other three terms in gCopt(µ[L], −λ[L]
+−, λ[L]
++ )
+and gO(µ[L], λ[L]) are the same. Therefore, we have proved that for any µ[L] and λ[L], we have
+gCopt(µ[L], −λ[L]
+−, λ[L]
++ ) = gO(µ[L], λ[L])
+(41)
+Finally, combining (11), (38) and (41), we obtain d∗
+Copt = d∗
+O.
+G
+A greedy algorithm to solve the dual problems
+G.1
+Some useful results to simplify the dual problems
+We provide the following useful results when solving (9) and (11). First, the dual problem (9) can
+be rewritten as an unconstrained optimization problem inspired by (38). We deﬁne a two-argument
+function, reusing the name gC, as
+gC(µ[L], λ[L]) := gC(µ[L], −λ[L]
+−), λ[L]
++ ).
+Then we have the following useful results.
+Proposition G.1. Denote λ+ = max(λ, 0) and λ−= min(λ, 0).
+1. For dual of the convex relaxed problem (C) deﬁned in (9), we have
+d∗
+C =
+max
+µ[L],λ[L]
+
+gC(µ[L], λ[L]) := c0 + g(0)(µ(0)) +
+L−1
+X
+l=0
+
+eg(l)
+C (µ(l), λ(l)) −b(l)⊤µ(l) 
+,
+(42)
+where
+λ(L−1) = −c,
+λ(l)
+= W(l+1)⊤µ(l+1)
+∀l ∈[L −1],
+(43)
+g(0)(µ(0)) =
+inf
+x(0)∈Sin(xnom)
+
+−W(0)⊤µ(0)⊤
+x(0),
+(44)
+and
+eg(l)
+C (µ(l), λ(l)) =
+inf
+z(l)≤z(l)≤z(l)
+
+µ(l)⊤z(l) −λ(l)
+−
+⊤σ(l)(z(l)) −λ(l)
++
+⊤σ(l)(z(l))
+
+.
+2. For the dual of the original nonconvex problem (O) deﬁned in (11), we have
+d∗
+O :=
+max
+µ[L],λ[L]
+
+gO(µ[L], λ[L]) = c0 + g(0)(µ(0)) +
+L−1
+X
+l=0
+
+eg(l)
+O (µ(l), λ(l)) −b(l)⊤µ(l) 
+,
+(45)
+where (43) still holds true and
+eg(l)
+O (µ(l), λ(l)) =
+inf
+z(l)≤z(l)≤z(l) µ(l)⊤z(l) −λ(l)⊤σ(l)(z(l)).
+3. Suppose that a nonlinear neuron x(l+1)
+j
+= σ(l)(z(l)
+Ij ) is effectively linear within the input
+domain Sin(xnom), i.e., there exists a linear relation x(l+1)
+j
+= V (l)
+j
+z(l)
+Ij + d(l)
+j
+for all x(0) ∈
+Sin(xnom), then we can simplify the convex relaxed problem (C) by setting
+σ(l)
+i (z(l)) = σ(l)
+i (z(l)) = V (l)
+j
+z(l)
+Ij + d(l)
+j ,
+or simplify the original nonconvex problem (O) by setting
+σ(l)
+i (z(l)) = V (l)
+j
+z(l)
+Ij + d(l)
+j .
+If this neuron does not interact with other neurons in the same layer, i.e., z(l)
+Ij is not the input
+of x(l+1)
+k
+for any k̸ = j. Then for any optimal point for both dual problems, we have
+µ(l)
+Ij = V (l)
+j
+⊤λ(l)
+j .
+(46)
+24
+
+================================================================================
+PAGE 25
+================================================================================
+
+Similar results have been obtained in several previous works [Wong and Kolter, 2018, Dvijotham
+et al., 2018b, Wong et al., 2018, Qin et al., 2019].
+Proof.
+1. (42) is a straightforward rewriting of (32) with (34), (35), (33) and (36).
+2. (45) is a straightforward rewriting of (39) with (34), (35), (33) and (40).
+3. This can be proved with the same treatment of linear layers in the two items above.
+G.2
+Greedily solving the dual with linear bounds
+Suppose the relaxed bounds σ and σ are linear, i.e.,
+σ(l)(z(l)) := a(l)z(l) + b(l),
+σ(l)(z(l)) := a(l)z(l) + b
+(l).
+In this case, in the dual problem (42) we have
+d∗
+C =
+max
+µ[L],λ[L]
+
+gC(µ[L], λ[L]) := c0 + g(0)(µ(0)) +
+L−1
+X
+l=0
+
+eg(l)
+C (µ(l), λ(l)) −b(l)⊤µ(l) 
+,
+where
+eg(l)
+C (µ(l), λ(l)) =
+inf
+z(l)≤z(l)≤z(l)
+ 
+µ(l) −λ(l)
++ a(l) −λ(l)
+−a(l)
+z(l) +
+
+λ(l)
++ b
+(l) −λ(l)
+−b(l) 
+.
+In the following, we propose a dual greedy algorithm to greedily (approximately) solve the dual
+problem (9) and/or its simpliﬁed version (42). Let λ[L] be determined by (43) and µ[L], for stable
+neurons, be determined by (46). Both of these are optimal. For unstable neurons (z(l)
+i
+≤0 ≤z(l)
+i ), a
+suboptimal µ[L] can be obtained by
+µ(l) = arg max
+µ(l)
+eg(l)
+C (µ(l), λ(l)),
+which has a closed form solution
+µ(l)
+i
+= a(l)
+i
+
+λ(l)
+i
+
++ + a(l)
+i
+
+λ(l)
+i
+
+−.
+Notice that the above suboptimal solution for unstable neurons and the optimal solution (46) for
+stable neurons (a(l) = a(l) and b(l) = b
+(l)) can be uniﬁed in a single formulae.
+Finally, we summarize our algorithm to greedily solve the dual problem as
+λ(L−1) = −c,
+µ(l) = a(l) 
+λ(l)
+++a(l) 
+λ(l)
+−
+λ(l) = W(l+1)⊤µ(l+1)
+∀l ∈[L−1], (47)
+and the corresponding lower bound is
+gC(µ[L], λ[L]) = c0 + g(0)(µ(0)) +
+L−1
+X
+l=0
+
+b
+(l)⊤
+λ(l)
++ −b(l)⊤
+λ(l)
+−−b(l)⊤µ(l)
+
+.
+(48)
+We point out that the algorithm above can exactly recover what was proposed in Theorem 1 in Wong
+and Kolter [2018]. Their ν is our µ and their bν is our λ.
+25
+
+================================================================================
+PAGE 26
+================================================================================
+
+H
+Which problem to solve in practice?
+Thanks to the strong duality, the same lower bound can be achieved from both the primal and the
+dual problems, and thus we have the freedom to choose the problem to solve. When the relaxed
+upper and lower bounds, i.e., σ(l) and σ(l), are piece-wise linear (e.g. (4) for ReLU networks),
+both the primal and dual problems are linear programs and can be efﬁciently solved by existing
+LP solvers (which is what we use in the coming sections). In other cases, we recommend to
+solve the dual problem (11) for two reasons. First, the primal relaxed problem (C) is a constrained
+optimization problem, and its constraints may not have a simple analytic form when σ(l) and σ(l) are
+not piecewise linear; see examples in Fig. 2. On the contrary, the dual problem (11) can be framed as
+an unconstrained optimization problem and its objective function has a simple analytic form for some
+common activation functions [Dvijotham et al., 2018b]. Second, the optimization process of (11) can
+be stopped anytime to give a lower bound of p∗
+O, thanks to weak duality, but this is not true of the
+primal view. Of course, σ(l) and σ(l) must be in the form of (6) to achieve the optimal value.
+26
+
+================================================================================
+PAGE 27
+================================================================================
+
+I
+Additional Experimental Details
+I.1
+Neural Networks Used
+Here is a list of the network architectures that we use in this paper along with their references if
+applicable.
+MNIST robust error experiment
+• MLP-A: a multilayer perceptron consisting of 1 hidden layer with 500 neurons [Tjeng et al.,
+2019].
+• MLP-B: a multilayer perceptron consisting of 2 hidden layers with 100 neurons each.
+MNIST ϵ-search experiment
+• CNN-SMALL: ConvNet architecture with two convolutional layers with 16 and 32 ﬁlters
+respectively (size (size 4 × 4 and stride of 2 in both), followed by two fully-connected layers
+with 100 and 10 units respectively [Wong et al., 2018].
+• CNN-WIDE-K: ConvNet architecture with two convolutional layers of 4×k and 8×k ﬁlters
+(size 4 × 4 and stride of 2 in both) followed by a 128 × k fully connected layer followed by
+two fully-connected layers of sizes 128 × k and 10 respectively. The parameter k is used to
+control the width of the network [Wong et al., 2018].
+• CNN-DEEP-K: ConvNet architecture with k convolutional layers with 8 ﬁlters followed
+by k convolutional ﬁlters with 16 ﬁlters followed by two fully-connected layers of sizes
+100 × k and 10 respectively. The parameter k is used to control the depth of the network
+[Wong et al., 2018].
+• MLP-[9]-500: a multilayer perceptron consisting of 9 hidden layer with 500 neurons each.
+• MLP-[9]-100: a multilayer perceptron consisting of 9 hidden layer with 100 neurons each.
+• MLP-[2]-100: a multilayer perceptron consisting of 2 hidden layer with 100 neurons each.
+CIFAR-10 ϵ-search experiment
+• CNN-SMALL: ConvNet architecture with two convolutional layers with 16 and 32 ﬁlters
+respectively (size (size 4 × 4 and stride of 2 in both), followed by two fully-connected layers
+with 100 and 10 units respectively.
+• CNN-WIDE-K: ConvNet architecture with two convolutional layers of 4×k and 8×k ﬁlters
+(size 4 × 4 and stride of 2 in both) followed by a 128 × k fully connected layer followed by
+two fully-connected layers of sizes 128 × k and 10 respectively. The parameter k is used to
+control the width of the network.
+I.2
+Training Modes
+In this paper, we use only one pre-trained network from the literature, and we train the rest from
+scratch.
+Pre-trained Networks
+• ADV-MLP-A: this is a multilayer perceptron with 1 hidden layer having 500 units. It is
+trained using PGD with l∞perturbation of ϵ = 0.1, and is used in Tjeng et al. [2019]
+and Raghunathan et al. [2018a]. It can be found at https://github.com/vtjeng/
+MIPVerify_data/tree/master/weights/mnist/RSL18a.
+Networks Trained from Scratch.
+We train all models in parallel on a GPU-cluster with P100
+GPUs.
+• All networks in the paper that have the preﬁx or training mode ADV are trained with PGD
+using the code available at https://github.com/locuslab/convex_adversarial/
+blob/master/examples/mnist.py.
+27
+
+================================================================================
+PAGE 28
+================================================================================
+
+• All networks in the paper that have the preﬁx or training mode LPD are trained with the
+robust training method of Wong et al. [2018] using the code available at https://github.
+com/locuslab/convex_adversarial/blob/master/examples/mnist.py.
+• All networks in the paper that have the preﬁx NOR or training mode NORMAL are trained the
+regular cross-entropy loss using the code available at https://github.com/locuslab/
+convex_adversarial/blob/master/examples/mnist.py.
+• All the CIFAR-10 networks in the paper have the same naming convention as above,
+but are trained using the code available at https://github.com/locuslab/convex_
+adversarial/blob/master/examples/cifar.py.
+J
+Parallel Computation Details
+Why do we need parallel computing to solve LP-ALL?
+The nature of our LP-ALL algorithm
+requires solving a number of LP that scales with the number of neurons in the network we are
+verifying. For example, if we want to verify a network with 10k neurons on ten samples the MNIST
+dataset. We need to solve roughly 10k LPs/sample × 10 samples = 100k LPs.
+The average time for solving an LP varies with the size of the network (see Fig. 5 and 6). It also
+varies depending on which layer in the network the neuron, for which we are solving the LP, is in
+(see Fig. 7). Let us say on average the duration for solving one LP is 10 sec on the CPUs we use,
+which is reasonable for networks that we consider in this paper. Therefore, for verifying one network,
+we need around 1 million sec which is roughly 11 days.
+Doing this for all the models in the paper and for more samples would take years. This is why
+parallelizing the computation was crucial. Therefore we conduct all the experiments on a cluster
+with 1000 CPU-nodes. Another key point here was to make sure that the scheduling pipeline on
+the cluster has very low latency, because we need to solve around 100 million jobs in total in the
+paper, each of which is on the order of seconds. So any latency in the pipeline can cause signiﬁcant
+overhead. The details of the scheduling pipeline are beyond the scope of this paper.
+CPU speciﬁcations.
+Each CPU-node we used has 2 virtual CPUs with a 2.4 GHz Intel(R) Xeon(R)
+E5-2673 v3 (Haswell) processor and 7GB of RAM.
+Linear programming (LP) solver used.
+We construct all the LP models in python using CVXPY
+[Diamond and Boyd, 2016], and the models are solved using an open-source solver, ECOS [Domahidi
+et al., 2013]. We found this solver to be the fastest among other open-source solvers for our
+application.
+K
+Computational Time for Solving LP-ALL
+The solve time of the LP in (C) depends mainly on the size and the training method of a neural
+network. It also depends on the input-space dimension.
+Dependence on architecture and training mode.
+Fig. 5 and 6 shows the average solve time of
+the LP in (C) for various networks and training methods that are used in the paper on MNIST and
+CIFAR-10 datasets, respectively. This averaging is over all the neurons in each network, and over ten
+samples of each dataset. Note how the solve time increases as the network becomes wider or deeper.
+This is because the number of decision variables and constraints in the LP increases as the network
+becomes wider or deeper. Another observation is that, in contrast to MILP [Tjeng et al., 2019], the
+solve time for robustly trained networks seems to be larger than those which are trained using the
+regular cross-entropy loss or those which are randomly initialized. This is possibly due to the fact
+that we are not exploiting the stability of neurons in our implementation of the LP as opposed to what
+is done in the MILP implementation of Tjeng et al. [2019].
+Dependence on which layer we are solving for.
+Fig. 7 shows the average solve time per neuron
+per layer of the LP in (C) for each of the networks that are used in the paper on the CIFAR-10 dataset.
+Notice how the solve time of the LP increases as we go deeper into the network.
+28
+
+================================================================================
+PAGE 29
+================================================================================
+
+Figure 5: Average duration for solving the LPs for each model (averaged over the neurons in the
+model and over 10 samples of the MNIST dataset.
+Figure 6: Average duration for solving the LPs for each model averaged over the neurons in the
+model and over 10 samples of the CIFAR-10 dataset.
+Figure 7: Average duration for solving the LPs per layer for each model averaged over the neurons in
+the model and over 10 samples of the CIFAR-10 dataset.
+29
+
+================================================================================
+PAGE 30
+================================================================================
+
+L
+Full Results of Certiﬁed Bounds on the Minimum Adversarial Distortion
+Experiment
+L.1
+Implementation details
+In this experiment, we are interested in searching for the minimum adversarial distortion ϵ, which is
+the l∞radius of largest l∞ball in which no adversarial examples can be crafted.
+An upper bound on ϵ can be calculated by using PGD in a binary search setting: given an initial guess
+of ϵ, PGD can be used to ﬁnd an adversarial example. If successful, divide ϵ by 2; else multiply ϵ by
+2; and repeat until the change in ϵ is below some tolerance (10−5 in our case).
+Lower bounds on ϵ are calculated using LP-GREEDY, LP-LAST , or our LP-ALL algorithm in a
+binary search setting; given an initial guess of ϵ, any of these algorithms can be used to check whether
+the network is robust within ϵ-perturbation of the input. If robust, multiply ϵ by 2; else divide ϵ by 2;
+and repeat until the change in ϵ is below a tolerance. The tolerances used in the paper are:
+• tol(ϵLP-GREEDY) = 10−5 because LP-GREEDY is computationally very cheap.
+• tol(ϵLP-LAST) = 5% × ϵLP-GREEDY because LP-LAST is computationally expensive.
+• tol(ϵLP-ALL) = 5% × ϵLP-GREEDY because LP-ALL is computationally expensive.
+Since solving LP-ALL is really expensive, we ﬁnd the ϵ-bounds only for ten samples of the MNIST
+and CIFAR-10 datasets. In this experiment, both ADV- and LPD-networks are trained with an l∞
+maximum allowed perturbation of 0.1 and 8/255 on MNIST and CIFAR-10, respectively. The full
+results are reported in Tables 2 and 3 respectively.
+L.2
+Results
+Tables 2 and 3 both report, for ten samples of MNIST and CIFAR-10 respectively, for a wide range
+of networks :
+1. The training mode, whether the network is trained using regular CE loss (Normal), using
+adversarial examples generated by PGD (ADV), or using the robust loss in Wong and Kolter
+[2018] (LPD).
+2. Mean lower bounds on ϵ found by LP-GREEDY, LP-LAST, and LP-ALL. Note that naturally
+ϵLP-GREEDY ≤ϵLP-LAST ≤ϵLP-ALL
+3. A mean upper bound on ϵ found by PGD.
+4. The median percentage gap between PGD and the three LP-relaxed algorithms. The
+percentage gap is deﬁned as
+%gap = (ϵPGD −ϵLP-X)
+ϵPGD
+× 100.
+It is also easy to see that naturally,
+%gapLP-GREEDY ≥%gapLP-LAST ≥%gapLP-ALL
+The results of both tables show that for all networks, the certiﬁed lower bounds on ϵ using LP-
+GREEDY, LP-LAST, or LP-ALL are 1.5 to 5 times smaller than the upper bound found by PGD on
+MNIST, and 1.5 to 2 times smaller than the upper bound found by PGD on MNIST. This gap can
+also clearly be observed in Fig. 3 and Fig. 8 for MNIST and CIFAR-10, respectively.
+Therefore, the improvement that we get using LP-ALL and LP-LAST over LP-GREEDY is not
+signiﬁcant and doesn’t close the gap with the PGD upper bound.
+M
+Results on Randomly Initialized Networks
+In this section, we report additional results for the ϵ-search experiment because they might be of
+interest as a comparison. The results are reported in Table 4. The results are in accordance to what
+was discussed in Seciton 6.2 i.e. for all networks and both datasets, the certiﬁed lower bounds on ϵ
+using LP-GREEDY, LP-LAST, or LP-ALL are 2 to 3 times smaller than the upper bound found by
+PGD. Furthermore, the improvement that we get using LP-ALL and LP-LAST over LP-GREEDY is
+not signiﬁcant and doesn’t close the gap with the PGD upper bound.
+30
+
+================================================================================
+PAGE 31
+================================================================================
+
+Table 2: Certiﬁed bounds on the minimum adversarial distortion ϵ for ten random samples from the
+test set of MNIST.
+NETWORK
+TRAINING
+MODE
+MEAN LOWER BOUND
+(×10−3)
+MEAN UPPER BOUND
+(×10−3)
+MEDIAN
+PERCENTAGE GAP (%)
+LP-GREEDY
+LP-LAST
+LP-ALL
+PGD
+LP-GREEDY
+LP-LAST
+LP-ALL
+CNN-SMALL
+NORMAL
+14.98
+16.29
+18.87
+52.70
+69.12
+66.03
+61.40
+ADV
+73.42
+77.09
+85.94
+155.16
+52.52
+50.14
+44.42
+LPD
+153.17
+160.83
+160.83
+226.72
+29.72
+26.21
+26.21
+CNN-WIDE-1
+NORMAL
+14.09
+15.76
+16.92
+39.61
+58.84
+54.69
+52.66
+ADV
+81.52
+86.25
+91.76
+142.89
+43.59
+40.77
+37.58
+LPD
+116.72
+122.55
+122.55
+183.66
+33.90
+30.59
+30.59
+CNN-WIDE-2
+NORMAL
+13.29
+14.83
+16.82
+43.95
+68.34
+64.40
+60.42
+ADV
+91.50
+96.08
+104.02
+179.86
+49.83
+47.32
+41.98
+LPD
+148.07
+156.78
+169.77
+221.67
+32.45
+27.76
+21.03
+CNN-WIDE-4
+NORMAL
+12.84
+14.37
+16.45
+47.23
+72.23
+68.06
+63.06
+ADV
+67.64
+72.34
+79.90
+178.01
+62.72
+59.37
+55.17
+LPD
+142.30
+149.41
+155.23
+217.64
+34.92
+31.67
+29.34
+CNN-WIDE-8
+NORMAL
+10.82
+11.72
+13.35
+47.75
+75.49
+71.85
+69.36
+ADV
+62.57
+67.42
+77.66
+181.09
+64.45
+62.17
+55.57
+LPD
+N.A
+N.A
+N.A
+N.A
+N.A
+N.A
+N.A
+CNN-DEEP-1
+NORMAL
+15.21
+16.78
+19.58
+44.79
+66.50
+62.04
+55.44
+ADV
+94.68
+99.41
+100.20
+166.38
+39.81
+36.80
+35.93
+LPD
+136.09
+142.89
+142.89
+184.23
+22.10
+18.20
+18.20
+CNN-DEEP-2
+NORMAL
+6.12
+6.42
+8.76
+43.32
+84.47
+83.69
+78.65
+ADV
+102.47
+107.60
+112.82
+185.70
+39.35
+36.32
+36.32
+LPD
+N.A
+N.A
+N.A
+N.A
+N.A
+N.A
+N.A
+MLP-[9]-500
+NORMAL
+12.64
+13.27
+16.84
+45.84
+74.57
+73.30
+63.14
+ADV
+20.77
+21.99
+28.50
+129.45
+84.60
+83.83
+79.05
+LPD
+N.A
+N.A
+N.A
+N.A
+N.A
+N.A
+N.A
+MLP-[9]-100
+NORMAL
+11.35
+11.92
+14.23
+31.37
+64.13
+62.34
+57.03
+ADV
+19.41
+21.12
+25.41
+94.57
+75.15
+71.42
+63.96
+LPD
+68.25
+71.51
+73.96
+103.87
+29.79
+26.28
+26.28
+MLP-[2]-100
+NORMAL
+14.19
+15.11
+15.83
+28.14
+52.66
+47.82
+45.56
+ADV
+41.68
+43.76
+43.76
+81.22
+36.23
+33.04
+33.04
+LPD
+81.50
+85.33
+85.33
+118.10
+25.01
+21.26
+21.26
+Table 3: Certiﬁed bounds on the minimum adversarial distortion ϵ for ten random samples from the
+test set of CIFAR-10.
+NETWORK
+TRAINING
+MODE
+MEAN LOWER BOUND
+(×10−3)
+MEAN UPPER BOUND
+(×10−3)
+MEDIAN
+PERCENTAGE GAP (%)
+LP-GREEDY
+LP-LAST
+LP-ALL
+PGD
+LP-GREEDY
+LP-LAST
+LP-ALL
+CNN-SMALL
+NORMAL
+7.48
+7.86
+8.46
+20.13
+49.40
+46.87
+44.23
+ADV
+24.33
+26.53
+27.59
+37.90
+34.50
+24.67
+24.67
+LPD
+67.34
+72.27
+77.84
+157.01
+52.94
+48.13
+43.13
+CNN-WIDE-1
+NORMAL
+6.97
+7.32
+7.56
+14.57
+43.01
+40.16
+39.39
+ADV
+58.52
+63.26
+67.84
+115.47
+49.83
+46.63
+42.15
+LPD
+57.03
+62.51
+65.83
+122.00
+41.22
+38.29
+32.40
+CNN-WIDE-2
+NORMAL
+8.27
+8.86
+9.46
+22.16
+58.66
+54.53
+52.46
+ADV
+42.05
+45.99
+49.09
+74.13
+35.10
+29.85
+25.54
+LPD
+73.19
+81.75
+87.38
+157.03
+47.64
+39.78
+39.78
+CNN-WIDE-4
+NORMAL
+4.14
+4.35
+4.63
+10.97
+40.27
+37.28
+33.03
+ADV
+29.11
+32.84
+35.45
+71.57
+50.59
+44.21
+43.18
+LPD
+41.62
+47.17
+48.51
+104.49
+45.19
+39.67
+39.67
+31
+
+================================================================================
+PAGE 32
+================================================================================
+
+Figure 8: The median percentage gap of minimum adversarial distortion for CIFAR-10, in the same
+format as Fig. 3. For more details, please refer to Table 3 in Appendix L.2.
+Table 4: Certiﬁed bounds on the minimum adversarial distortion ϵ for ten random samples from the
+test set of MNIST and CIFAR-10 on randomly initialized networks (no training).
+NETWORK
+TRAINING
+MODE
+MEAN LOWER BOUND
+(×10−3)
+MEAN UPPER BOUND
+(×10−3)
+MEDIAN
+PERCENTAGE GAP (%)
+LP-GREEDY
+LP-LAST
+LP-ALL
+PGD
+LP-GREEDY
+LP-LAST
+LP-ALL
+MNIST
+CNN-SMALL
+RANDOM
+5.79
+6.08
+6.25
+14.86
+51.37
+48.94
+48.94
+CNN-WIDE-1
+RANDOM
+10.42
+10.94
+11.98
+33.77
+67.09
+65.45
+62.16
+CNN-WIDE-2
+RANDOM
+8.12
+8.53
+9.34
+29.43
+72.54
+71.17
+68.42
+CNN-WIDE-4
+RANDOM
+8.68
+9.12
+9.99
+45.26
+78.65
+77.59
+75.45
+CNN-DEEP-1
+RANDOM
+11.12
+11.81
+12.79
+42.28
+72.76
+71.40
+68.67
+MLP-[2]-100
+RANDOM
+4.69
+5.16
+5.25
+15.71
+64.85
+58.53
+57.83
+CIFAR-10
+CNN-SMALL
+RANDOM
+8.77
+10.01
+10.13
+24.50
+62.61
+57.04
+57.04
+CNN-WIDE-1
+RANDOM
+5.61
+5.89
+6.09
+11.33
+45.27
+42.53
+41.46
+CNN-WIDE-2
+RANDOM
+2.83
+3.31
+3.31
+6.24
+50.60
+46.13
+46.13
+CNN-WIDE-4
+RANDOM
+8.93
+8.52
+9.00
+28.69
+69.63
+68.11
+68.11
+32
